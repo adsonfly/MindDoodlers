@@ -1,0 +1,1030 @@
+# LEVEL 2 — COMPLETE PRODUCT REQUIREMENTS DOCUMENT
+
+**Game:** MindDoodlers: The Broken World  
+**Level:** 02 — The Underground Pursuit  
+**Version:** 1.0  
+**Platform:** Android, landscape 16:9  
+**Genre:** Cinematic 3D action-adventure, obstacle chase, environmental combat  
+**Target gameplay duration:** 7–10 minutes  
+**Status:** Ready for technical review and prototyping
+
+---
+
+# 1. Core Requirements
+
+## 1.1 Non-negotiable requirements
+
+- Fully explorable 3D environment with 360-degree movement.
+- Original MindDoodlers 2D-looking characters inside the textured 3D world.
+- Landscape Android gameplay with touch controls.
+- Town built on natural ground, not floating islands.
+- Thief steals a critical component directly in front of the player.
+- Thief escapes through a hole in the ground.
+- Player jumps into the same hole.
+- Underground sliding chase with 24 designed obstacle encounters.
+- Thief automatically avoids obstacles with believable animations.
+- Player must manually dodge obstacles.
+- Chase ends inside an underground bunker.
+- Player confronts and defeats the thief.
+- First major villain appears inside the bunker.
+- Player defeats the villain and recovers the stolen component.
+- Player returns to the town using an underground elevator.
+- A cinematic ending connects directly to Level 3.
+
+## 1.2 Visual identity
+
+Use the established MindDoodlers video style:
+
+- Flat, expressive doodle characters with round white faces, brown hair, thin limbs and bold outlines.
+- Textured 3D buildings, stone roads, wooden structures and natural ground.
+- Soft cinematic lighting and subtle shadows.
+- Character animation that remains expressive during running, sliding, dodging and fighting.
+- No generic 3D humanoid replacement for the original doodle character.
+
+**Important:** The character must remain visually readable from front, side and rear camera angles.
+
+# 2. Story and Narrative
+
+## 2.1 Continuity from Level 1
+
+Level 1 ends with the activation of the Ancient Tower.
+
+The player has collected three memory orbs and awakened part of an ancient mechanism.
+
+The tower reveals that its central energy system is incomplete. A crucial component called the **Gravity Stabilizer Core** is required to prevent the world from becoming unstable.
+
+Level 2 begins when the character exits the tower into the nearby town.
+
+## 2.2 Opening cinematic — 15 seconds
+
+**0–4 seconds:** Camera moves out of the Ancient Tower and reveals a lively town with shops, trees, townspeople and stone streets.
+
+**4–8 seconds:** The character approaches a small public machine. The Gravity Stabilizer Core is glowing inside its protective housing.
+
+**8–11 seconds:** A masked thief appears on a rooftop, jumps down and removes the core.
+
+**11–15 seconds:** The thief looks at the player, laughs, and runs away. The camera returns control to the player.
+
+**Dialogue:**
+
+Thief: "Too slow! You'll never get this back!"
+
+**Objective:** Catch the thief before he escapes.
+
+## 2.3 Main narrative sequence
+
+The player follows the thief through the town.
+
+The thief reaches an abandoned well surrounded by cracked stone. He opens a hidden cover and jumps inside.
+
+The player follows.
+
+Inside the underground passage, the thief slides rapidly through a network of earth tunnels while avoiding rocks, insects, roots and collapsing structures.
+
+The player must survive the same route.
+
+Eventually both reach a hidden bunker. The thief is trapped, and the player defeats him in a short confrontation.
+
+However, the thief reveals that he was hired to steal the core.
+
+Before he can explain who hired him, a massive underground creature emerges from the bunker machinery.
+
+The creature is the first major villain, **The Burrow Guardian**.
+
+After defeating it, the player recovers the core and activates an emergency elevator to return to the town.
+
+## 2.4 Ending cinematic — 15 seconds
+
+The elevator rises.
+
+The player holds the recovered core.
+
+A mysterious voice whispers:
+
+"You found what was stolen. But you have awakened something much worse."
+
+The elevator doors open.
+
+The town appears peaceful, but the distant clock tower begins emitting a strange red light.
+
+**LEVEL 2 COMPLETE**
+
+**Next: Level 3 — The Sleeping Giant**
+
+# 3. Level Structure and Timing
+
+| Phase | Target duration | Gameplay |
+|---|---|---|
+| Town arrival | 30–45 sec | Exploration |
+| Theft event | 15 sec | Cinematic |
+| Town pursuit | 45–60 sec | Running and jumping |
+| Hole entry | 8 sec | Cinematic transition |
+| Underground chase | 2–3 min | Sliding and obstacle avoidance |
+| Thief confrontation | 30–45 sec | Short combat |
+| Boss introduction | 12 sec | Cinematic |
+| Boss battle | 2–3 min | Combat and environmental mechanics |
+| Core recovery and lift | 30–45 sec | Interaction and cinematic |
+
+Timing is an initial design target. Playtesting determines final pacing.
+
+# 4. Scene A — Ground-Level Town
+
+## 4.1 Environment requirements
+
+Create a small, detailed, walkable town rather than a large empty city.
+
+Required assets:
+
+- 8–12 distinctive town buildings.
+- Stone-paved main road.
+- Wooden market stalls and shop signs.
+- Decorative carts, barrels and crates.
+- Trees, bushes and flowers.
+- Town fountain.
+- Ancient Tower entrance.
+- Central machine containing the core.
+- Abandoned well or concealed underground entrance.
+- Animated background townspeople.
+- Environmental sound: footsteps, wind, market activity and birds.
+
+The town must sit on continuous natural terrain. It should not resemble the floating platform layout of Level 1.
+
+## 4.2 Town navigation
+
+The player can freely explore the town using the existing third-person character controller.
+
+Main chase route should be visually clear using environmental landmarks.
+
+Suggested navigable gameplay area: approximately 120 × 100 meters, subject to performance testing.
+
+## 4.3 Thief behavior
+
+The thief must:
+
+- Jump from a rooftop using a proper anticipation, airborne and landing animation.
+- Remove the core from its housing.
+- React to the player with an expressive face.
+- Run along a predefined escape route.
+- Jump over a fallen market cart.
+- Turn around briefly while running.
+- Reach the underground entrance.
+- Jump into the hole with a convincing falling animation.
+
+The thief's route is scripted, but the player remains in control during the pursuit.
+
+If the player falls too far behind, the thief waits at the underground entrance rather than making the mission permanently unwinnable.
+
+# 5. Scene B — Underground Sliding Chase
+
+## 5.1 Gameplay concept
+
+The player enters a steep underground tunnel and automatically transitions into sliding mode.
+
+Forward movement is automatic.
+
+The player controls lateral movement, jumping and ducking.
+
+The thief stays ahead and automatically navigates the tunnel.
+
+## 5.2 Camera
+
+- Third-person chase camera behind the player.
+- Camera remains slightly elevated to show upcoming obstacles.
+- Automatically follows tunnel curvature.
+- Smooth camera banking during turns.
+- Dynamic field of view during high-speed moments.
+- Avoid excessive camera shake.
+- Never allow terrain to block the player or the next obstacle.
+
+## 5.3 Android controls
+
+| Input | Action |
+|---|---|
+| Left joystick / drag | Move left or right |
+| Jump button | Jump over low obstacles |
+| Duck button | Lower character under obstacles |
+| Gravity pulse | Activate contextual special ability |
+| Pause button | Pause or resume |
+
+Sliding begins automatically after the hole-entry cinematic.
+
+## 5.4 Sliding physics
+
+Initial prototype values:
+
+| Parameter | Starting value |
+|---|---|
+| Initial forward speed | 7 m/s |
+| Typical forward speed | 9–11 m/s |
+| Maximum speed | 13 m/s |
+| Lateral steering | 5 m/s |
+| Jump duration | Approximately 0.65 sec |
+| Duck duration | 0.7 sec |
+| Camera distance | 5–7 m |
+| Camera height offset | 2–3 m |
+
+These values must be tuned against the actual Three.js physics implementation and device performance.
+
+## 5.5 Chase failure rules
+
+- Three-hit health system during the chase.
+- Colliding with a major obstacle costs one health point.
+- Falling into a deadly gap triggers a checkpoint restart.
+- After losing all health, restart from the latest chase checkpoint.
+- No forced advertisements or payment requirements to retry.
+- Short respawn transition, ideally under two seconds on target devices.
+- No obstacle should become impossible because of a previous unavoidable collision.
+
+# 6. The 24-Obstacle Chase Sequence
+
+Each obstacle encounter must be deliberately designed and tested. A single encounter may contain multiple objects.
+
+## Zone 1 — Earth Tunnel
+
+**Purpose:** Teach sliding controls.
+
+| # | Obstacle | Player action |
+|---|---|---|
+| 1 | Small central rock | Steer left or right |
+| 2 | Low tree root | Duck |
+| 3 | Fallen wooden beam | Jump |
+| 4 | Two staggered stones | Change lanes |
+| 5 | Mud patch and rock | Steer around slippery ground |
+| 6 | Narrow curved passage | Follow tunnel curvature |
+
+**Checkpoint 1:** After obstacle 6.
+
+## Zone 2 — Insect Nest
+
+**Purpose:** Introduce moving hazards.
+
+| # | Obstacle | Player action |
+|---|---|---|
+| 7 | Giant crawling beetle | Dodge its path |
+| 8 | Hanging spiderweb | Duck or steer around |
+| 9 | Two moving insects | Time lane changes |
+| 10 | Burrowing insect emerging | React to ground warning |
+| 11 | Falling soil chunks | Avoid marked impact zones |
+| 12 | Beetle swarm corridor | Navigate safe opening |
+
+**Checkpoint 2:** After obstacle 12.
+
+Insects should look stylized and readable, not graphically disturbing.
+
+## Zone 3 — Crystal Cavern
+
+**Purpose:** Increase speed and difficulty.
+
+| # | Obstacle | Player action |
+|---|---|---|
+| 13 | Crystal spike cluster | Navigate open lane |
+| 14 | Rolling boulder | Change lane before impact |
+| 15 | Broken underground rail | Jump |
+| 16 | Swinging stone pendulum | Time movement |
+| 17 | Collapsing tunnel ceiling | Escape falling debris |
+| 18 | Crystal barrier | Use gravity pulse |
+
+**Checkpoint 3:** After obstacle 18.
+
+## Zone 4 — Bunker Approach
+
+**Purpose:** Final chase climax.
+
+| # | Obstacle | Player action |
+|---|---|---|
+| 19 | Broken metal pipe | Duck |
+| 20 | Rotating ventilation fan | Time passage |
+| 21 | Moving security gate | Select open path |
+| 22 | Electrical floor hazard | Jump or use safe lane |
+| 23 | Rapid debris sequence | Combine steering and ducking |
+| 24 | Collapsing bunker entrance | Final timed escape |
+
+**Chase completion:** The player lands in the underground bunker.
+
+## 6.1 Obstacle readability
+
+Every hazard needs:
+
+- A clear silhouette.
+- Sufficient visual warning.
+- Predictable collision behavior.
+- Distinct sound cues.
+- A fair avoidance solution.
+- A tested minimum reaction window.
+
+For early obstacles, target at least 1.2–1.5 seconds of readable warning. Later challenges may be faster, but must remain fair on touchscreens.
+
+# 7. Thief Chase AI
+
+## 7.1 Technical approach
+
+Use a deterministic spline-based path for the thief.
+
+The thief is not required to solve every obstacle using general-purpose AI.
+
+Instead, scripted movement and obstacle metadata will create the appearance of intelligent avoidance.
+
+This improves reliability and performance.
+
+## 7.2 Thief animation states
+
+1. Running.
+2. Jumping.
+3. Falling into the hole.
+4. Sliding straight.
+5. Sliding left.
+6. Sliding right.
+7. Ducking.
+8. Jumping over obstacles.
+9. Looking backward.
+10. Losing balance.
+11. Recovering.
+12. Landing inside bunker.
+13. Frightened.
+14. Defeated.
+
+## 7.3 Chase distance management
+
+Maintain a visually believable gap between the player and thief.
+
+The thief must not teleport or visibly change speed without an animation explanation.
+
+If the player performs well, the thief can make a scripted mistake near the end, allowing the player to close the distance.
+
+If the player struggles, use checkpoint recovery rather than excessive hidden speed manipulation.
+
+# 8. Scene C — Underground Bunker
+
+## 8.1 Environment
+
+The bunker is a large underground chamber with:
+
+- Reinforced stone walls.
+- Rusted metal walkways.
+- Industrial pipes.
+- Mechanical generators.
+- Glowing blue energy sources.
+- Emergency red lighting.
+- Large sealed security doors.
+- Central circular combat arena.
+- An industrial elevator shaft.
+- Machinery connected to the ancient world system.
+
+## 8.2 Thief confrontation
+
+The player regains normal third-person movement.
+
+The thief attempts to escape but finds the bunker door locked.
+
+A short combat encounter begins.
+
+**Combat design:**
+
+- Basic attack button.
+- Dodge action.
+- Thief has two simple attack patterns.
+- Three successful player attacks stagger the thief.
+- The encounter should last approximately 20–40 seconds.
+
+The thief is defeated non-lethally.
+
+## 8.3 Dialogue
+
+Player approaches the fallen thief.
+
+Thief: "You don't understand... I wasn't stealing it for myself."
+
+The bunker begins shaking.
+
+Thief: "He knows you're here."
+
+The lights turn red.
+
+A massive mechanical door opens.
+
+The Burrow Guardian emerges.
+
+# 9. Scene D — First Villain Boss Fight
+
+## 9.1 Boss identity
+
+**Name:** The Burrow Guardian
+
+**Role:** First major villain and protector of the underground machinery.
+
+**Appearance:**
+
+- Large mole-like fantasy creature.
+- Heavy rock armor.
+- Glowing amber eyes.
+- Powerful digging claws.
+- Mechanical armor fragments.
+- Stylized design compatible with MindDoodlers.
+- Clearly readable attack animations.
+
+The boss should feel threatening but remain suitable for a broad mobile gaming audience.
+
+## 9.2 Boss arena
+
+- Circular underground arena.
+- Approximately 22–28 meters across.
+- Four protective stone pillars.
+- Central machinery.
+- Two interactive gravity devices.
+- Safe movement space around the boss.
+- No unavoidable camera obstructions.
+
+## 9.3 Player combat controls
+
+| Control | Action |
+|---|---|
+| Joystick | Move |
+| Camera swipe | Look around |
+| Attack | Basic attack |
+| Dodge | Evade incoming attack |
+| Jump | Avoid selected ground hazards |
+| Gravity pulse | Activate contextual counterattack |
+
+## 9.4 Boss Phase 1 — Heavy Attacks
+
+**Boss health: 100%–70%.**
+
+Attacks:
+
+- Ground slam.
+- Claw swipe.
+- Short forward charge.
+
+Player must dodge the attacks and strike the exposed weak point.
+
+After the boss misses a heavy slam, its armor opens briefly.
+
+## 9.5 Boss Phase 2 — Underground Ambush
+
+**Boss health: 70%–35%.**
+
+The Guardian burrows underground.
+
+Visible cracks and ground vibrations indicate where it will emerge.
+
+The player must move away from the marked zone.
+
+The boss also causes stones to fall from the ceiling.
+
+Player can use nearby pillars as temporary protection.
+
+## 9.6 Boss Phase 3 — Gravity Counterattack
+
+**Boss health: 35%–0%.**
+
+The Guardian becomes more aggressive.
+
+Player must activate a gravity device when the boss enters the central arena.
+
+The device lifts the creature briefly, exposing its vulnerable core.
+
+Player attacks the exposed weak point.
+
+Repeat until the boss is defeated.
+
+## 9.7 Boss failure and checkpoint
+
+- Boss encounter starts with restored health.
+- Defeat restarts the boss fight, not the entire level.
+- Intro cutscene becomes skippable after the first viewing.
+- Boss attacks must have visible wind-up animations.
+- The boss cannot damage the player during a respawn transition.
+- All phases must be beatable without frame-perfect timing.
+
+## 9.8 Boss victory cinematic
+
+The Guardian collapses.
+
+Its glowing armor slowly turns dark.
+
+The bunker machinery powers down.
+
+The Gravity Stabilizer Core becomes accessible.
+
+Player collects the core.
+
+**Objective complete: Recover the stolen core.**
+
+# 10. Scene E — Elevator Escape
+
+## 10.1 Elevator interaction
+
+The player approaches an old industrial elevator.
+
+The elevator is initially inactive.
+
+Player inserts the recovered core into a power socket.
+
+The elevator lights activate.
+
+The doors open.
+
+The player enters.
+
+## 10.2 Cinematic
+
+- Camera moves behind the character.
+- Elevator begins ascending.
+- Underground machinery disappears below.
+- Small lights illuminate the shaft.
+- Distant sunlight becomes visible.
+- The mysterious voice delivers its warning.
+- Elevator doors open onto the town.
+
+The player should return to a recognizable part of the same town, reinforcing geographical continuity.
+
+# 11. Camera System
+
+## 11.1 Exploration camera
+
+- Third-person follow camera.
+- Player-controlled horizontal and vertical rotation.
+- Smooth acceleration and deceleration.
+- Obstacle avoidance.
+- Camera collision handling.
+- Adjustable sensitivity.
+
+## 11.2 Chase camera
+
+- Fixed relative follow orientation with controlled lateral tracking.
+- Predictive framing for approaching obstacles.
+- Smooth turns along the tunnel.
+- Limited dynamic field-of-view changes.
+- Reduced camera shake.
+- Consistent view of the thief when possible.
+
+## 11.3 Combat camera
+
+- Wider framing than exploration.
+- Boss remains visible during major attacks.
+- Soft lock-on assistance.
+- No abrupt camera rotation when the boss burrows.
+
+## 11.4 Cinematic camera
+
+Use predefined camera paths and animation timelines.
+
+The player controller is disabled during noninteractive cinematics and restored only after the final camera transition.
+
+# 12. HUD and User Interface
+
+## Exploration HUD
+
+- Health indicator.
+- Current objective.
+- Joystick.
+- Jump button.
+- Contextual interact button.
+- Pause button.
+
+## Chase HUD
+
+- Health indicator.
+- Left/right movement control.
+- Jump and duck controls.
+- Gravity pulse availability.
+- Minimal objective text.
+
+Avoid permanent FPS counters, debug labels and development indicators in the release interface.
+
+## Combat HUD
+
+- Player health.
+- Boss health bar.
+- Attack and dodge controls.
+- Gravity pulse cooldown.
+- Pause button.
+
+## UI requirements
+
+- Support multiple Android aspect ratios.
+- Respect safe areas and display cutouts.
+- Scale controls to different screen sizes.
+- Allow sensitivity adjustment.
+- Make buttons large enough for reliable thumb interaction.
+- Use visual feedback for successful taps.
+
+# 13. Checkpoints and Save System
+
+| Checkpoint | Saved progress |
+|---|---|
+| CP1 | Town pursuit begins |
+| CP2 | Underground chase, after obstacle 6 |
+| CP3 | Underground chase, after obstacle 12 |
+| CP4 | Underground chase, after obstacle 18 |
+| CP5 | Bunker reached |
+| CP6 | Boss battle begins |
+| CP7 | Boss defeated and core recovered |
+| CP8 | Elevator escape complete |
+
+Save data must include:
+
+- Current level and checkpoint.
+- Player health where appropriate.
+- Current game mode.
+- Story event flags.
+- Core possession state.
+- Boss completion state.
+- Collected optional rewards.
+- Relevant puzzle state.
+
+Avoid saving the player in a physically unstable position or during an uninterruptible transition.
+
+# 14. Technical Architecture
+
+## 14.1 Existing engine integration
+
+The current project uses Three.js, Remotion and an InkWorld-style 3D environment pipeline.
+
+Recommended responsibilities:
+
+**Three.js**
+
+- Real-time world rendering.
+- Third-person gameplay.
+- Character animation.
+- Chase controller.
+- Physics and collisions.
+- Boss arena.
+- Interactive objects.
+- Camera systems.
+
+**Remotion**
+
+- Pre-rendered cinematics where appropriate.
+- Promotional video generation.
+- Story trailers and marketing assets.
+
+**Android packaging**
+
+Evaluate a WebView-based Android wrapper or a native game-engine implementation after profiling the existing project.
+
+Do not migrate engines until the actual source and performance characteristics have been reviewed.
+
+## 14.2 Game state machine
+
+Required states:
+
+- `LEVEL2_INTRO`
+- `TOWN_EXPLORE`
+- `THEFT_CUTSCENE`
+- `TOWN_CHASE`
+- `HOLE_JUMP`
+- `SLIDE_CHASE`
+- `BUNKER_ENTRY`
+- `THIEF_COMBAT`
+- `BOSS_INTRO`
+- `BOSS_COMBAT`
+- `CORE_RECOVERY`
+- `ELEVATOR_ESCAPE`
+- `LEVEL2_COMPLETE`
+
+Each state must explicitly control available inputs, camera behavior, UI visibility, checkpoint rules and allowed transitions.
+
+## 14.3 Suggested module organization
+
+```text
+minddoodlers/
+  levels/
+    level-02/
+      Level02Controller
+      TownWorld
+      TheftSequence
+      ThiefController
+      TunnelGenerator
+      SlideController
+      ObstacleManager
+      ChaseCamera
+      BunkerWorld
+      ThiefCombat
+      BurrowGuardian
+      BossCombatController
+      ElevatorSequence
+      Level02SaveData
+      Level02Audio
+      Level02Cinematics
+      Level02UI
+```
+
+Names are architectural suggestions, not assertions about the current repository.
+
+## 14.4 Obstacle data model
+
+Each obstacle should be defined through reusable configuration.
+
+Example:
+
+```json
+{
+  "id": "L2_OBS_014",
+  "type": "rolling_boulder",
+  "zone": "crystal_cavern",
+  "distance": 340,
+  "lane": "center",
+  "warningSeconds": 1.5,
+  "avoidance": ["left", "right"],
+  "damage": 1,
+  "thiefAnimation": "dodge_left"
+}
+```
+
+The obstacle manager must support predictable sequencing, pooling, collision events and checkpoint restart.
+
+## 14.5 Performance requirements
+
+Initial Android targets:
+
+- Stable 30 FPS on selected mid-range test devices.
+- 60 FPS option only where supported reliably.
+- Minimize frame-time spikes during chase transitions.
+- Reuse geometry and materials.
+- Pool obstacles, insects and effects.
+- Limit dynamic lights and expensive shadows.
+- Use texture compression and appropriate resolution tiers.
+- Avoid unnecessary real-time physics for distant decorative objects.
+- Profile memory usage, battery consumption and thermal throttling.
+
+Actual performance thresholds must be validated on physical Android devices.
+
+# 15. Audio Requirements
+
+## Town
+
+- Ambient marketplace sounds.
+- Footsteps on stone.
+- Distant townspeople.
+- Birds and wind.
+- Light adventurous background music.
+
+## Chase
+
+- Wind rushing past.
+- Sliding friction.
+- Stone collisions.
+- Insect movement.
+- Falling rocks.
+- Dynamic chase music that intensifies by zone.
+
+## Bunker
+
+- Industrial humming.
+- Metal footsteps.
+- Machinery.
+- Alarm sounds.
+- Deep atmospheric tension.
+
+## Boss
+
+- Distinct attack telegraphs.
+- Heavy impacts.
+- Burrowing rumble.
+- Gravity activation sound.
+- Victory cue.
+
+## Elevator
+
+- Mechanical motor.
+- Cables and gears.
+- Soft suspense music.
+- Final narrative voice-over.
+
+All important gameplay audio cues should have corresponding visual cues.
+
+# 16. Animation Requirements
+
+## Main character
+
+- Idle.
+- Walk.
+- Run.
+- Jump.
+- Fall.
+- Land.
+- Slide.
+- Slide left.
+- Slide right.
+- Duck.
+- Dodge.
+- Basic attack.
+- Hit reaction.
+- Knockback.
+- Victory.
+- Interact.
+- Hold recovered core.
+
+## Thief
+
+- Idle.
+- Sneak.
+- Steal.
+- Run.
+- Look back.
+- Laugh.
+- Jump.
+- Slide.
+- Dodge left/right.
+- Duck.
+- Stumble.
+- Fight.
+- Defeated.
+- Frightened.
+
+## Boss
+
+- Idle breathing.
+- Alert.
+- Walk.
+- Claw swipe.
+- Ground slam.
+- Charge.
+- Burrow.
+- Emerge.
+- Stunned.
+- Weak point exposed.
+- Damage reaction.
+- Defeated.
+
+Animation blending should avoid abrupt changes between gameplay states.
+
+# 17. Quality Assurance and Acceptance Criteria
+
+## Town
+
+- Player can navigate the intended town area without clipping through buildings.
+- Theft cinematic triggers once.
+- Thief reaches the hole reliably.
+- Player can enter the hole and transition into the chase.
+- Camera remains usable around town geometry.
+
+## Underground chase
+
+- All 24 encounters can be completed.
+- Thief avoids every obstacle without visibly teleporting.
+- Every obstacle has a valid avoidance solution.
+- Jump and duck inputs register consistently.
+- Checkpoints restore a valid chase state.
+- Camera never loses the player for an extended period.
+- No unavoidable collision occurs immediately after respawn.
+
+## Bunker
+
+- Chase-to-exploration transition restores normal controls.
+- Thief confrontation triggers correctly.
+- Boss intro cannot trigger twice.
+- Boss remains inside the intended arena.
+- All three boss phases work.
+- Player can retry without repeating the entire chase.
+
+## Completion
+
+- Boss defeat unlocks the core.
+- Core pickup updates the objective and save state.
+- Elevator activates only when requirements are met.
+- Ending cinematic plays correctly.
+- Level 3 unlocks after successful completion.
+- Restarting the game preserves completed progress.
+
+# 18. Playtesting Metrics
+
+Measure:
+
+- Percentage of players completing the town chase.
+- Percentage reaching the bunker.
+- Number of deaths per obstacle.
+- Most frequently failed obstacle.
+- Average time to complete the sliding section.
+- Boss fight retries.
+- Level completion rate.
+- Percentage continuing to Level 3.
+- Player feedback on camera, controls and difficulty.
+
+**Initial design targets, not validated benchmarks:**
+
+- At least 80% of testers should understand chase controls without external explanation.
+- At least 70% should reach the bunker within three attempts.
+- At least 70% should complete the boss within five attempts.
+- No single obstacle should cause a disproportionate number of unexplained failures.
+
+Adjust these targets after early testing.
+
+# 19. Development Milestones
+
+## Milestone 1 — Core prototype
+
+- Ground-level town blockout.
+- Theft cinematic.
+- Hole transition.
+- Basic sliding controller.
+- Chase camera.
+- Three representative obstacles.
+
+**Exit condition:** A player can chase the thief from town into a playable tunnel.
+
+## Milestone 2 — Full chase
+
+- Four tunnel zones.
+- All 24 encounters.
+- Thief scripted avoidance.
+- Checkpoints.
+- Sliding effects and animations.
+- Mobile control tuning.
+
+**Exit condition:** Complete chase works from start to bunker without critical bugs.
+
+## Milestone 3 — Combat
+
+- Bunker environment.
+- Thief confrontation.
+- Basic combat controls.
+- Burrow Guardian.
+- Three boss phases.
+- Boss retry checkpoint.
+
+**Exit condition:** Player can defeat the thief and boss.
+
+## Milestone 4 — Cinematics and progression
+
+- Full opening.
+- Boss introduction.
+- Core recovery.
+- Elevator escape.
+- Level 3 transition.
+- Save and resume.
+
+**Exit condition:** Level can be completed end-to-end.
+
+## Milestone 5 — Polish and testing
+
+- Camera improvements.
+- Animation blending.
+- Sound design.
+- Visual effects.
+- Android performance optimization.
+- UI cleanup.
+- Device testing.
+- Difficulty balancing.
+
+**Exit condition:** Level passes acceptance testing on selected Android devices.
+
+# 20. Scope Boundaries
+
+## Included in Level 2
+
+- One explorable town zone.
+- One scripted town chase.
+- Four underground tunnel zones.
+- 24 obstacle encounters.
+- One thief confrontation.
+- One boss fight.
+- One elevator escape.
+- Cinematic transitions.
+- Checkpoint and save support.
+
+## Not included
+
+- Full open-world town simulation.
+- Multiplayer.
+- Online leaderboards.
+- Complex NPC daily routines.
+- Procedurally infinite tunnels.
+- Large weapon inventory.
+- Multiple playable characters.
+- Real-money purchases.
+
+These can be evaluated for later releases without delaying Level 2.
+
+# 21. Definition of Done
+
+Level 2 is considered complete only when:
+
+1. The player can enter from Level 1 progression.
+2. The town, thief, tunnel, bunker and elevator form one coherent adventure.
+3. All major gameplay systems work on Android touch controls.
+4. The thief performs believable automatic obstacle avoidance.
+5. The full sliding sequence is playable and fair.
+6. The boss can be defeated using understandable mechanics.
+7. The stolen core can be recovered.
+8. The player can return to the surface.
+9. The ending cinematic connects to Level 3.
+10. The level passes functional, performance and usability testing.
+
+---
+
+# Final Creative Direction
+
+**Level 2 must deliver three memorable moments:**
+
+**The Theft:** A sudden interruption that gives the player a personal reason to pursue the thief.
+
+**The Underground Chase:** A fast, cinematic sequence where the thief effortlessly avoids danger while the player fights to survive.
+
+**The First Villain:** The reveal that the thief is only part of a much larger mystery.
+
+The player's reward is not just recovering the stolen core. The player discovers that the world contains hidden machinery, dangerous guardians and an unknown force manipulating events.
+
+**Level 2 ends with a victory, but the larger mystery becomes more dangerous.**

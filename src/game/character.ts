@@ -37,6 +37,22 @@ export const SHADOW_OUTFIT: Outfit = {
   build: "adult",
 };
 
+export const THIEF_OUTFIT: Outfit = {
+  jacket: "#363147", // sleek charcoal-violet tunic (L* >= 22)
+  sleeves: "#49415e",
+  pants: "#292638",
+  boots: "#382824",
+  hat: "goggles", // distinctive masked bandit goggles silhouette!
+  cap: "#2d2840",
+  hair: "#241c2e",
+  skin: "#f7ece4",
+  scarf: "#e11d48", // vibrant crimson thief scarf so he stands out clearly in chase!
+  belt: "#543828",
+  beltBuckle: "#fbbf24",
+  glasses: false,
+  build: "adult",
+};
+
 type AngleView = "front" | "side" | "back";
 type TexEntry = { cv: HTMLCanvasElement; tex: THREE.CanvasTexture; w: number; h: number };
 

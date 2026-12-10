@@ -1,0 +1,196 @@
+/**
+ * Unit tests for Level 2 — The Underground Pursuit (`src/game/level2/level2.test.ts`).
+ * Verifies all 24 obstacle configurations, tunnel spline math, deterministic Thief AI,
+ * Thief 3-hit confrontation, 3-phase Burrow Guardian boss combat, and save persistence.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  CHASE_CHECKPOINT_DISTANCES,
+  LANE_WIDTH,
+  LEVEL2_OBSTACLES,
+  evaluateObstacleInteraction,
+  evaluateThiefOnTunnel,
+  getCheckpointForDistance,
+  getTargetSlideSpeed,
+  getZoneForDistance,
+  sampleTunnelFrame,
+} from "./obstacles";
+import {
+  applyPlayerHitToBoss,
+  applyPlayerHitToThief,
+  computeBossPhase,
+  createBossState,
+  createThiefCombatState,
+  getResumeStateForCheckpoint,
+  loadLevel2Save,
+  persistLevel2Save,
+  stepBossCombat,
+  stepThiefCombat,
+  triggerGravityDeviceOnBoss,
+} from "./combatLogic";
+
+test("Level 2 defines all 24 PRD obstacles in strictly increasing distance across 4 zones", () => {
+  assert.equal(LEVEL2_OBSTACLES.length, 24);
+  for (let i = 0; i < LEVEL2_OBSTACLES.length; i++) {
+    const obs = LEVEL2_OBSTACLES[i];
+    assert.equal(obs.index, i + 1);
+    assert.ok(obs.avoidance.length >= 1, `Obstacle ${obs.id} has avoidance`);
+    assert.ok(obs.warningSeconds >= 1.2, `Obstacle ${obs.id} has >= 1.2s warning`);
+    if (i > 0) {
+      assert.ok(
+        obs.distance > LEVEL2_OBSTACLES[i - 1].distance + 15,
+        `Obstacle ${obs.id} has fair spacing`,
+      );
+    }
+  }
+  assert.equal(getZoneForDistance(LEVEL2_OBSTACLES[0].distance), "earth_tunnel");
+  assert.equal(getZoneForDistance(LEVEL2_OBSTACLES[6].distance), "insect_nest");
+  assert.equal(getZoneForDistance(LEVEL2_OBSTACLES[12].distance), "crystal_cavern");
+  assert.equal(getZoneForDistance(LEVEL2_OBSTACLES[18].distance), "bunker_approach");
+});
+
+test("Every one of the 24 obstacles has a valid, fair avoidance solution and crystal barrier shatters on Gravity Pulse", () => {
+  for (const obs of LEVEL2_OBSTACLES) {
+    const t = 0.0;
+    const pose = {
+      distance: obs.distance,
+      lateralX: 0,
+      jumpY: 0,
+      ducking: false,
+      pulseActive: false,
+    };
+    // Pick the first declared avoidance strategy and verify zero damage
+    const primary = obs.avoidance[0];
+    if (primary === "left") pose.lateralX = -LANE_WIDTH;
+    else if (primary === "right") pose.lateralX = LANE_WIDTH;
+    else if (primary === "center") pose.lateralX = 0;
+    else if (primary === "jump") pose.jumpY = 1.25;
+    else if (primary === "duck") pose.ducking = true;
+    else if (primary === "gravity_pulse") {
+      pose.distance = obs.distance - 5.0;
+      pose.pulseActive = true;
+    }
+
+    if (obs.type === "collapsing_entrance") {
+      pose.lateralX = 0;
+      pose.ducking = true;
+    } else if (obs.type === "rapid_debris") {
+      pose.lateralX = -LANE_WIDTH;
+      pose.ducking = true;
+    } else if (obs.type === "crawling_beetle" || obs.type === "stone_pendulum") {
+      pose.lateralX = LANE_WIDTH;
+      pose.jumpY = 1.35;
+    } else if (obs.type === "moving_insects") {
+      pose.jumpY = 1.2;
+    } else if (obs.type === "security_gate") {
+      pose.lateralX = 0; // at t=0, sin(0)=0 so gap is centered
+    }
+
+    const res = evaluateObstacleInteraction(obs, pose, t, false);
+    assert.equal(res.hit, false, `Obstacle ${obs.index} (${obs.name}) should be avoidable`);
+    if (obs.type === "crystal_barrier") {
+      assert.equal(res.shatteredBarrier, true);
+    }
+  }
+});
+
+test("Deterministic Thief tunnel spline smoothly avoids obstacles without teleporting and checkpoints advance correctly", () => {
+  assert.equal(getCheckpointForDistance(10), "CP1");
+  assert.equal(getCheckpointForDistance(CHASE_CHECKPOINT_DISTANCES.CP2 + 1), "CP2");
+  assert.equal(getCheckpointForDistance(CHASE_CHECKPOINT_DISTANCES.CP3 + 1), "CP3");
+  assert.equal(getCheckpointForDistance(CHASE_CHECKPOINT_DISTANCES.CP4 + 1), "CP4");
+  assert.ok(getTargetSlideSpeed(500) <= 13.0 && getTargetSlideSpeed(500) > getTargetSlideSpeed(10));
+
+  let prevX = evaluateThiefOnTunnel(0, 0).lateralX;
+  for (let d = 1; d <= 550; d += 1) {
+    const pose = evaluateThiefOnTunnel(d, d * 0.08);
+    assert.ok(Math.abs(pose.lateralX - prevX) < 1.2, `Thief lateral move smooth at d=${d}`);
+    prevX = pose.lateralX;
+    const frame = sampleTunnelFrame(d);
+    const fLen = Math.hypot(frame.forward[0], frame.forward[1], frame.forward[2]);
+    assert.ok(Math.abs(fLen - 1) < 0.01);
+  }
+});
+
+test("Thief confrontation defeats non-lethally in 3 hits and respects player dodge invulnerability", () => {
+  const thief = createThiefCombatState();
+  thief.action = "lunge";
+  thief.timer = 0.3;
+  thief.x = 0;
+  thief.z = 0;
+  // Dodging avoids damage
+  const dodgeRes = stepThiefCombat(thief, { x: 0.5, z: 0.5 }, true, 0.05);
+  assert.equal(dodgeRes.playerHit, false);
+
+  // 3 melee strikes defeat Thief
+  for (let i = 1; i <= 3; i++) {
+    thief.hitFlash = 0;
+    const landed = applyPlayerHitToThief(thief, { x: thief.x + 1.0, z: thief.z });
+    assert.equal(landed, true);
+    assert.equal(thief.hp, 3 - i);
+  }
+  assert.equal(thief.action, "defeated");
+});
+
+test("Burrow Guardian transitions across all 3 phases and Gravity Device levitates boss for heavy core damage", () => {
+  const boss = createBossState();
+  assert.equal(computeBossPhase(120, 120), 1);
+  assert.equal(computeBossPhase(72, 120), 2);
+  assert.equal(computeBossPhase(36, 120), 3);
+
+  // Simulate Phase 1 heavy slam miss -> exposed armor
+  boss.action = "slam";
+  boss.timer = 0.02;
+  stepBossCombat(boss, { x: 8, z: 8, y: 0 }, false, 0.05);
+  assert.equal(boss.action, "exposed");
+
+  // Push into Phase 3 & trigger Gravity Device while Boss is in central arena
+  boss.hp = 36;
+  boss.phase = 3;
+  boss.x = 1.0;
+  boss.z = -1.0;
+  boss.action = "idle";
+  const lifted = triggerGravityDeviceOnBoss(boss);
+  assert.equal(lifted, true);
+  assert.equal(boss.action, "levitated");
+  assert.equal(boss.armorOpen, 1);
+
+  const hit1 = applyPlayerHitToBoss(boss, { x: 1.5, z: 0 }, true);
+  assert.equal(hit1.weakPoint, true);
+  assert.ok(hit1.dealt >= 20);
+  const hit2 = applyPlayerHitToBoss(boss, { x: 1.5, z: 0 }, true);
+  assert.equal(hit2.defeated, true);
+  assert.equal(boss.action, "defeated");
+});
+
+test("Level 2 save persistence round-trips checkpoints and Level 3 unlock cleanly", () => {
+  const mem = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+  };
+  const initial = loadLevel2Save(mockStorage);
+  assert.equal(initial.checkpoint, "CP1");
+  assert.equal(initial.level3Unlocked, false);
+
+  persistLevel2Save(
+    {
+      ...initial,
+      checkpoint: "CP8",
+      state: "LEVEL2_COMPLETE",
+      bossDefeated: true,
+      coreRecovered: true,
+      level3Unlocked: true,
+      bestTimeSec: 412,
+    },
+    mockStorage,
+  );
+  const loaded = loadLevel2Save(mockStorage);
+  assert.equal(loaded.checkpoint, "CP8");
+  assert.equal(loaded.level3Unlocked, true);
+  assert.equal(loaded.bestTimeSec, 412);
+  assert.equal(getResumeStateForCheckpoint("CP6"), "BOSS_COMBAT");
+});

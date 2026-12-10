@@ -2,6 +2,7 @@
  * Core types for MindDoodlers: The Broken World (`src/game/types.ts`).
  */
 import * as THREE from "three";
+import type { Level2HudData } from "./level2/types";
 
 export type GamePhase = "title" | "opening" | "playing" | "cutscene" | "complete";
 
@@ -64,21 +65,28 @@ export interface PlayerState {
   checkpointId: string;
 }
 
+export type ActiveLevel = 1 | 2;
+
 export interface InputState {
   moveX: number; // -1..1 (right positive)
   moveY: number; // -1..1 (forward positive)
   sprint: boolean;
   jumpPressed: boolean;
   interactPressed: boolean;
+  duckHeld?: boolean;
+  attackPressed?: boolean;
+  dodgePressed?: boolean;
+  gravityPulsePressed?: boolean;
   camDeltaYaw: number;
   camDeltaPitch: number;
 }
 
 export interface HudSnapshot {
+  activeLevel: ActiveLevel;
   phase: GamePhase;
   objective: string;
   hint: string | null;
-  nearbyInteractable: { id: string; label: string; kind: Interactable["kind"] } | null;
+  nearbyInteractable: { id: string; label: string; kind: Interactable["kind"] | "level2_action" } | null;
   gravDir: GravityDir;
   orbsCollected: number;
   orbsTotal: number;
@@ -89,4 +97,5 @@ export interface HudSnapshot {
   elapsedSec: number;
   gravityFlips: number;
   fps: number;
+  level2?: Level2HudData | null;
 }

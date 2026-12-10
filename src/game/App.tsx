@@ -1,12 +1,15 @@
 /**
  * Root React Component for MindDoodlers: The Broken World (`src/game/App.tsx`).
+ * Connects Level 1 and Level 2 — The Underground Pursuit with unified state & URL test hooks.
  */
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { GameCanvas } from "./GameCanvas";
+import type { Level2State } from "./level2/types";
 import { TouchHud } from "./TouchHud";
-import type { GamePhase, HudSnapshot, InputState } from "./types";
+import type { ActiveLevel, GamePhase, HudSnapshot, InputState } from "./types";
 
 const INITIAL_HUD: HudSnapshot = {
+  activeLevel: 1,
   phase: "title",
   objective: "Explore the Forest",
   hint: null,
@@ -21,28 +24,48 @@ const INITIAL_HUD: HudSnapshot = {
   elapsedSec: 0,
   gravityFlips: 0,
   fps: 60,
+  level2: null,
 };
 
 export const App: React.FC = () => {
+  const qs = new URLSearchParams(window.location.search);
   const initialStoryAt = (() => {
-    const v = new URLSearchParams(window.location.search).get("storyAt");
+    const v = qs.get("storyAt");
     const n = v !== null ? Number(v) : NaN;
     return Number.isFinite(n) ? n : null;
   })();
-  const initialPlayAt = new URLSearchParams(window.location.search).get("playAt");
-  const initialAutostart = new URLSearchParams(window.location.search).get("autostart") === "1";
+  const initialPlayAt = qs.get("playAt");
+  const initialAutostart = qs.get("autostart") === "1";
+  const initialLevel2At = qs.get("level2At") as Level2State | null;
+  const bootLevel2 = qs.get("level") === "2" || Boolean(initialLevel2At);
 
   const isMobile =
     typeof window !== "undefined" &&
     (window.innerWidth < 1024 || "ontouchstart" in window || navigator.maxTouchPoints > 0);
 
+  const [activeLevel, setActiveLevel] = useState<ActiveLevel>(bootLevel2 ? 2 : 1);
   const [phase, setPhase] = useState<GamePhase>(
-    initialStoryAt !== null ? "opening" : initialPlayAt || initialAutostart ? "playing" : "title",
+    bootLevel2
+      ? initialLevel2At === "LEVEL2_COMPLETE"
+        ? "complete"
+        : "playing"
+      : initialStoryAt !== null
+        ? "opening"
+        : initialPlayAt || initialAutostart
+          ? "playing"
+          : "title",
   );
+  const [paused, setPaused] = useState(false);
   const [fpsCap, setFpsCap] = useState<30 | 60>(isMobile ? 30 : 60);
-  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [hud, setHud] = useState<HudSnapshot>({
+    ...INITIAL_HUD,
+    activeLevel: bootLevel2 ? 2 : 1,
+    phase: bootLevel2 ? (initialLevel2At === "LEVEL2_COMPLETE" ? "complete" : "playing") : "title",
+  });
   const [resetSignal, setResetSignal] = useState(0);
   const [startOpeningSignal, setStartOpeningSignal] = useState(0);
+  const [startLevel2Signal, setStartLevel2Signal] = useState(0);
+  const [level2JumpRequest, setLevel2JumpRequest] = useState<{ state: Level2State; zone?: number; seq: number } | null>(null);
   const [skipCutsceneSignal, setSkipCutsceneSignal] = useState(0);
   const [respawnSignal, setRespawnSignal] = useState(0);
 
@@ -52,12 +75,30 @@ export const App: React.FC = () => {
     sprint: false,
     jumpPressed: false,
     interactPressed: false,
+    duckHeld: false,
+    attackPressed: false,
+    dodgePressed: false,
+    gravityPulsePressed: false,
     camDeltaYaw: 0,
     camDeltaPitch: 0,
   });
 
+  // Sync game state to document.body.dataset.state for accessible/testable shell state
+  useEffect(() => {
+    const bodyState = paused
+      ? "paused"
+      : phase === "title"
+        ? "title"
+        : phase === "complete"
+          ? "gameover"
+          : "playing";
+    document.body.dataset.state = bodyState;
+    document.body.dataset.level = String(activeLevel);
+  }, [phase, paused, activeLevel]);
+
   const handlePhaseChange = useCallback((next: GamePhase) => {
     setPhase(next);
+    if (next !== "playing") setPaused(false);
   }, []);
 
   const handleHudUpdate = useCallback((snap: HudSnapshot) => {
@@ -78,35 +119,63 @@ export const App: React.FC = () => {
   return (
     <div
       data-phase={phase}
+      data-level={activeLevel}
       style={{ position: "relative", width: "100vw", height: "100vh", overflow: "hidden", background: "#0d1322" }}
     >
       <GameCanvas
+        activeLevel={activeLevel}
         phase={phase}
+        paused={paused}
         fpsCap={fpsCap}
         touchInputRef={touchInputRef}
         resetSignal={resetSignal}
         startOpeningSignal={startOpeningSignal}
+        startLevel2Signal={startLevel2Signal}
+        level2JumpRequest={level2JumpRequest}
         skipCutsceneSignal={skipCutsceneSignal}
         respawnSignal={respawnSignal}
         onPhaseChange={handlePhaseChange}
+        onActiveLevelChange={setActiveLevel}
+        onTogglePause={() => setPaused((p) => !p)}
         onHudUpdate={handleHudUpdate}
       />
       <TouchHud
         hud={hud}
+        paused={paused}
         fpsCap={fpsCap}
         touchInputRef={touchInputRef}
         onStartStory={() => {
           requestLandscape();
+          setPaused(false);
           setStartOpeningSignal((s) => s + 1);
         }}
         onStartDirect={() => {
           requestLandscape();
+          setPaused(false);
           setResetSignal((s) => s + 1);
         }}
-        onReplay={() => setResetSignal((s) => s + 1)}
+        onStartLevel2={() => {
+          requestLandscape();
+          setPaused(false);
+          setStartLevel2Signal((s) => s + 1);
+        }}
+        onJumpLevel2={(st, zone) => {
+          requestLandscape();
+          setPaused(false);
+          setLevel2JumpRequest((prev) => ({ state: st, zone, seq: (prev?.seq ?? 0) + 1 }));
+        }}
+        onReplay={() => {
+          setPaused(false);
+          setResetSignal((s) => s + 1);
+        }}
         onSkipCutscene={() => setSkipCutsceneSignal((s) => s + 1)}
         onRespawn={() => setRespawnSignal((s) => s + 1)}
+        onTogglePause={() => setPaused((p) => !p)}
         onToggleFps={() => setFpsCap((c) => (c === 60 ? 30 : 60))}
+        onReturnTitle={() => {
+          setPaused(false);
+          setPhase("title");
+        }}
       />
     </div>
   );

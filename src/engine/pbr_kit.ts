@@ -60,7 +60,17 @@ export function makeRoughnessNoiseTex(seed = 42, base = 138, streakAlpha = 0.42,
 
 export const pbrStd = (
   color: string,
-  opts: { roughness?: number; metalness?: number; map?: THREE.Texture | null; roughnessMap?: THREE.Texture | null; bumpMap?: THREE.Texture | null; bumpScale?: number; envMapIntensity?: number } = {},
+  opts: {
+    roughness?: number;
+    metalness?: number;
+    map?: THREE.Texture | null;
+    roughnessMap?: THREE.Texture | null;
+    bumpMap?: THREE.Texture | null;
+    bumpScale?: number;
+    envMapIntensity?: number;
+    side?: THREE.Side;
+    vertexColors?: boolean;
+  } = {},
 ) =>
   applyStylizedToon(
     new THREE.MeshStandardMaterial({
@@ -72,6 +82,8 @@ export const pbrStd = (
       bumpMap: opts.bumpMap ?? null,
       bumpScale: opts.bumpScale ?? 0.015,
       envMapIntensity: opts.envMapIntensity ?? 0.65,
+      side: opts.side ?? THREE.FrontSide,
+      vertexColors: opts.vertexColors ?? false,
     }),
   );
 
