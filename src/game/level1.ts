@@ -1,34 +1,39 @@
 /**
  * Level 1: The Glowing Flower — MindDoodlers: The Broken World (`src/game/level1.ts`).
- * Upgraded colorful, layered PBR 3D Magical Forest + Subterranean Ancient Machine Chamber
- * + Sky Rift anomalies for the 70s Opening Story & smooth Level 1 gameplay.
+ * Reference-grade stylized 3D world:
+ *  - Hand-painted low-frequency textures (ashlar stone, painted planks, lush grass with V-tufts, cerulean river)
+ *  - Crisp 3D inkable silhouettes (layered stylized trees, iron-banded chests, ornate Ancient Tower, sculpted cliffs)
+ *  - Distant atmospheric floating rock pillars & 3-tone NOINK puffy clouds
+ *  - Selective HDR bloom emissives (> 1.2) on the Blue Flower, Memory Orbs, Lanterns, and Ancient Tower Runes
  */
 import * as THREE from "three";
 import {
   addCatenaryWire,
   addPbrPointLight,
   makeCanvasTex,
-  makeRoughnessNoiseTex,
   pbrBox,
-  pbrBrass,
   pbrCyl,
-  pbrGlass,
   pbrGold,
   pbrStd,
   pbrWetGround,
 } from "../engine/pbr_kit";
+import { addBoulderCluster, addTimberFence } from "../engine/ref_props";
+import { applyStylizedToon, markNoInk } from "../engine/style_core";
 import {
-  addBoulderCluster,
-  addFoliageTree,
-  addTimberFence,
-  texCobbleStone,
-  texPlankFloor,
-} from "../engine/ref_props";
+  addDistantFloatingPillars,
+  addIronChest,
+  addPuffyCloudCluster,
+  addStylizedTree,
+  makePaintedMetalMat,
+  texAshlarStone,
+  texPaintedGrass,
+  texPaintedPlanks,
+  texStylizedWater,
+} from "../engine/stylized_kit";
 import type { BoxCollider, Checkpoint, Interactable, MemoryOrb } from "./types";
 
 export interface Level1SceneRefs {
   root: THREE.Group;
-  /** Only solid terrain/stone slabs for camera collision (excludes leaves, flowers, orbs) */
   camBlockers: THREE.Object3D[];
   colliders: BoxCollider[];
   interactables: Interactable[];
@@ -47,13 +52,14 @@ export interface Level1SceneRefs {
   }[];
   hatchMesh: THREE.Mesh;
   waterfallTex: THREE.CanvasTexture;
+  riverTex: THREE.CanvasTexture;
   machineGears: THREE.Group[];
   machineCoreMat: THREE.MeshStandardMaterial;
   machineLight: THREE.PointLight;
   skyCrackGroup: THREE.Group;
   skyCrackMat: THREE.MeshBasicMaterial;
   floatingRocks: { mesh: THREE.Mesh; basePos: [number, number, number]; speed: number }[];
-  clouds: THREE.Group[];
+  clouds: THREE.Object3D[];
   update: (
     timeSec: number,
     gravDir: -1 | 1,
@@ -65,44 +71,21 @@ export interface Level1SceneRefs {
 
 function makeSignTex(title: string, subtitle: string): THREE.CanvasTexture {
   return makeCanvasTex(512, 256, (g, w, h) => {
-    g.fillStyle = "#b87f47";
+    g.fillStyle = "#d49b5c";
     g.fillRect(0, 0, w, h);
-    g.strokeStyle = "#5c391a";
+    g.fillStyle = "rgba(255, 240, 210, 0.25)";
+    g.fillRect(0, 0, w, 34);
+    g.strokeStyle = "#3e2214";
     g.lineWidth = 14;
     g.strokeRect(8, 8, w - 16, h - 16);
-    g.fillStyle = "#2b190d";
+    g.fillStyle = "#241726";
     g.font = "900 42px 'Segoe UI', sans-serif";
     g.textAlign = "center";
     g.fillText(title, w / 2, 108);
-    g.fillStyle = "#4b2c16";
+    g.fillStyle = "#4d2c1b";
     g.font = "700 26px 'Segoe UI', sans-serif";
     g.fillText(subtitle, w / 2, 168);
   });
-}
-
-function makeMossGrassTex(baseHex = "#4f8d42", accentHex = "#6ab253"): THREE.CanvasTexture {
-  return makeCanvasTex(
-    512,
-    512,
-    (g, w, h) => {
-      g.fillStyle = baseHex;
-      g.fillRect(0, 0, w, h);
-      let s = 1337;
-      const rnd = () => {
-        s = (s * 1664525 + 1013904223) >>> 0;
-        return s / 4294967296;
-      };
-      for (let i = 0; i < 480; i++) {
-        g.fillStyle = i % 3 === 0 ? accentHex : i % 2 === 0 ? "#3f7634" : "#80ca62";
-        g.globalAlpha = 0.28 + rnd() * 0.36;
-        g.beginPath();
-        g.ellipse(rnd() * w, rnd() * h, 6 + rnd() * 18, 4 + rnd() * 12, rnd() * Math.PI, 0, Math.PI * 2);
-        g.fill();
-      }
-      g.globalAlpha = 1;
-    },
-    { repeat: [4, 4] },
-  );
 }
 
 function makeLaunchPadTex(): THREE.CanvasTexture {
@@ -111,29 +94,27 @@ function makeLaunchPadTex(): THREE.CanvasTexture {
     const cy = h / 2;
     g.clearRect(0, 0, w, h);
 
-    // Clean painted stone sign ring (no glow)
-    g.fillStyle = "rgba(30, 41, 59, 0.55)";
+    g.fillStyle = "rgba(28, 38, 64, 0.62)";
     g.beginPath();
     g.arc(cx, cy, 98, 0, Math.PI * 2);
     g.fill();
 
-    g.strokeStyle = "#cbd5e1";
+    g.strokeStyle = "#e2e8f0";
     g.lineWidth = 8;
     g.beginPath();
     g.arc(cx, cy, 94, 0, Math.PI * 2);
     g.stroke();
 
     g.strokeStyle = "#38bdf8";
-    g.lineWidth = 5;
+    g.lineWidth = 6;
     g.setLineDash([16, 12]);
     g.beginPath();
     g.arc(cx, cy, 72, 0, Math.PI * 2);
     g.stroke();
     g.setLineDash([]);
 
-    // Clean upward chevron sign
-    g.strokeStyle = "#f8fafc";
-    g.lineWidth = 11;
+    g.strokeStyle = "#ffffff";
+    g.lineWidth = 12;
     g.lineCap = "round";
     g.lineJoin = "round";
     g.beginPath();
@@ -160,32 +141,44 @@ function makeGlowingFlower(
   g.position.set(x, y, z);
   if (upsideDown) g.rotation.x = Math.PI;
 
-  const stoneMat = pbrStd("#7e838a", { roughness: 0.8 });
-  const stemMat = pbrStd("#2d7a47", { roughness: 0.65 });
-  const petalMat = new THREE.MeshStandardMaterial({
-    color: petalHex,
-    emissive: new THREE.Color(emissiveHex),
-    emissiveIntensity: 0.28,
-    roughness: 0.45,
-    metalness: 0.05,
-  });
+  const stoneMat = pbrStd("#d8cbb8", { roughness: 0.82 });
+  const stemMat = pbrStd("#349452", { roughness: 0.68 });
+  // Emissive > 1.2 triggers clean selective HDR bloom on magical petals!
+  const petalMat = applyStylizedToon(
+    new THREE.MeshStandardMaterial({
+      color: petalHex,
+      emissive: new THREE.Color(emissiveHex),
+      emissiveIntensity: 1.35,
+      roughness: 0.35,
+      metalness: 0.05,
+    }),
+  );
 
-  pbrCyl(g, 0.56, 0.72, 0.24, stoneMat, 0, 0.12, 0, { seg: 10 });
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.08, 0.75, 8), stemMat);
+  pbrCyl(g, 0.56, 0.74, 0.26, stoneMat, 0, 0.13, 0, { seg: 10 });
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.085, 0.78, 8), stemMat);
   stem.position.y = 0.58;
   stem.castShadow = true;
   g.add(stem);
 
+  // Stylized leaves along stem
+  for (const s of [-1, 1]) {
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), stemMat);
+    leaf.scale.set(0.6, 0.25, 1.5);
+    leaf.position.set(s * 0.16, 0.48, 0);
+    leaf.rotation.z = s * 0.48;
+    g.add(leaf);
+  }
+
   const head = new THREE.Group();
-  head.position.y = 0.96;
-  const core = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), pbrGold("#ffe478", 0.25));
+  head.position.y = 0.98;
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), pbrGold("#ffe478", 0.25));
   head.add(core);
 
   for (let i = 0; i < 6; i++) {
     const ang = (i / 6) * Math.PI * 2;
-    const petal = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 8), petalMat);
-    petal.scale.set(0.75, 0.35, 1.45);
-    petal.position.set(Math.sin(ang) * 0.28, 0.04, Math.cos(ang) * 0.28);
+    const petal = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), petalMat);
+    petal.scale.set(0.75, 0.36, 1.48);
+    petal.position.set(Math.sin(ang) * 0.29, 0.04, Math.cos(ang) * 0.29);
     petal.rotation.y = ang;
     petal.rotation.x = -0.25;
     head.add(petal);
@@ -199,16 +192,18 @@ function makeGlowingFlower(
 function addLanternPost(parent: THREE.Group, x: number, y: number, z: number, woodMat: THREE.Material): void {
   const g = new THREE.Group();
   g.position.set(x, y, z);
-  pbrCyl(g, 0.06, 0.08, 1.45, woodMat, 0, 0.72, 0, { seg: 8 });
-  pbrBox(g, 0.36, 0.07, 0.08, woodMat, 0.14, 1.38, 0, { radius: 0.02 });
+  const ironMat = makePaintedMetalMat("#3a4254", 0.35);
+  pbrCyl(g, 0.065, 0.09, 1.52, woodMat, 0, 0.76, 0, { seg: 8 });
+  pbrBox(g, 0.42, 0.08, 0.09, woodMat, 0.16, 1.44, 0, { radius: 0.02 });
+  pbrBox(g, 0.16, 0.05, 0.16, ironMat, 0.32, 1.36, 0, { radius: 0.01 });
   const bulbMat = new THREE.MeshStandardMaterial({
-    color: "#fef08a",
+    color: "#fff7c2",
     emissive: new THREE.Color("#f59e0b"),
-    emissiveIntensity: 0.75,
-    roughness: 0.25,
+    emissiveIntensity: 1.65,
+    roughness: 0.2,
   });
-  const bulb = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), bulbMat);
-  bulb.position.set(0.28, 1.24, 0);
+  const bulb = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), bulbMat);
+  bulb.position.set(0.32, 1.24, 0);
   g.add(bulb);
   parent.add(g);
 }
@@ -302,34 +297,34 @@ export function buildLevel1(): Level1SceneRefs {
     return m;
   };
 
-  // Shared PBR materials
+  // ---- Hand-Painted Stylized Reference Materials (clean low-frequency fields + crisp seams) ----
   const grassMat = pbrStd("#ffffff", {
-    map: makeMossGrassTex("#4d8d40", "#6fb854"),
-    roughness: 0.85,
-    roughnessMap: makeRoughnessNoiseTex(71, 155, 0.3, [4, 4]),
+    map: texPaintedGrass("#6fb03b", "#86c84a", "#558f2b", 1337, [4, 4]),
+    roughness: 0.86,
   });
   const cliffRockMat = pbrStd("#ffffff", {
-    map: texCobbleStone("#72675a", "#453e36", 55, [3, 4]),
+    map: texAshlarStone("#b5a38d", "#998772", "#473e37", 55, [3, 4]),
     roughness: 0.88,
-    roughnessMap: makeRoughnessNoiseTex(88, 160, 0.4, [3, 3]),
   });
   const cobbleMat = pbrStd("#ffffff", {
-    map: texCobbleStone("#948b7c", "#584f44", 42, [4, 4]),
-    roughness: 0.72,
+    map: texAshlarStone("#e2d6c4", "#cfc0ab", "#594f47", 42, [3, 6]),
+    roughness: 0.78,
   });
   const plankMat = pbrStd("#ffffff", {
-    map: texPlankFloor("#b67d47", "#7c4c24", 12, [2, 2]),
+    map: texPaintedPlanks("#cb8b4b", "#b9793c", "#2a1812", 12, [2, 2]),
     roughness: 0.76,
   });
   const ruinStoneMat = pbrStd("#ffffff", {
-    map: texCobbleStone("#73818f", "#44505c", 95, [3, 3]),
+    map: texAshlarStone("#cfd8e2", "#b4c1d0", "#414e5e", 95, [3, 3]),
     roughness: 0.78,
   });
-  const mountainRockMat = new THREE.MeshStandardMaterial({
-    color: "#6b655c",
-    roughness: 0.92,
-    flatShading: true,
-  });
+  const mountainRockMat = applyStylizedToon(
+    new THREE.MeshStandardMaterial({
+      color: "#9a8e80",
+      roughness: 0.92,
+      flatShading: true,
+    }),
+  );
 
   // ---- 1. Near Forest Meadow (Spawn Clearing: z = +2.5 .. +16.5, top y = 0) ----
   addTerrainBlock("near_cliff", 17.0, 6.0, 14.0, cliffRockMat, 0, -3.15, 9.5, "ground", 0.25);
@@ -342,81 +337,89 @@ export function buildLevel1(): Level1SceneRefs {
     { id: "bound_east_near", minX: 8.0, maxX: 9.5, minY: -2, maxY: 12, minZ: 2.5, maxZ: 16.5, kind: "wall", active: true },
   );
 
-  // Cobble path & lantern posts
-  pbrBox(root, 2.5, 0.06, 9.5, cobbleMat, 0, 0.01, 8.2, { radius: 0.02, cast: false });
-  pbrBox(root, 3.6, 0.06, 2.0, cobbleMat, -1.7, 0.01, 4.2, { radius: 0.02, cast: false });
-  addLanternPost(root, 1.5, 0, 10.6, plankMat);
-  addLanternPost(root, -1.6, 0, 2.9, plankMat);
+  // Bright ashlar stone path & warm lanterns
+  pbrBox(root, 2.6, 0.07, 9.5, cobbleMat, 0, 0.01, 8.2, { radius: 0.02, cast: false });
+  pbrBox(root, 3.6, 0.07, 2.0, cobbleMat, -1.7, 0.01, 4.2, { radius: 0.02, cast: false });
+  addLanternPost(root, -1.65, 0, 10.6, plankMat);
+  addLanternPost(root, -1.65, 0, 2.9, plankMat);
 
-  // Wooden signpost at clearing
-  pbrCyl(root, 0.07, 0.09, 1.35, plankMat, 2.3, 0.67, 10.6);
-  const signMat = pbrStd("#ffffff", { map: makeSignTex("ANCIENT TOWER", "CROSS THE CANYON →"), roughness: 0.7 });
-  pbrBox(root, 1.35, 0.65, 0.08, signMat, 2.3, 1.25, 10.6, { ry: -0.35, radius: 0.02 });
+  // Hand-painted wooden signpost at clearing
+  pbrCyl(root, 0.07, 0.095, 1.42, plankMat, 2.3, 0.71, 10.6);
+  const signMat = pbrStd("#ffffff", { map: makeSignTex("ANCIENT TOWER", "CROSS THE CANYON →"), roughness: 0.74 });
+  pbrBox(root, 1.4, 0.68, 0.09, signMat, 2.3, 1.28, 10.6, { ry: -0.35, radius: 0.02 });
 
-  // Cozy wooden fence & climbing crate
+  // Cozy timber fences, climbing crate & signature reference iron-banded chest (`short12`/`short13`)
   addTimberFence(root, -6.5, 12.6, -3.2, 13.0, 3, 0.95);
   addTimberFence(root, 3.2, 12.8, 6.5, 12.2, 3, 0.95);
   addTerrainBlock("spawn_crate", 0.95, 0.95, 0.95, plankMat, 3.8, 0.475, 8.8, "crate", 0.06, false);
+  addIronChest(root, -4.4, 0, 10.4, 0.45, 1.05);
+  addIronChest(root, 4.8, 0, 6.2, -0.55, 0.95);
 
-  // Trees & boulders placed outside camera orbit paths so nothing blocks the screen
-  addFoliageTree(root, -6.8, 12.8, { height: 5.0, crownScale: 1.2, seed: 11, leafColor: "#48863d" });
-  addFoliageTree(root, -7.2, 6.4, { height: 4.5, crownScale: 1.1, seed: 12, leafColor: "#3e7838" });
-  addFoliageTree(root, 6.6, 12.2, { height: 4.8, crownScale: 1.15, seed: 13, leafColor: "#509242" });
-  addFoliageTree(root, 7.0, 5.2, { height: 4.3, crownScale: 1.05, seed: 14, leafColor: "#3d7a36" });
-  addBoulderCluster(root, -6.4, 9.5, 1.15, "#7e766b", 21);
-  addBoulderCluster(root, 6.2, 8.2, 1.0, "#756d63", 22);
+  // Stylized two-tone storybook trees & boulders placed outside camera orbit paths
+  addStylizedTree(root, -6.8, 12.8, { height: 5.0, crownScale: 1.22, seed: 11, leafTop: "#67b83c", leafBot: "#42822d" });
+  addStylizedTree(root, -7.2, 6.4, { height: 4.5, crownScale: 1.12, seed: 12, leafTop: "#5aa837", leafBot: "#397228" });
+  addStylizedTree(root, 6.6, 12.2, { height: 4.8, crownScale: 1.16, seed: 13, leafTop: "#71c040", leafBot: "#45882f" });
+  addStylizedTree(root, 7.0, 5.2, { height: 4.3, crownScale: 1.06, seed: 14, leafTop: "#5aa837", leafBot: "#3a7428" });
+  addBoulderCluster(root, -6.4, 9.5, 1.15, "#a69c8e", 21);
+  addBoulderCluster(root, 6.2, 8.2, 1.0, "#9d9284", 22);
 
-  // ---- 2. Deep Canyon, Sculpted Cliffs & Waterfall River (z = -6.5 .. +2.5) ----
-  const canyonFloorMat = pbrWetGround("#483e35", 301, [6, 4]);
+  // ---- 2. Deep Canyon, Sculpted Cliffs & Stylized Cerulean River (z = -6.5 .. +2.5) ----
+  const canyonFloorMat = pbrWetGround("#524a42", 301, [6, 4]);
   const canyonFloor = new THREE.Mesh(new THREE.PlaneGeometry(48, 30), canyonFloorMat);
   canyonFloor.rotation.x = -Math.PI / 2;
   canyonFloor.position.set(0, -5.8, -2);
   canyonFloor.receiveShadow = true;
   root.add(canyonFloor);
 
-  const riverMat = pbrGlass("#3ca6c9", { opacity: 0.68, roughness: 0.08, ior: 1.33, seed: 204 });
+  const riverTex = texStylizedWater("#2ea4de", "#1c7db8", [4, 2]);
+  const riverMat = new THREE.MeshBasicMaterial({
+    map: riverTex,
+    transparent: true,
+    opacity: 0.9,
+  });
   const river = new THREE.Mesh(new THREE.BoxGeometry(42, 0.14, 8.6), riverMat);
   river.position.set(0, -5.2, -2.0);
+  markNoInk(river);
   root.add(river);
 
-  // Dramatic waterfall + foam pool on the east cliff
+  // Stylized waterfall on the east cliff
   const waterfallTex = makeCanvasTex(
     256,
     512,
     (g, w, h) => {
       const gr = g.createLinearGradient(0, 0, w, 0);
-      gr.addColorStop(0, "#3ca3cc");
-      gr.addColorStop(0.5, "#a5f3fc");
-      gr.addColorStop(1, "#3ca3cc");
+      gr.addColorStop(0, "#2b9ed4");
+      gr.addColorStop(0.5, "#baf4ff");
+      gr.addColorStop(1, "#2b9ed4");
       g.fillStyle = gr;
       g.fillRect(0, 0, w, h);
-      g.fillStyle = "rgba(255,255,255,0.48)";
-      for (let i = 0; i < 48; i++) {
-        g.fillRect((i * 37) % w, (i * 71) % h, 9, 58);
+      g.fillStyle = "rgba(255,255,255,0.68)";
+      for (let i = 0; i < 36; i++) {
+        g.fillRect((i * 43) % w, (i * 71) % h, 10, 66);
       }
     },
     { repeat: [1, 2] },
   );
-  const waterfallMat = new THREE.MeshStandardMaterial({
+  const waterfallMat = new THREE.MeshBasicMaterial({
     map: waterfallTex,
-    emissive: new THREE.Color("#2b8eb5"),
-    emissiveIntensity: 0.35,
-    roughness: 0.15,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.9,
   });
   const waterfallMesh = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 9.6), waterfallMat);
   waterfallMesh.position.set(11.0, -0.8, -2.0);
   waterfallMesh.rotation.y = -Math.PI / 2;
+  markNoInk(waterfallMesh);
   root.add(waterfallMesh);
 
-  // Sculpted mossy cliff ridges replacing flat brown box walls
   addSculptedCliffRidge(root, -12.6, -2.0, 41, mountainRockMat, grassMat);
   addSculptedCliffRidge(root, 12.8, -2.0, 42, mountainRockMat, grassMat);
   addSculptedCliffRidge(root, -13.5, 9.5, 43, mountainRockMat, grassMat);
   addSculptedCliffRidge(root, 13.5, 9.5, 44, mountainRockMat, grassMat);
   addSculptedCliffRidge(root, -13.5, -16.0, 45, mountainRockMat, grassMat);
   addSculptedCliffRidge(root, 13.5, -16.0, 46, mountainRockMat, grassMat);
+
+  // Atmospheric distant floating rock pillars (`short12` / `short19` vista depth)
+  addDistantFloatingPillars(root);
 
   // ---- 3. Broken Wooden Bridge ----
   addTerrainBlock("bridge_stub_near", 2.5, 0.24, 2.2, plankMat, 0, -0.08, 1.6, "ground", 0.04);
@@ -431,10 +434,9 @@ export function buildLevel1(): Level1SceneRefs {
     addCatenaryWire(root, [sx, 1.05, 0.7], [sx, -0.45, -0.6], 0.35, 0.024);
   }
 
-  // ---- 4. Checkpoint A: Blue Gravity Flower + Clean Ground Sign Mark (under overhead_1) ----
+  // ---- 4. Checkpoint A: Blue Gravity Flower + Clean Ground Sign Mark ----
   const flower = makeGlowingFlower(root, -2.6, 0.0, 4.0, "#38bdf8", "#0ea5e9", false);
 
-  // Clean painted ground sign circle directly beneath safe center of overhead_1 (-1.4, 3.6) — no glow
   const launchPad = new THREE.Mesh(
     new THREE.PlaneGeometry(2.2, 2.2),
     new THREE.MeshBasicMaterial({
@@ -446,6 +448,7 @@ export function buildLevel1(): Level1SceneRefs {
   );
   launchPad.rotation.x = -Math.PI / 2;
   launchPad.position.set(-1.4, 0.04, 3.6);
+  markNoInk(launchPad);
   root.add(launchPad);
 
   interactables.push({
@@ -471,37 +474,39 @@ export function buildLevel1(): Level1SceneRefs {
   pulseRing.rotation.x = -Math.PI / 2;
   pulseRing.position.set(-2.6, 0.35, 4.0);
   pulseRing.visible = false;
+  markNoInk(pulseRing);
   root.add(pulseRing);
 
-  // ---- 5. Generous Overhead Inverted Ruin Platforms (Ceiling walkable underside at y = 6.2!) ----
-  const cyanMossMat = new THREE.MeshStandardMaterial({
-    color: "#38bdf8",
-    emissive: new THREE.Color("#0284c7"),
-    emissiveIntensity: 1.05,
-    roughness: 0.32,
-  });
+  // ---- 5. Overhead Inverted Ruin Platforms (Ceiling walkable underside at y = 6.2) ----
+  const cyanMossMat = applyStylizedToon(
+    new THREE.MeshStandardMaterial({
+      color: "#5ce1ff",
+      emissive: new THREE.Color("#0ea5e9"),
+      emissiveIntensity: 1.35,
+      roughness: 0.3,
+    }),
+  );
 
-  // Platform O1: Wide catching arch directly over the Gravity Flower clearing (x: -5.2..+4.0, z: -0.5..+6.1)
   addTerrainBlock("overhead_1", 9.2, 1.1, 6.6, ruinStoneMat, -0.6, 6.75, 2.8, "overhead", 0.18);
   pbrBox(root, 8.6, 0.12, 0.28, cyanMossMat, -0.6, 6.18, 5.8, { radius: 0.04, cast: false });
   pbrBox(root, 8.6, 0.12, 0.28, cyanMossMat, -0.6, 6.18, -0.2, { radius: 0.04, cast: false });
 
-  // Platform O2: Mid-canyon floating stepping slab
   addTerrainBlock("overhead_2", 5.2, 1.0, 3.8, ruinStoneMat, 0.0, 6.7, -3.4, "overhead", 0.16);
   pbrBox(root, 4.6, 0.12, 0.24, cyanMossMat, 0.0, 6.18, -3.4, { radius: 0.04, cast: false });
 
-  // Platform O3: Far-side sky arch above far cliff
   addTerrainBlock("overhead_3", 7.4, 1.1, 5.0, ruinStoneMat, 0.0, 6.75, -8.9, "overhead", 0.18);
   pbrBox(root, 6.8, 0.12, 0.28, cyanMossMat, 0.0, 6.18, -6.7, { radius: 0.04, cast: false });
 
-  // Support pillars flanking the sky arches
+  // Ornate stepped stone pillars flanking the sky arches
   for (const [px, pz] of [[-5.6, 4.4], [4.5, 4.4], [-4.8, -9.2], [4.8, -9.2]] as const) {
-    const pil = pbrBox(root, 1.15, 7.4, 1.15, ruinStoneMat, px, 3.6, pz, { radius: 0.12 });
+    const pil = pbrBox(root, 1.15, 7.4, 1.15, ruinStoneMat, px, 3.6, pz, { radius: 0.1 });
+    pbrBox(root, 1.5, 0.45, 1.5, ruinStoneMat, px, 0.22, pz, { radius: 0.06 });
+    pbrBox(root, 1.45, 0.42, 1.45, ruinStoneMat, px, 6.95, pz, { radius: 0.06 });
     camBlockers.push(pil);
   }
 
   // ---- 6. Checkpoint B: Golden Gravity Restore Crystal ----
-  const restore = makeGlowingFlower(root, 0.0, 6.2, -9.6, "#fbbf24", "#f59e0b", true);
+  const restore = makeGlowingFlower(root, 0.0, 6.2, -9.6, "#fde047", "#f59e0b", true);
   interactables.push({
     id: "restore_crystal_1",
     kind: "restore_crystal",
@@ -523,43 +528,58 @@ export function buildLevel1(): Level1SceneRefs {
     { id: "bound_east_far", minX: 8.0, maxX: 9.5, minY: -2, maxY: 12, minZ: -24.0, maxZ: -6.5, kind: "wall", active: true },
   );
 
-  pbrBox(root, 3.0, 0.06, 9.8, cobbleMat, 0, 0.01, -11.4, { radius: 0.02, cast: false });
-  addLanternPost(root, -1.7, 0, -8.5, plankMat);
-  addLanternPost(root, 1.7, 0, -8.5, plankMat);
+  pbrBox(root, 3.0, 0.07, 9.8, cobbleMat, 0, 0.01, -11.4, { radius: 0.02, cast: false });
+  addLanternPost(root, -1.75, 0, -8.5, plankMat);
+  addLanternPost(root, 1.75, 0, -8.5, plankMat);
+  addIronChest(root, -4.2, 0, -11.8, 0.4, 1.0);
 
-  // Courtyard trees kept wide so Orb #3 & Tower view are completely unobstructed
-  addFoliageTree(root, -6.9, -9.8, { height: 4.8, crownScale: 1.1, seed: 31, leafColor: "#46833c" });
-  addFoliageTree(root, 7.0, -10.8, { height: 4.9, crownScale: 1.1, seed: 32, leafColor: "#4f8f41" });
-  addFoliageTree(root, -6.5, -18.8, { height: 5.2, crownScale: 1.2, seed: 33, leafColor: "#3c7435" });
-  addFoliageTree(root, 6.7, -18.8, { height: 4.9, crownScale: 1.15, seed: 34, leafColor: "#48863d" });
-  addBoulderCluster(root, 5.4, -14.0, 1.0, "#726c64", 35);
-  addBoulderCluster(root, -5.6, -14.2, 1.0, "#6a645d", 36);
+  addStylizedTree(root, -6.9, -9.8, { height: 4.8, crownScale: 1.12, seed: 31, leafTop: "#64b338", leafBot: "#3d7a2b" });
+  addStylizedTree(root, 7.0, -10.8, { height: 4.9, crownScale: 1.12, seed: 32, leafTop: "#6ec03f", leafBot: "#42812e" });
+  addStylizedTree(root, -6.5, -18.8, { height: 5.2, crownScale: 1.22, seed: 33, leafTop: "#57a334", leafBot: "#366c26" });
+  addStylizedTree(root, 6.7, -18.8, { height: 4.9, crownScale: 1.16, seed: 34, leafTop: "#64b338", leafBot: "#3e7d2b" });
+  addBoulderCluster(root, 5.4, -14.0, 1.0, "#9d9284", 35);
+  addBoulderCluster(root, -5.6, -14.2, 1.0, "#94897c", 36);
 
-  // ---- 8. The Ancient Tower & Secret Underground Passage ----
+  // ---- 8. Ornate Stylized Ancient Tower (`short19` crisp architectural silhouette) ----
   const towerMat = pbrStd("#ffffff", {
-    map: texCobbleStone("#657180", "#3a434f", 177, [4, 6]),
-    roughness: 0.72,
+    map: texAshlarStone("#d8d3c8", "#beb8ab", "#424a58", 177, [4, 6]),
+    roughness: 0.74,
   });
-  const brassMat = pbrBrass("#d6a545", 0.3);
-  const towerRuneMat = new THREE.MeshStandardMaterial({
-    color: "#38bdf8",
-    emissive: new THREE.Color("#0ea5e9"),
-    emissiveIntensity: 0.45,
-    roughness: 0.3,
-  });
+  const brassMat = makePaintedMetalMat("#e5b248", 0.28);
+  const towerRuneMat = applyStylizedToon(
+    new THREE.MeshStandardMaterial({
+      color: "#5ce1ff",
+      emissive: new THREE.Color("#0ea5e9"),
+      emissiveIntensity: 1.35,
+      roughness: 0.28,
+    }),
+  );
 
-  addTerrainBlock("tower_base", 4.6, 1.2, 4.6, ruinStoneMat, 0, 0.6, -18.8, "wall", 0.16);
-  addTerrainBlock("tower_body", 3.2, 7.2, 3.2, towerMat, 0, 4.8, -18.8, "wall", 0.2);
-  pbrCyl(root, 1.85, 2.05, 0.45, brassMat, 0, 8.5, -18.8, { seg: 12 });
-  pbrCyl(root, 0.18, 1.55, 2.3, brassMat, 0, 9.8, -18.8, { seg: 12 });
-  pbrBox(root, 2.2, 2.8, 0.16, towerRuneMat, 0, 3.4, -17.16, { radius: 0.04, cast: false });
-  pbrCyl(root, 1.72, 1.72, 0.22, towerRuneMat, 0, 6.2, -18.8, { seg: 16 });
-  const towerLight = addPbrPointLight(root, "#38bdf8", 3.5, 14, 0, 4.5, -16.6);
+  // Stepped masonry plinth, main tower shaft, corner buttresses, cornice & ornate brass spire
+  addTerrainBlock("tower_base", 4.8, 1.2, 4.8, ruinStoneMat, 0, 0.6, -18.8, "wall", 0.12);
+  addTerrainBlock("tower_body", 3.3, 7.4, 3.3, towerMat, 0, 4.9, -18.8, "wall", 0.14);
+  for (const bx of [-1.85, 1.85]) {
+    for (const bz of [-17.05, -20.55]) {
+      pbrBox(root, 0.58, 7.2, 0.58, ruinStoneMat, bx, 4.4, bz, { radius: 0.06 });
+    }
+  }
+  pbrBox(root, 3.9, 0.36, 3.9, ruinStoneMat, 0, 8.6, -18.8, { radius: 0.06 });
+  pbrCyl(root, 1.85, 2.08, 0.45, brassMat, 0, 8.95, -18.8, { seg: 12 });
+  pbrCyl(root, 0.22, 1.65, 2.5, brassMat, 0, 10.35, -18.8, { seg: 12 });
+  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), brassMat);
+  finial.position.set(0, 11.75, -18.8);
+  root.add(finial);
+
+  // Glowing carved portal frame & rune rings
+  pbrBox(root, 2.5, 3.1, 0.22, ruinStoneMat, 0, 3.45, -17.12, { radius: 0.04 });
+  pbrBox(root, 1.95, 2.55, 0.24, towerRuneMat, 0, 3.4, -17.08, { radius: 0.03, cast: false });
+  pbrCyl(root, 1.82, 1.82, 0.24, towerRuneMat, 0, 6.4, -18.8, { seg: 16 });
+  const towerLight = addPbrPointLight(root, "#38bdf8", 3.5, 14, 0, 4.5, -16.4);
 
   const towerBeam = new THREE.Mesh(
     new THREE.CylinderGeometry(0.45, 0.75, 26, 16),
     new THREE.MeshBasicMaterial({
-      color: "#67e8f9",
+      color: "#7dd3fc",
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -567,17 +587,19 @@ export function buildLevel1(): Level1SceneRefs {
   );
   towerBeam.position.set(0, 21.5, -18.8);
   towerBeam.visible = false;
+  markNoInk(towerBeam);
   root.add(towerBeam);
 
-  const darkPitMat = new THREE.MeshBasicMaterial({ color: "#090d16" });
+  const darkPitMat = new THREE.MeshBasicMaterial({ color: "#15192e" });
   pbrBox(root, 2.2, 0.1, 2.6, darkPitMat, 0, -0.02, -14.6, { cast: false, recv: false });
   for (let s = 0; s < 5; s++) {
     pbrBox(root, 1.9, 0.22, 0.48, ruinStoneMat, 0, -0.22 - s * 0.24, -13.6 - s * 0.44, { radius: 0.03 });
   }
   const hatchMesh = pbrBox(root, 2.45, 0.22, 2.85, ruinStoneMat, 0, 0.08, -14.6, { radius: 0.05 });
-  const runeRing = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.2, 32), towerRuneMat);
+  const runeRing = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.22, 32), towerRuneMat);
   runeRing.rotation.x = -Math.PI / 2;
   runeRing.position.set(0, 0.05, -12.6);
+  markNoInk(runeRing);
   root.add(runeRing);
 
   interactables.push({
@@ -590,26 +612,25 @@ export function buildLevel1(): Level1SceneRefs {
     activated: false,
   });
 
-  // Courtyard flowers placed comfortably to the sides
   const f1 = makeGlowingFlower(root, -3.6, 0, -14.2, "#60a5fa", "#38bdf8", false);
   const f2 = makeGlowingFlower(root, 3.6, 0, -14.2, "#60a5fa", "#38bdf8", false);
   const f3 = makeGlowingFlower(root, -3.2, 0, -16.8, "#60a5fa", "#38bdf8", false);
   const f4 = makeGlowingFlower(root, 3.2, 0, -16.8, "#60a5fa", "#38bdf8", false);
   const courtyardFlowers = [f1, f2, f3, f4].map((cf) => {
-    cf.mat.emissiveIntensity = 0.15;
+    cf.mat.emissiveIntensity = 0.4;
     return cf;
   });
 
-  // ---- 9. Subterranean Ancient Machine Chamber (y = -13, z = -18.8, for 70s Opening Story!) ----
+  // ---- 9. Subterranean Ancient Machine Chamber ----
   const chamber = new THREE.Group();
   chamber.position.set(0, -13.0, -18.8);
-  const darkVaultMat = pbrStd("#222838", { roughness: 0.85, metalness: 0.2 });
+  const darkVaultMat = pbrStd("#2d3452", { roughness: 0.82, metalness: 0.18 });
   pbrCyl(chamber, 6.2, 6.2, 0.4, darkVaultMat, 0, -2.2, 0, { seg: 20 });
   pbrCyl(chamber, 6.5, 6.5, 5.2, darkVaultMat, 0, 0.4, -3.0, { seg: 16 });
   const machineCoreMat = new THREE.MeshStandardMaterial({
-    color: "#38bdf8",
-    emissive: new THREE.Color("#0284c7"),
-    emissiveIntensity: 1.8,
+    color: "#5ce1ff",
+    emissive: new THREE.Color("#0ea5e9"),
+    emissiveIntensity: 2.0,
     roughness: 0.15,
     metalness: 0.3,
   });
@@ -630,7 +651,7 @@ export function buildLevel1(): Level1SceneRefs {
   root.add(chamber);
   machineLight.intensity = 0;
 
-  // ---- 10. Sky Rift & Floating Anomalies (for Opening Story + Distant Atmosphere) ----
+  // ---- 10. Sky Rift, Floating Rocks & 3-Tone Painted Puffy Clouds (NOINK) ----
   const skyCrackGroup = new THREE.Group();
   skyCrackGroup.position.set(0, 21.0, -24.0);
   const skyCrackMat = new THREE.MeshBasicMaterial({
@@ -645,6 +666,7 @@ export function buildLevel1(): Level1SceneRefs {
     bolt.rotation.z = (i % 2 === 0 ? 1 : -1) * (0.28 + i * 0.08);
     skyCrackGroup.add(bolt);
   }
+  markNoInk(skyCrackGroup);
   root.add(skyCrackGroup);
 
   const floatingRocks: { mesh: THREE.Mesh; basePos: [number, number, number]; speed: number }[] = [];
@@ -666,44 +688,32 @@ export function buildLevel1(): Level1SceneRefs {
     floatingRocks.push({ mesh: rMesh, basePos: bp, speed: 0.9 + (idx % 4) * 0.35 });
   });
 
-  // Stylized soft white clouds
-  const clouds: THREE.Group[] = [];
-  const cloudMat = new THREE.MeshStandardMaterial({ color: "#fbf8f1", roughness: 0.95, metalness: 0 });
-  const cloudSpots: [number, number, number][] = [
-    [-18, 20, -28],
-    [16, 22, -32],
-    [0, 24, -44],
-    [-26, 18, 4],
-    [26, 19, 6],
-  ];
-  for (const [cx, cy, cz] of cloudSpots) {
-    const cg = new THREE.Group();
-    cg.position.set(cx, cy, cz);
-    for (let j = 0; j < 3; j++) {
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(2.2 - j * 0.35, 10, 8), cloudMat);
-      puff.scale.set(1.5, 0.72, 1.0);
-      puff.position.set((j - 1) * 2.1, (j % 2) * 0.45, 0);
-      cg.add(puff);
-    }
-    root.add(cg);
-    clouds.push(cg);
-  }
+  // Reference 3-tone puffy clouds with cool lavender undersides (tagged NOINK)
+  const clouds = addPuffyCloudCluster(root, [
+    [-22, 22, -38, 12],
+    [20, 24, -42, 13],
+    [0, 26, -54, 15],
+    [-34, 19, -8, 10],
+    [34, 20, -6, 11],
+    [-12, 21, -72, 16],
+    [18, 22, -76, 15],
+  ]);
 
-  // ---- 11. Collectible Memory Orbs ----
+  // ---- 11. Collectible Memory Orbs (HDR Bloom > 1.6) ----
   const orbs: MemoryOrb[] = [
     { id: "orb_1", pos: [3.8, 1.55, 8.8], collected: false },
     { id: "orb_2", pos: [0.0, 4.9, -3.4], collected: false },
     { id: "orb_3", pos: [3.6, 1.05, -11.5], collected: false },
   ];
   const orbMat = new THREE.MeshStandardMaterial({
-    color: "#fde047",
+    color: "#fef08a",
     emissive: new THREE.Color("#facc15"),
-    emissiveIntensity: 1.6,
+    emissiveIntensity: 1.85,
     roughness: 0.15,
-    metalness: 0.4,
+    metalness: 0.3,
   });
   for (const orb of orbs) {
-    const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 1), orbMat);
+    const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.3, 1), orbMat);
     m.position.set(...orb.pos);
     m.castShadow = true;
     root.add(m);
@@ -720,28 +730,27 @@ export function buildLevel1(): Level1SceneRefs {
   // ---- Animation Update Loop ----
   const update = (
     timeSec: number,
-    gravDir: -1 | 1,
+    _gravDir: -1 | 1,
     pulseAge: number,
     cutsceneT: number,
     openingAnomaly: number,
   ) => {
     waterfallTex.offset.y = -(timeSec * 0.85) % 1;
+    riverTex.offset.x = (timeSec * 0.12) % 1;
 
-    flower.group.children[2].rotation.y = timeSec * 0.7;
-    flower.mat.emissiveIntensity = 0.28;
+    flower.group.children[4].rotation.y = timeSec * 0.7;
+    flower.mat.emissiveIntensity = 1.35 + Math.sin(timeSec * 2.8) * 0.2;
 
-    restore.group.children[2].rotation.y = -timeSec * 0.9;
-    restore.mat.emissiveIntensity = 0.35;
+    restore.group.children[4].rotation.y = -timeSec * 0.9;
+    restore.mat.emissiveIntensity = 1.45 + Math.sin(timeSec * 3.1) * 0.2;
 
-    // Gears in subterranean machine chamber spin faster during anomaly
     const gearSpeed = 0.6 + openingAnomaly * 2.8;
     machineGears[0].rotation.z = timeSec * gearSpeed;
     machineGears[1].rotation.z = -timeSec * gearSpeed * 1.4;
     machineGears[2].rotation.z = timeSec * gearSpeed * 0.75;
-    machineCoreMat.emissiveIntensity = 1.6 + Math.sin(timeSec * 4.0) * 0.45 + openingAnomaly * 2.0;
+    machineCoreMat.emissiveIntensity = 1.8 + Math.sin(timeSec * 4.0) * 0.45 + openingAnomaly * 2.0;
     machineLight.intensity = 6.0 + openingAnomaly * 8.0;
 
-    // Sky crack & floating boulders
     skyCrackMat.opacity = Math.max(0.18, openingAnomaly * 0.92);
     floatingRocks.forEach((fr, idx) => {
       const lift = openingAnomaly * 3.2;
@@ -751,7 +760,7 @@ export function buildLevel1(): Level1SceneRefs {
     });
 
     clouds.forEach((cg, idx) => {
-      cg.position.x += Math.sin(timeSec * 0.08 + idx) * 0.004;
+      cg.position.x += Math.sin(timeSec * 0.08 + idx) * 0.005;
     });
 
     if (pulseAge >= 0 && pulseAge < 0.75) {
@@ -777,12 +786,12 @@ export function buildLevel1(): Level1SceneRefs {
       courtyardFlowers.forEach((cf, idx) => {
         const start = 1.8 + idx * 0.45;
         const k = Math.max(0, Math.min(1, (cutsceneT - start) / 0.6));
-        cf.mat.emissiveIntensity = 0.15 + k * 0.85;
+        cf.mat.emissiveIntensity = 0.4 + k * 1.35;
       });
       const beamK = Math.max(0, Math.min(1, (cutsceneT - 3.8) / 0.8));
       towerBeam.visible = beamK > 0.01;
       (towerBeam.material as THREE.MeshBasicMaterial).opacity = beamK * 0.75;
-      towerRuneMat.emissiveIntensity = 0.45 + beamK * 2.4;
+      towerRuneMat.emissiveIntensity = 1.35 + beamK * 2.4;
       towerLight.intensity = 3.5 + beamK * 11.0;
 
       const hatchK = Math.max(0, Math.min(1, (cutsceneT - 5.8) / 1.8));
@@ -791,7 +800,7 @@ export function buildLevel1(): Level1SceneRefs {
     } else {
       hatchMesh.position.x = 0;
       towerBeam.visible = false;
-      towerRuneMat.emissiveIntensity = 0.5 + Math.sin(timeSec * 2.2) * 0.15;
+      towerRuneMat.emissiveIntensity = 1.25 + Math.sin(timeSec * 2.2) * 0.2;
     }
   };
 
@@ -813,6 +822,7 @@ export function buildLevel1(): Level1SceneRefs {
     courtyardFlowers,
     hatchMesh,
     waterfallTex,
+    riverTex,
     machineGears,
     machineCoreMat,
     machineLight,

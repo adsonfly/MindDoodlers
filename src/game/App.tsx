@@ -30,13 +30,14 @@ export const App: React.FC = () => {
     return Number.isFinite(n) ? n : null;
   })();
   const initialPlayAt = new URLSearchParams(window.location.search).get("playAt");
+  const initialAutostart = new URLSearchParams(window.location.search).get("autostart") === "1";
 
   const isMobile =
     typeof window !== "undefined" &&
     (window.innerWidth < 1024 || "ontouchstart" in window || navigator.maxTouchPoints > 0);
 
   const [phase, setPhase] = useState<GamePhase>(
-    initialStoryAt !== null ? "opening" : initialPlayAt ? "playing" : "title",
+    initialStoryAt !== null ? "opening" : initialPlayAt || initialAutostart ? "playing" : "title",
   );
   const [fpsCap, setFpsCap] = useState<30 | 60>(isMobile ? 30 : 60);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
@@ -75,7 +76,10 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div style={{ position: "relative", width: "100vw", height: "100vh", overflow: "hidden", background: "#0d1322" }}>
+    <div
+      data-phase={phase}
+      style={{ position: "relative", width: "100vw", height: "100vh", overflow: "hidden", background: "#0d1322" }}
+    >
       <GameCanvas
         phase={phase}
         fpsCap={fpsCap}

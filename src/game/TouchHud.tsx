@@ -325,8 +325,7 @@ export const TouchHud: React.FC<TouchHudProps> = ({
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <div
                 style={{
-                  background: "rgba(15, 23, 42, 0.65)",
-                  backdropFilter: "blur(6px)",
+                  background: "rgba(15, 23, 42, 0.78)",
                   border: "1px solid rgba(255,255,255,0.16)",
                   borderRadius: 12,
                   padding: "6px 12px",
@@ -502,13 +501,12 @@ export const TouchHud: React.FC<TouchHudProps> = ({
                 width: 80,
                 height: 80,
                 borderRadius: "50%",
-                background: "rgba(255, 255, 255, 0.22)",
+                background: "rgba(15, 23, 42, 0.56)",
                 border: "2.5px solid rgba(255, 255, 255, 0.72)",
                 color: "#ffffff",
                 fontSize: 14,
                 fontWeight: 900,
                 cursor: "pointer",
-                backdropFilter: "blur(4px)",
                 boxShadow: "0 6px 18px rgba(0,0,0,0.35)",
               }}
             >
@@ -524,8 +522,7 @@ export const TouchHud: React.FC<TouchHudProps> = ({
                 position: "absolute",
                 inset: 0,
                 pointerEvents: "auto",
-                background: "rgba(7, 11, 22, 0.72)",
-                backdropFilter: "blur(6px)",
+                background: "rgba(7, 11, 22, 0.82)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -604,8 +601,7 @@ export const TouchHud: React.FC<TouchHudProps> = ({
             flexDirection: "column",
             alignItems: "center",
             justifyContent: "center",
-            background: "rgba(9, 13, 24, 0.85)",
-            backdropFilter: "blur(8px)",
+            background: "rgba(9, 13, 24, 0.9)",
             color: "#f8fafc",
             textAlign: "center",
             padding: 24,

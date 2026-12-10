@@ -3,15 +3,15 @@
 // bean torsos, single-stroke limbs with ink-dot hands, thick-thin plum outline weighted away from light,
 // active story props (yokeBuckets, wrench, blueprint, coinBag, blistered wraps, emptyPockets), and 2D FX.
 // Design space: 600 x 1000 (soles at y = 975).
-export const INK = "#3B1A24";
-export const SKIN = "#ffe2c2";
+export const INK = "#241726";
+export const SKIN = "#fef9f6";
 const WHITE = "#ffffff";
-const MOUTH = "#5a1e28";
+const MOUTH = "#4d1a28";
 const TONGUE = "#e86e78";
 type C3 = [number, number, number];
-const SH_SKIN: C3 = [0.96, 0.86, 0.84];
-const SH_CLOTH: C3 = [0.64, 0.66, 0.74];
-const SH_FELT: C3 = [0.62, 0.62, 0.70];
+const SH_SKIN: C3 = [0.87, 0.85, 0.94];
+const SH_CLOTH: C3 = [0.62, 0.64, 0.76];
+const SH_FELT: C3 = [0.60, 0.60, 0.72];
 
 export type Build = "adult" | "stout" | "kid";
 export type Outfit = {

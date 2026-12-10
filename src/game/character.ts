@@ -1,40 +1,49 @@
 /**
- * Interactive 2D-in-3D MindDoodlers Character Renderer (`src/game/character.ts`).
- * Uses the exact `toon.ts` 3-angle turnaround artwork (`bodyFront`, `bodySide`, `bodyBack`),
- * curved-normal `BODY_GEO` billboard, `LEAD_MINDDOODLER` outfit, real 3D shadow capsule,
- * and smooth 180° gravity-inversion roll for upside-down ceiling walking.
+ * Interactive 2D-in-3D MindDoodlers Character Renderer V2 (`src/game/character.ts`).
+ * Reference-grade upgrade:
+ *  - Custom `cardShade` GLSL shader preserving bright white/skin heads (V >= 0.92) and crisp #241726 ink lines
+ *  - Curved-normal directional scene shading + subtle rim light + dramatic practical light-pool split (flower/core)
+ *  - Tagged NOINK so 3D World InkPass never boxes or double-outlines characters
+ *  - Exact 4-frame half-lid blink envelope (0.5 -> 1 -> 1 -> 0.5) & live 2D sun-angle crescent shading
+ *  - Planted bouncy walk bob + sun-offset soft multiply ground contact shadow
  */
 import * as THREE from "three";
 import { Pen, bodyBack, bodyFront, bodySide, type BodyMode, type Outfit } from "../engine/toon";
-import { LEAD_MINDDOODLER, PBR_CHAR_AMBIENT, SU } from "../engine/pbr_actors";
+import { LEAD_MINDDOODLER, SU } from "../engine/pbr_actors";
 import { makeCanvasTex } from "../engine/pbr_kit";
+import { STYLE_UNIFORMS, computeSunDir2D, markNoInk, sampleBlinkLid } from "../engine/style_core";
 import type { GravityDir } from "./types";
 
 export const HERO_OUTFIT: Outfit = {
   ...LEAD_MINDDOODLER,
+  skin: "#fef9f6",
+  jacket: "#0ca4aa",
+  sleeves: "#0d9096",
+  hair: "#7a4924",
+  pants: "#3c4962",
+  boots: "#42302a",
 };
 
 export const SHADOW_OUTFIT: Outfit = {
-  jacket: "#252136",
-  sleeves: "#332e4a",
-  pants: "#1f1c2e",
-  boots: "#1a1726",
+  jacket: "#2e284a", // L* >= 20 plum-indigo (never crushed black)
+  sleeves: "#3d3560",
+  pants: "#27233f",
+  boots: "#241e36",
   hat: "hair",
-  hair: "#1b1829",
-  skin: "#dcd6ee",
+  hair: "#211d36",
+  skin: "#e3ddf5",
   glasses: false,
-  scarf: "#4be1ff",
+  scarf: "#5ce1ff",
   build: "adult",
 };
 
 type AngleView = "front" | "side" | "back";
-
 type TexEntry = { cv: HTMLCanvasElement; tex: THREE.CanvasTexture; w: number; h: number };
 
 const CARD_W = 600 * SU;
 const CARD_H = 1000 * SU;
 
-// Feet-at-origin curved-normal billboard (matches pbr_actors.ts BODY_GEO)
+// Curved-normal billboard (10x1 subdivided cylinder arc) so scene directional light & practical pools sculpt the 2D card
 const GAME_BODY_GEO = (() => {
   const g = new THREE.PlaneGeometry(CARD_W, CARD_H, 10, 1);
   g.translate(0, (975 - 500) * SU, 0);
@@ -43,7 +52,7 @@ const GAME_BODY_GEO = (() => {
   for (let i = 0; i < pos.count; i++) {
     const nxFrac = pos.getX(i) / (CARD_W * 0.5);
     const ang = nxFrac * 0.85;
-    nrm.setXYZ(i, Math.sin(ang), 0.08, Math.cos(ang));
+    nrm.setXYZ(i, Math.sin(ang), 0.1, Math.cos(ang));
   }
   nrm.needsUpdate = true;
   return g;
@@ -58,41 +67,126 @@ const BLANK_TEX = (() => {
 const makeBlobTex = () =>
   makeCanvasTex(128, 128, (g) => {
     g.clearRect(0, 0, 128, 128);
-    const gr = g.createRadialGradient(64, 64, 8, 64, 64, 62);
-    gr.addColorStop(0, "rgba(18, 15, 30, 0.62)");
-    gr.addColorStop(0.55, "rgba(18, 15, 30, 0.24)");
-    gr.addColorStop(1, "rgba(18, 15, 30, 0.0)");
+    const gr = g.createRadialGradient(64, 64, 6, 64, 64, 60);
+    gr.addColorStop(0, "rgba(24, 18, 42, 0.58)");
+    gr.addColorStop(0.55, "rgba(24, 18, 42, 0.24)");
+    gr.addColorStop(1, "rgba(24, 18, 42, 0.0)");
     g.fillStyle = gr;
     g.fillRect(0, 0, 128, 128);
   });
 
-function makeShadowCardMat(): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({
-    map: BLANK_TEX,
+const CARD_SHADE_VERT = `
+varying vec2 vUv;
+varying vec3 vWorldNormal;
+varying vec3 vWorldPos;
+varying float vFogDepth;
+
+void main() {
+  vUv = uv;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  vec4 mv = viewMatrix * wp;
+  vFogDepth = -mv.z;
+  gl_Position = projectionMatrix * mv;
+}
+`;
+
+const CARD_SHADE_FRAG = `
+precision highp float;
+varying vec2 vUv;
+varying vec3 vWorldNormal;
+varying vec3 vWorldPos;
+varying float vFogDepth;
+
+uniform sampler2D uMap;
+uniform vec3 uSunDir;
+uniform vec3 uCharLitCol;
+uniform vec3 uCharShadeCol;
+uniform vec3 uCharRimCol;
+uniform float uCharRimStrength;
+uniform vec3 uAccentPos;
+uniform vec3 uAccentCol;
+uniform float uAccentIntensity;
+uniform vec3 uFogColor;
+uniform float uFogNear;
+uniform float uFogFar;
+
+void main() {
+  vec4 tex = texture2D(uMap, vUv);
+  if (tex.a < 0.12) discard;
+
+  // Convert sRGB canvas art to linear space for HDR pipeline
+  vec3 albedo = pow(max(tex.rgb, vec3(0.0)), vec3(2.2));
+  float lum = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+  // Protect crisp dark-plum ink lines from being washed out by shading or rim
+  float inkProtect = smoothstep(0.025, 0.09, lum);
+
+  vec3 wn = normalize(vWorldNormal);
+  vec3 viewDir = normalize(cameraPosition - vWorldPos);
+  if (!gl_FrontFacing) wn = -wn;
+
+  // Smooth directional scene ramp across curved billboard normal
+  float ndl = dot(wn, normalize(uSunDir));
+  float litMask = smoothstep(-0.35, 0.45, ndl);
+  vec3 sceneTint = mix(uCharShadeCol, uCharLitCol, litMask);
+
+  // Subtle top/edge rim light matching reference character integration
+  float fresnel = pow(1.0 - max(dot(wn, viewDir), 0.0), 2.4);
+  vec3 rim = uCharRimCol * fresnel * uCharRimStrength * inkProtect;
+
+  // Dramatic practical point-light split (Glowing Flower / Ancient Machine Core)
+  vec3 accentLift = vec3(0.0);
+  if (uAccentIntensity > 0.01) {
+    vec3 toLight = uAccentPos - vWorldPos;
+    float d = length(toLight);
+    vec3 lDir = toLight / max(d, 0.001);
+    float att = 1.0 / (1.0 + d * d * 0.14);
+    float splitNdl = smoothstep(-0.15, 0.42, dot(wn, lDir));
+    accentLift = uAccentCol * (0.25 + 0.85 * splitNdl) * att * uAccentIntensity * inkProtect;
+  }
+
+  // Keep heads bright & readable (clamp max below bloom threshold 1.02 so white faces never wash out!)
+  vec3 col = albedo * mix(vec3(1.0), sceneTint, inkProtect) + rim + accentLift * albedo;
+  col = min(col, vec3(0.98));
+
+  // Subtle aerial perspective fog blend (kept lighter on characters so hero pops crisply)
+  float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth) * 0.65;
+  col = mix(col, pow(max(uFogColor, vec3(0.0)), vec3(2.2)), clamp(fogFactor, 0.0, 0.65));
+
+  gl_FragColor = vec4(col, tex.a);
+}
+`;
+
+function makeCardShadeMat(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: CARD_SHADE_VERT,
+    fragmentShader: CARD_SHADE_FRAG,
     transparent: true,
-    alphaTest: 0.08,
-    roughness: 0.84,
-    metalness: 0.0,
+    depthWrite: true,
     side: THREE.DoubleSide,
+    uniforms: {
+      uMap: { value: BLANK_TEX },
+      uSunDir: STYLE_UNIFORMS.uSunDir,
+      uCharLitCol: STYLE_UNIFORMS.uCharLitCol,
+      uCharShadeCol: STYLE_UNIFORMS.uCharShadeCol,
+      uCharRimCol: STYLE_UNIFORMS.uCharRimCol,
+      uCharRimStrength: STYLE_UNIFORMS.uCharRimStrength,
+      uAccentPos: STYLE_UNIFORMS.uCharAccentPos,
+      uAccentCol: STYLE_UNIFORMS.uCharAccentCol,
+      uAccentIntensity: STYLE_UNIFORMS.uCharAccentIntensity,
+      uFogColor: { value: new THREE.Color("#cce6f7") },
+      uFogNear: { value: 26 },
+      uFogFar: { value: 170 },
+    },
   });
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uPbrCharAmb = PBR_CHAR_AMBIENT;
-    shader.fragmentShader =
-      "uniform vec3 uPbrCharAmb;\n" +
-      shader.fragmentShader.replace(
-        "#include <lights_fragment_end>",
-        `#include <lights_fragment_end>
-         reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * 0.45 + diffuseColor.rgb * uPbrCharAmb;`,
-      );
-  };
-  return mat;
 }
 
 export class GameDoodleActor {
   readonly group = new THREE.Group();
   private pivot = new THREE.Group();
   private mesh: THREE.Mesh;
-  private mat: THREE.MeshStandardMaterial;
+  private mat: THREE.ShaderMaterial;
   private depthMat: THREE.MeshDepthMaterial;
   private shadowCapsule: THREE.Mesh;
   private blob: THREE.Mesh;
@@ -107,18 +201,18 @@ export class GameDoodleActor {
     this.scale = opts.scale ?? 1.0;
     this.seed = opts.seed ?? 7;
 
-    this.mat = makeShadowCardMat();
+    this.mat = makeCardShadeMat();
     this.depthMat = new THREE.MeshDepthMaterial({
       depthPacking: THREE.RGBADepthPacking,
       map: BLANK_TEX,
-      alphaTest: 0.08,
+      alphaTest: 0.12,
     });
 
     this.mesh = new THREE.Mesh(GAME_BODY_GEO, this.mat);
     this.mesh.customDepthMaterial = this.depthMat;
-    this.mesh.renderOrder = 1;
+    this.mesh.renderOrder = 2;
     this.mesh.castShadow = false;
-    this.mesh.receiveShadow = true;
+    this.mesh.receiveShadow = false;
     this.mesh.frustumCulled = false;
 
     this.shadowCapsule = new THREE.Mesh(
@@ -131,21 +225,23 @@ export class GameDoodleActor {
     this.shadowCapsule.scale.setScalar(this.scale);
 
     this.blob = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.95 * this.scale, 0.62 * this.scale),
+      new THREE.PlaneGeometry(1.02 * this.scale, 0.68 * this.scale),
       new THREE.MeshBasicMaterial({
         map: makeBlobTex(),
         transparent: true,
         depthWrite: false,
-        opacity: 0.8,
+        opacity: 0.78,
         side: THREE.DoubleSide,
       }),
     );
     this.blob.rotation.x = -Math.PI / 2;
-    this.blob.position.y = 0.015;
+    this.blob.position.y = 0.018;
     this.blob.renderOrder = 0;
 
     this.pivot.add(this.mesh, this.shadowCapsule, this.blob);
     this.group.add(this.pivot);
+    // CRITICAL: Tag entire character group NOINK so the 3D World InkPass never boxes or double-outlines them!
+    markNoInk(this.group);
   }
 
   private pickView(yaw: number, pos: THREE.Vector3, camPos: THREE.Vector3): { view: AngleView; face: -1 | 0 | 1 } {
@@ -182,18 +278,42 @@ export class GameDoodleActor {
     timeSec: number;
     grounded: boolean;
     surfaceY?: number;
+    fogColor?: THREE.Color;
+    fogNear?: number;
+    fogFar?: number;
   }): void {
-    const { pos, yaw, visualRoll, gravDir, camPos, mode, phase, expr, squash, tilt = 0, timeSec, grounded, surfaceY } = params;
+    const {
+      pos,
+      yaw,
+      visualRoll,
+      gravDir,
+      camPos,
+      mode,
+      phase,
+      expr,
+      squash,
+      tilt = 0,
+      timeSec,
+      grounded,
+      surfaceY,
+      fogColor,
+      fogNear,
+      fogFar,
+    } = params;
 
-    this.group.position.copy(pos);
-    // Smoothly flip entire character pivot around Z (in local yaw space) when gravity inverts
+    if (fogColor) (this.mat.uniforms.uFogColor.value as THREE.Color).copy(fogColor);
+    if (fogNear !== undefined) this.mat.uniforms.uFogNear.value = fogNear;
+    if (fogFar !== undefined) this.mat.uniforms.uFogFar.value = fogFar;
+
+    // Reference planted walk bounce (4% vertical bob synchronized to 2x stride frequency)
+    const walkBob = mode === "walk" && grounded ? Math.abs(Math.sin(phase * Math.PI * 2)) * 0.055 * this.scale : 0;
+    this.group.position.set(pos.x, pos.y + (gravDir < 0 ? walkBob : -walkBob), pos.z);
+
     const camYaw = Math.atan2(camPos.x - pos.x, camPos.z - pos.z);
     this.mesh.rotation.y = camYaw;
 
-    // Apply visualRoll around camera-forward-perpendicular axis (camera right) by rotating pivot along camYaw!
     this.pivot.rotation.set(0, 0, 0);
     if (Math.abs(visualRoll) > 0.001) {
-      // Rotate around the axis pointing toward the camera so the doodle flips cleanly upside down in screen space
       this.pivot.rotation.order = "YXZ";
       this.pivot.rotation.y = camYaw;
       this.pivot.rotation.z = visualRoll;
@@ -201,20 +321,29 @@ export class GameDoodleActor {
     }
 
     const { view, face } = this.pickView(yaw, pos, camPos);
-    const blink = ((Math.floor(timeSec * 30) + this.seed * 19) % 97) < 3;
+    // Exact 4-frame half-lid blink (0, 0.5, 1, 1, 0.5)
+    const lid = sampleBlinkLid(timeSec, this.seed);
     const breathe = Math.sin(timeSec * 2.6 + this.seed);
     const cyc = ((phase % 1) + 1) % 1;
+
+    // Live 2D screen-space sun angle synced to 3D sun (quantized into 8 clean buckets for fast caching)
+    const sun2D = computeSunDir2D(STYLE_UNIFORMS.uSunDir.value, camPos, pos);
+    const lightBucket = Math.round((sun2D / (Math.PI * 2)) * 8);
+    const qLight = (lightBucket / 8) * Math.PI * 2;
+    const headTilt = mode === "stand" ? Math.sin(timeSec * 1.4 + this.seed) * 2.2 : 0;
+
     const qPhase = Math.round(cyc * 24);
     const qSq = Math.round(squash * 12);
     const qTilt = Math.round(tilt * 2);
+    const qHeadTilt = Math.round(headTilt);
     const qBreathe = Math.round(breathe * 3);
+    const qLid = Math.round(lid * 2);
     const vTag = view === "back" ? "B" : view === "side" ? "S" : "F";
-    const key = `${vTag}|${face}|${mode}|${expr}|${blink ? 1 : 0}|${qPhase}|${qSq}|${qTilt}|${qBreathe}`;
+    const key = `${vTag}|${face}|${mode}|${expr}|${qLid}|${qPhase}|${qSq}|${qTilt}|${qHeadTilt}|${qBreathe}|${lightBucket}`;
 
     let entry = this.cache.get(key);
     if (!entry) {
-      // Keep canvas size crisp yet fast on mobile GPUs
-      const k = 0.72;
+      const k = 0.88; // High-crispness reference resolution for razor-sharp dark-plum ink strokes
       const w = Math.round(600 * k);
       const h = Math.round(1000 * k);
       const cv = document.createElement("canvas");
@@ -225,13 +354,15 @@ export class GameDoodleActor {
       const pen = new Pen(g);
 
       if (view === "back") {
-        const isHero = this.outfit.skin === "#fcfaf7";
+        const isHero = this.outfit.skin === "#fef9f6" || this.outfit.skin === "#fcfaf7";
         bodyBack(pen, this.outfit, {
           phase: cyc,
           mode,
           tilt,
+          headTilt,
           squash,
           breathe,
+          light: qLight,
           seed: this.seed,
           whiteBackHead: isHero,
         });
@@ -240,10 +371,12 @@ export class GameDoodleActor {
           phase: cyc,
           mode,
           expr,
-          blink,
+          blink: lid,
           tilt,
+          headTilt,
           squash,
           breathe,
+          light: qLight,
           seed: this.seed,
         });
       } else {
@@ -251,11 +384,13 @@ export class GameDoodleActor {
           phase: cyc,
           mode,
           expr,
-          blink,
+          blink: lid,
           facing: face,
           tilt,
+          headTilt,
           squash,
           breathe,
+          light: qLight,
           seed: this.seed,
         });
       }
@@ -266,7 +401,6 @@ export class GameDoodleActor {
       tex.needsUpdate = true;
       entry = { cv, tex, w, h };
 
-      // Cap cache to prevent unbounded growth across long play sessions
       if (this.cache.size > 260) {
         const oldestKey = this.cache.keys().next().value;
         if (oldestKey) {
@@ -277,28 +411,30 @@ export class GameDoodleActor {
       this.cache.set(key, entry);
     }
 
-    if (this.mat.map !== entry.tex) {
-      this.mat.map = entry.tex;
-      this.mat.needsUpdate = true;
+    if (this.mat.uniforms.uMap.value !== entry.tex) {
+      this.mat.uniforms.uMap.value = entry.tex;
       this.depthMat.map = entry.tex;
       this.depthMat.needsUpdate = true;
     }
 
-    // Mirror X when side-facing left, or mirror horizontally when upside down so left/right match
     const flipSign = view === "side" ? -face : 1;
     this.mesh.scale.set(flipSign * this.scale, this.scale, this.scale);
 
-    // Keep contact blob visible when grounded or close to surface
+    // Sun-offset soft ground contact shadow blob (stays planted on floor even during walk bob!)
     if (grounded || surfaceY !== undefined) {
       const distToSurf = surfaceY !== undefined ? Math.abs(pos.y - surfaceY) : 0;
       const blobFade = grounded ? 1 : Math.max(0, 1 - distToSurf / 2.2);
       this.blob.visible = blobFade > 0.05;
-      (this.blob.material as THREE.MeshBasicMaterial).opacity = 0.78 * blobFade;
+      (this.blob.material as THREE.MeshBasicMaterial).opacity = 0.76 * blobFade;
+      const sunOffX = -STYLE_UNIFORMS.uSunDir.value.x * 0.14;
+      const sunOffZ = -STYLE_UNIFORMS.uSunDir.value.z * 0.14;
+      this.blob.position.x = sunOffX;
+      this.blob.position.z = sunOffZ;
       if (surfaceY !== undefined && !grounded) {
         const localY = (surfaceY - pos.y) * (gravDir < 0 ? 1 : -1);
         this.blob.position.y = localY + 0.02;
       } else {
-        this.blob.position.y = 0.015;
+        this.blob.position.y = 0.018 - walkBob;
       }
     } else {
       this.blob.visible = false;

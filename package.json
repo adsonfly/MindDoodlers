@@ -4,8 +4,9 @@
   "private": true,
   "description": "MindDoodlers: The Broken World — 3D puzzle-adventure Android & web game.",
   "scripts": {
-    "dev": "vite --port 5173",
+    "dev": "vite --port 3000 --host 0.0.0.0",
     "build": "vite build",
+    "lint": "tsc --noEmit",
     "typecheck": "npx tsc --noEmit",
     "android:sync": "npm run build && npx cap sync android",
     "android:apk": "npm run android:sync && cd android && gradlew.bat assembleDebug",

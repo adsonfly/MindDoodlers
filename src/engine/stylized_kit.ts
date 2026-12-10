@@ -1,0 +1,614 @@
+/**
+ * Stylized Reference Material Shader, Hand-Painted Low-Frequency Textures & 3D Architecture Kit
+ * (`src/engine/stylized_kit.ts`).
+ *
+ * Implements the reference look from `references/reports/textures.md` & `lighting.md`:
+ *  - Stylized two-tone cel/painted lighting with colored shadows (warm day, violet dusk, indigo night)
+ *  - Painted matcap-style specular bands for brass/iron machinery
+ *  - Clean flat-painted textures with crisp ink-style seams, sunlit lips, knots, nails & V-tufts
+ *  - Detailed half-timbered gabled cottages, layered stylized foliage trees, iron-banded chests,
+ *    3-tone puffy NOINK clouds, and hazy distant floating cliff spires
+ */
+import * as THREE from "three";
+import { applyStylizedToon, markNoInk } from "./style_core";
+import { makeCanvasTex, pbrBox, pbrBrass, pbrCyl, pbrStd } from "./pbr_kit";
+
+export { applyStylizedToon };
+
+/** Painted matcap-sheen metallic material for Ancient Machine gears, pipes, and Tower brass. */
+export function makePaintedMetalMat(color = "#dfa946", roughness = 0.32): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color,
+    roughness,
+    metalness: 0.45,
+  });
+  return applyStylizedToon(mat, { shadeFloor: 0.36, rimBoost: 1.35, metalBand: true });
+}
+
+// =========================================================================
+// HAND-PAINTED LOW-FREQUENCY REFERENCE TEXTURES (`references/reports/textures.md`)
+// =========================================================================
+
+/** Clean hand-painted wood planks with crisp 4px dark gaps, sunlit top lip, shaded bottom lip, knots & nails. */
+export function texPaintedPlanks(
+  base = "#c98b4e",
+  alt = "#b97b3f",
+  gap = "#2a1912",
+  seed = 17,
+  repeat: [number, number] = [3, 3],
+): THREE.CanvasTexture {
+  return makeCanvasTex(
+    512,
+    512,
+    (g, w, h) => {
+      g.fillStyle = base;
+      g.fillRect(0, 0, w, h);
+      let s = seed >>> 0;
+      const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+
+      const rows = 6;
+      const rh = h / rows;
+      for (let r = 0; r < rows; r++) {
+        const y0 = r * rh;
+        // Subtle per-plank flat color variation (clean painted field, no dirty noise)
+        g.fillStyle = r % 2 === 0 ? base : alt;
+        g.fillRect(0, y0, w, rh);
+        if (rnd() > 0.55) {
+          g.fillStyle = "rgba(255, 232, 195, 0.12)";
+          g.fillRect(0, y0, w, rh);
+        }
+
+        // Sunlit top bevel lip & shaded bottom lip
+        g.fillStyle = "rgba(255, 240, 205, 0.34)";
+        g.fillRect(0, y0 + 4, w, 4);
+        g.fillStyle = "rgba(48, 26, 16, 0.22)";
+        g.fillRect(0, y0 + rh - 6, w, 4);
+
+        // Sparse crisp painted wood grain sweeps (2-3 clean lines per plank)
+        g.strokeStyle = "rgba(72, 42, 24, 0.26)";
+        g.lineWidth = 2;
+        for (let k = 0; k < 3; k++) {
+          const gy = y0 + 16 + k * (rh * 0.26) + (rnd() - 0.5) * 6;
+          g.beginPath();
+          g.moveTo(0, gy);
+          g.bezierCurveTo(w * 0.33, gy + (rnd() - 0.5) * 10, w * 0.66, gy + (rnd() - 0.5) * 10, w, gy);
+          g.stroke();
+        }
+
+        // Occasional painted knot oval
+        if (rnd() > 0.45) {
+          const kx = 70 + rnd() * (w - 140);
+          const ky = y0 + rh * (0.35 + rnd() * 0.3);
+          g.strokeStyle = "rgba(62, 34, 20, 0.36)";
+          g.lineWidth = 2.2;
+          g.beginPath();
+          g.ellipse(kx, ky, 16, 6, 0, 0, Math.PI * 2);
+          g.stroke();
+          g.beginPath();
+          g.ellipse(kx, ky, 7, 3, 0, 0, Math.PI * 2);
+          g.stroke();
+        }
+
+        // Crisp 4px plank seam + staggered vertical butt joint + iron nail dots
+        g.fillStyle = gap;
+        g.fillRect(0, y0, w, 4);
+        const splitX = Math.round(((r * 179 + 110) % (w - 90)) + 45);
+        g.fillRect(splitX, y0, 4, rh);
+        g.fillStyle = "rgba(38, 24, 20, 0.72)";
+        for (const nx of [splitX - 14, splitX + 18]) {
+          g.beginPath();
+          g.arc(nx, y0 + 18, 3.2, 0, Math.PI * 2);
+          g.arc(nx, y0 + rh - 18, 3.2, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+    },
+    { repeat },
+  );
+}
+
+/** Bright warm ashlar stonework (`#ddd0bf` / `#cfc1ae`) with crisp painted mortar lines (`short13` / `short19`). */
+export function texAshlarStone(
+  light = "#e2d6c4",
+  mid = "#cfc0ab",
+  mortar = "#4f4640",
+  seed = 44,
+  repeat: [number, number] = [3, 3],
+): THREE.CanvasTexture {
+  return makeCanvasTex(
+    512,
+    512,
+    (g, w, h) => {
+      g.fillStyle = mortar;
+      g.fillRect(0, 0, w, h);
+      let s = seed >>> 0;
+      const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+
+      const rows = 6;
+      const rh = h / rows;
+      for (let r = 0; r < rows; r++) {
+        let x = r % 2 === 0 ? 0 : -48;
+        while (x < w) {
+          const bw = 96 + Math.floor(rnd() * 44);
+          g.fillStyle = rnd() > 0.45 ? light : mid;
+          g.beginPath();
+          g.roundRect(x + 3, r * rh + 3, bw - 6, rh - 6, 5);
+          g.fill();
+
+          // Sunlit top highlight strip & soft shaded bottom edge
+          g.fillStyle = "rgba(255, 252, 244, 0.36)";
+          g.fillRect(x + 6, r * rh + 5, bw - 12, 4);
+          g.fillStyle = "rgba(62, 54, 68, 0.16)";
+          g.fillRect(x + 6, (r + 1) * rh - 9, bw - 12, 4);
+
+          x += bw;
+        }
+      }
+    },
+    { repeat },
+  );
+}
+
+/** Hand-lined overlapping terracotta or slate-blue scalloped roof tiles (`short13`). */
+export function texTerracottaRoof(
+  base = "#cf5c40",
+  shade = "#b24730",
+  line = "#2c1816",
+  repeat: [number, number] = [3, 3],
+): THREE.CanvasTexture {
+  return makeCanvasTex(
+    512,
+    512,
+    (g, w, h) => {
+      g.fillStyle = base;
+      g.fillRect(0, 0, w, h);
+      const rows = 8;
+      const cols = 8;
+      const rh = h / rows;
+      const cw = w / cols;
+
+      for (let r = 0; r < rows; r++) {
+        const y0 = r * rh;
+        const xOff = (r % 2) * (cw * 0.5);
+        for (let c = -1; c <= cols; c++) {
+          const x0 = c * cw + xOff;
+          g.fillStyle = (c + r) % 3 === 0 ? shade : base;
+          g.beginPath();
+          g.moveTo(x0, y0);
+          g.lineTo(x0 + cw, y0);
+          g.lineTo(x0 + cw, y0 + rh * 0.72);
+          g.quadraticCurveTo(x0 + cw * 0.5, y0 + rh * 1.08, x0, y0 + rh * 0.72);
+          g.closePath();
+          g.fill();
+
+          // Crisp ink tile seam
+          g.strokeStyle = line;
+          g.lineWidth = 3;
+          g.stroke();
+
+          // Subtle sunlit rim on tile crown
+          g.strokeStyle = "rgba(255, 232, 200, 0.28)";
+          g.lineWidth = 2;
+          g.beginPath();
+          g.moveTo(x0 + 6, y0 + 6);
+          g.lineTo(x0 + cw - 6, y0 + 6);
+          g.stroke();
+        }
+      }
+    },
+    { repeat },
+  );
+}
+
+/** Crisp medieval half-timbered plaster wall (`short13` style). */
+export function texTimberPlaster(
+  plaster = "#f6ebd6",
+  beam = "#754728",
+  ink = "#241720",
+): THREE.CanvasTexture {
+  return makeCanvasTex(512, 512, (g, w, h) => {
+    g.fillStyle = plaster;
+    g.fillRect(0, 0, w, h);
+    // Subtle sunlit plaster patch warmth
+    const gr = g.createLinearGradient(0, 0, 0, h);
+    gr.addColorStop(0, "rgba(255,252,240,0.22)");
+    gr.addColorStop(1, "rgba(180,152,126,0.22)");
+    g.fillStyle = gr;
+    g.fillRect(0, 0, w, h);
+
+    // Stone plinth at base
+    g.fillStyle = "#b8ab9a";
+    g.fillRect(0, h - 86, w, 86);
+
+    // Timber beams (posts, sill, header, diagonal braces)
+    const drawBeam = (x: number, y: number, bw: number, bh: number) => {
+      g.fillStyle = beam;
+      g.fillRect(x, y, bw, bh);
+      g.strokeStyle = ink;
+      g.lineWidth = 4;
+      g.strokeRect(x, y, bw, bh);
+    };
+    drawBeam(0, 0, w, 30);
+    drawBeam(0, h - 102, w, 24);
+    drawBeam(0, h * 0.46, w, 24);
+    drawBeam(0, 0, 32, h - 86);
+    drawBeam(w - 32, 0, 32, h - 86);
+    drawBeam(w * 0.5 - 14, 0, 28, h - 86);
+
+    // Diagonal timber cross-braces in lower corners
+    g.strokeStyle = beam;
+    g.lineWidth = 20;
+    g.beginPath();
+    g.moveTo(26, h - 98);
+    g.lineTo(w * 0.28, h * 0.48);
+    g.moveTo(w - 26, h - 98);
+    g.lineTo(w * 0.72, h * 0.48);
+    g.stroke();
+    g.strokeStyle = ink;
+    g.lineWidth = 3.5;
+    g.beginPath();
+    g.moveTo(16, h - 98);
+    g.lineTo(w * 0.28 - 10, h * 0.48);
+    g.moveTo(36, h - 98);
+    g.lineTo(w * 0.28 + 10, h * 0.48);
+    g.stroke();
+  });
+}
+
+/** Broad-patch lush painted grass (`#71b038`) with crisp V-tufts and sparse wild daisies (`textures.md`, `short13`). */
+export function texPaintedGrass(
+  base = "#6fb03b",
+  lightPatch = "#84c448",
+  darkPatch = "#56912c",
+  seed = 109,
+  repeat: [number, number] = [4, 4],
+): THREE.CanvasTexture {
+  return makeCanvasTex(
+    512,
+    512,
+    (g, w, h) => {
+      g.fillStyle = base;
+      g.fillRect(0, 0, w, h);
+      let s = seed >>> 0;
+      const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+
+      // Broad low-frequency sunlit & shaded meadow patches (zero noisy grain)
+      for (let i = 0; i < 24; i++) {
+        g.fillStyle = i % 2 === 0 ? lightPatch : darkPatch;
+        g.globalAlpha = 0.32;
+        g.beginPath();
+        g.ellipse(rnd() * w, rnd() * h, 42 + rnd() * 72, 26 + rnd() * 48, rnd() * Math.PI, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.globalAlpha = 1;
+
+      // Crisp hand-painted V-tufts
+      g.strokeStyle = "#3b6e22";
+      g.lineWidth = 3;
+      g.lineCap = "round";
+      for (let i = 0; i < 64; i++) {
+        const tx = 14 + rnd() * (w - 28);
+        const ty = 18 + rnd() * (h - 24);
+        const sz = 7 + rnd() * 6;
+        g.beginPath();
+        g.moveTo(tx - sz * 0.7, ty - sz);
+        g.lineTo(tx, ty);
+        g.lineTo(tx + sz * 0.7, ty - sz * 0.9);
+        g.moveTo(tx, ty);
+        g.lineTo(tx + (rnd() - 0.5) * 4, ty - sz * 1.15);
+        g.stroke();
+      }
+
+      // Sparse tiny cream & yellow meadow wildflowers
+      for (let i = 0; i < 16; i++) {
+        const fx = 12 + rnd() * (w - 24);
+        const fy = 12 + rnd() * (h - 24);
+        g.fillStyle = i % 3 === 0 ? "#fde047" : "#fff9e6";
+        g.beginPath();
+        g.arc(fx, fy, 3.6, 0, Math.PI * 2);
+        g.fill();
+      }
+    },
+    { repeat },
+  );
+}
+
+/** Stylized water texture with clean cerulean base and crisp horizontal white wave glints (`short01` / `short12`). */
+export function texStylizedWater(
+  base = "#2d9ad4",
+  deep = "#1d7cb8",
+  repeat: [number, number] = [3, 6],
+): THREE.CanvasTexture {
+  return makeCanvasTex(
+    512,
+    512,
+    (g, w, h) => {
+      const gr = g.createLinearGradient(0, 0, w, 0);
+      gr.addColorStop(0, deep);
+      gr.addColorStop(0.5, base);
+      gr.addColorStop(1, deep);
+      g.fillStyle = gr;
+      g.fillRect(0, 0, w, h);
+
+      // Clean horizontal wave troughs & crisp white surface glints
+      for (let i = 0; i < 34; i++) {
+        const x = (i * 89) % (w - 70);
+        const y = (i * 47) % (h - 14);
+        const len = 36 + (i % 4) * 18;
+        g.fillStyle = i % 3 === 0 ? "rgba(255, 255, 255, 0.65)" : "rgba(186, 242, 255, 0.38)";
+        g.beginPath();
+        g.roundRect(x, y, len, 4.5, 3);
+        g.fill();
+      }
+    },
+    { repeat },
+  );
+}
+
+/** 3-tone painted puffy cloud sprite with bright cream crown and cool lavender underside (`depth.md`, `short04`). */
+export function texPuffyCloud(): THREE.CanvasTexture {
+  return makeCanvasTex(512, 256, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const drawPuffs = (ox: number, oy: number, col: string) => {
+      g.fillStyle = col;
+      const puffs: [number, number, number][] = [
+        [120, 152, 54],
+        [192, 118, 72],
+        [278, 108, 82],
+        [362, 134, 62],
+        [412, 162, 42],
+        [150, 168, 52],
+        [258, 168, 62],
+        [345, 170, 52],
+      ];
+      for (const [x, y, r] of puffs) {
+        g.beginPath();
+        g.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.fillRect(110 + ox, 154 + oy, 304, 52);
+    };
+    // Underside cool lavender shadow -> soft cream mid -> bright sunlit crown
+    drawPuffs(0, 10, "#c8d2ec");
+    drawPuffs(0, 2, "#eef4fc");
+    drawPuffs(0, -6, "#ffffff");
+  });
+}
+
+// =========================================================================
+// DETAILED REFERENCE 3D ARCHITECTURE & PROPS (`short12`, `short13`, `short19`)
+// =========================================================================
+
+/**
+ * Handcrafted half-timbered village cottage (`short13` reference architecture):
+ * Overhanging pitched gabled roof (tiled), ridge beam, framed recessed windows with diagonal glass glints,
+ * painted shutters, striped cloth awning, timber door with iron handle, and stone chimney!
+ */
+export function addReferenceCottage(
+  parent: THREE.Object3D,
+  x: number,
+  y: number,
+  z: number,
+  ry: number,
+  opts: {
+    roofColor?: "terracotta" | "slate";
+    awningColor?: string;
+    winMat: THREE.Material;
+    woodMat?: THREE.Material;
+  },
+): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = ry;
+
+  const wallMat = pbrStd("#ffffff", { map: texTimberPlaster(), roughness: 0.85 });
+  const roofTex =
+    opts.roofColor === "slate"
+      ? texTerracottaRoof("#4272a3", "#325b85", "#192536", [3, 2])
+      : texTerracottaRoof("#cf5c40", "#b24730", "#2c1816", [3, 2]);
+  const roofMat = pbrStd("#ffffff", { map: roofTex, roughness: 0.78 });
+  const trimMat = opts.woodMat ?? pbrStd("#6e4326", { roughness: 0.8 });
+  const stoneMat = pbrStd("#ffffff", { map: texAshlarStone("#dcd0be", "#c8baa6", "#584f48", 51, [2, 1]), roughness: 0.85 });
+  const shutterMat = pbrStd(opts.roofColor === "slate" ? "#3b6e8c" : "#3f7d58", { roughness: 0.8 });
+
+  // Stone foundation plinth
+  pbrBox(g, 3.6, 0.42, 3.2, stoneMat, 0, 0.21, 0, { radius: 0.04 });
+  // Half-timbered main wall body
+  pbrBox(g, 3.35, 2.35, 2.95, wallMat, 0, 1.55, 0, { radius: 0.04 });
+
+  // Overhanging Pitched Gabled Roof (extruded triangular prism + two tiled slope slabs!)
+  const gableShape = new THREE.Shape();
+  gableShape.moveTo(-1.7, 0);
+  gableShape.lineTo(1.7, 0);
+  gableShape.lineTo(0, 1.48);
+  gableShape.closePath();
+  const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 2.92, bevelEnabled: false });
+  gableGeo.translate(0, 0, -1.46);
+  const gableMesh = new THREE.Mesh(gableGeo, wallMat);
+  gableMesh.position.set(0, 2.7, 0);
+  gableMesh.castShadow = true;
+  gableMesh.receiveShadow = true;
+  g.add(gableMesh);
+
+  // Two overlapping pitched roof planes with generous eaves
+  const slopeLen = 2.38;
+  const slopeAngle = Math.atan2(1.48, 1.7);
+  pbrBox(g, slopeLen, 0.16, 3.55, roofMat, -0.96, 3.42, 0, { rz: slopeAngle, radius: 0.03 });
+  pbrBox(g, slopeLen, 0.16, 3.55, roofMat, 0.96, 3.42, 0, { rz: -slopeAngle, radius: 0.03 });
+  // Ridge cap beam
+  pbrBox(g, 0.24, 0.22, 3.66, trimMat, 0, 4.22, 0, { radius: 0.03 });
+
+  // Stone chimney with top cap
+  pbrBox(g, 0.52, 1.35, 0.52, stoneMat, 0.92, 3.85, -0.55, { radius: 0.04 });
+  pbrBox(g, 0.64, 0.14, 0.64, trimMat, 0.92, 4.54, -0.55, { radius: 0.02 });
+
+  // Timber Door + Frame + Brass Knob
+  pbrBox(g, 0.88, 1.52, 0.14, trimMat, 0, 1.15, 1.48, { radius: 0.03 });
+  pbrBox(g, 0.7, 1.38, 0.16, pbrStd("#8c5630", { roughness: 0.78 }), 0, 1.1, 1.49, { radius: 0.02 });
+  pbrBox(g, 0.09, 0.09, 0.09, pbrBrass("#f0c448", 0.28), 0.22, 1.08, 1.6, { radius: 0.02 });
+
+  // Striped cloth awning above the door (`short13` street storefront charm)
+  const awningCol = opts.awningColor ?? (opts.roofColor === "slate" ? "#3b82f6" : "#d94f3d");
+  const awningTex = makeCanvasTex(256, 128, (ctx, aw, ah) => {
+    for (let i = 0; i < 8; i++) {
+      ctx.fillStyle = i % 2 === 0 ? awningCol : "#fbf5e8";
+      ctx.fillRect((i * aw) / 8, 0, aw / 8 + 1, ah);
+    }
+    ctx.fillStyle = "#241726";
+    ctx.fillRect(0, ah - 8, aw, 8);
+  });
+  const awningMat = pbrStd("#ffffff", { map: awningTex, roughness: 0.85 });
+  pbrBox(g, 1.38, 0.08, 0.76, awningMat, 0, 2.02, 1.78, { rx: 0.34, radius: 0.02 });
+
+  // Two recessed framed windows with shutters & diagonal cross mullions
+  for (const wx of [-1.05, 1.05]) {
+    pbrBox(g, 0.66, 0.7, 0.14, trimMat, wx, 1.66, 1.48, { radius: 0.02 });
+    pbrBox(g, 0.52, 0.56, 0.16, opts.winMat, wx, 1.66, 1.49, { radius: 0.01, cast: false });
+    // Mullion cross
+    pbrBox(g, 0.54, 0.04, 0.18, trimMat, wx, 1.66, 1.5, { cast: false });
+    pbrBox(g, 0.04, 0.58, 0.18, trimMat, wx, 1.66, 1.5, { cast: false });
+    // Louvered shutters flanking each window
+    pbrBox(g, 0.18, 0.68, 0.06, shutterMat, wx - 0.42, 1.66, 1.52, { ry: 0.18 });
+    pbrBox(g, 0.18, 0.68, 0.06, shutterMat, wx + 0.42, 1.66, 1.52, { ry: -0.18 });
+  }
+
+  parent.add(g);
+  return g;
+}
+
+/** Layered stylized storybook foliage tree with sculpted bark, roots, and bright two-tone leaf clusters (`short13`). */
+export function addStylizedTree(
+  parent: THREE.Object3D,
+  x: number,
+  z: number,
+  opts: { height?: number; crownScale?: number; leafTop?: string; leafBot?: string; seed?: number } = {},
+): THREE.Group {
+  const {
+    height = 4.8,
+    crownScale = 1.15,
+    leafTop = "#64b338",
+    leafBot = "#3e7d2b",
+    seed = 11,
+  } = opts;
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+
+  const barkMat = pbrStd("#6e472b", { roughness: 0.9 });
+  const topLeafMat = pbrStd(leafTop, { roughness: 0.78 });
+  const botLeafMat = pbrStd(leafBot, { roughness: 0.84 });
+
+  // Tapered trunk + flared base roots + forks
+  pbrCyl(g, 0.16, 0.3, height * 0.58, barkMat, 0, height * 0.29, 0, { seg: 9 });
+  pbrCyl(g, 0.08, 0.14, height * 0.34, barkMat, -0.42 * crownScale, height * 0.58, 0.12, { seg: 7, rz: 0.52 });
+  pbrCyl(g, 0.08, 0.14, height * 0.34, barkMat, 0.44 * crownScale, height * 0.6, -0.1, { seg: 7, rz: -0.48 });
+
+  // Layered lush stylized canopy lobes (flatter crisp icosahedra that pick up clean 3D ink silhouettes)
+  const lobes: [number, number, number, number, boolean][] = [
+    [0, height * 0.86, 0, 1.24, true],
+    [-0.84, height * 0.72, 0.32, 0.92, false],
+    [0.86, height * 0.76, -0.22, 0.96, true],
+    [0.14, height * 1.02, -0.26, 0.86, true],
+    [-0.36, height * 0.68, -0.64, 0.82, false],
+    [0.42, height * 0.66, 0.58, 0.78, false],
+  ];
+  for (let i = 0; i < lobes.length; i++) {
+    const [lx, ly, lz, lr, isTop] = lobes[i];
+    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(lr * crownScale, 1), isTop ? topLeafMat : botLeafMat);
+    m.scale.set(1.22, 0.82, 1.15);
+    m.position.set(lx * crownScale, ly, lz * crownScale);
+    m.rotation.set(0.1 * i, (seed + i) * 0.85, 0.08 * (i % 2 === 0 ? 1 : -1));
+    m.castShadow = true;
+    m.receiveShadow = true;
+    g.add(m);
+  }
+
+  parent.add(g);
+  return g;
+}
+
+/** Iron-banded wooden chest / supply crate (`short12` / `short13` signature foreground prop). */
+export function addIronChest(
+  parent: THREE.Object3D,
+  x: number,
+  y: number,
+  z: number,
+  ry = 0,
+  scale = 1.0,
+): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = ry;
+  g.scale.setScalar(scale);
+
+  const wood = pbrStd("#ffffff", { map: texPaintedPlanks("#b8753c", "#a3632e", "#2b1710", 88, [1, 1]), roughness: 0.78 });
+  const iron = makePaintedMetalMat("#3e4656", 0.38);
+  const gold = makePaintedMetalMat("#f0c248", 0.25);
+
+  pbrBox(g, 0.98, 0.52, 0.62, wood, 0, 0.26, 0, { radius: 0.03 });
+  // Clean beveled trunk lid (solid closed geometry for razor-sharp 3D InkPass silhouette)
+  pbrBox(g, 1.02, 0.24, 0.66, wood, 0, 0.62, 0, { radius: 0.09 });
+
+  // Iron bands + brass lock plate
+  for (const bx of [-0.34, 0.34]) {
+    pbrBox(g, 0.09, 0.76, 0.68, iron, bx, 0.38, 0, { radius: 0.02 });
+  }
+  pbrBox(g, 0.16, 0.18, 0.07, gold, 0, 0.48, 0.34, { radius: 0.01 });
+
+  parent.add(g);
+  return g;
+}
+
+/** Atmospheric distant floating cliff pillars & islands (`short12` / `short19` skyline depth). */
+export function addDistantFloatingPillars(parent: THREE.Object3D): THREE.Group {
+  const g = new THREE.Group();
+  const stoneMat = pbrStd("#7e92ad", { roughness: 0.95 });
+  const grassCapMat = pbrStd("#5f9c54", { roughness: 0.92 });
+
+  const specs: [number, number, number, number, number][] = [
+    [-28, 10, -42, 3.8, 12.5],
+    [30, 12, -46, 4.4, 14.0],
+    [-18, 16, -64, 5.2, 16.0],
+    [22, 15, -68, 4.8, 15.0],
+    [0, 20, -78, 6.2, 18.0],
+    [-38, 8, -22, 3.2, 10.0],
+    [38, 9, -24, 3.5, 11.0],
+  ];
+  for (let i = 0; i < specs.length; i++) {
+    const [px, py, pz, r, h] = specs[i];
+    const spire = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.22, h, 7), stoneMat);
+    spire.position.set(px, py, pz);
+    spire.rotation.y = i * 0.9;
+    g.add(spire);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.06, r * 0.98, 0.9, 7), grassCapMat);
+    cap.position.set(px, py + h * 0.5, pz);
+    cap.rotation.y = i * 0.9;
+    g.add(cap);
+  }
+  parent.add(g);
+  return g;
+}
+
+/** 3-tone painted puffy cloud sprites tagged NOINK so sky clouds stay airy and never get black boxes. */
+export function addPuffyCloudCluster(
+  parent: THREE.Object3D,
+  spots: [number, number, number, number][],
+): THREE.Sprite[] {
+  const tex = texPuffyCloud();
+  const sprites: THREE.Sprite[] = [];
+  for (const [cx, cy, cz, scale] of spots) {
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+      fog: false,
+    });
+    const sp = new THREE.Sprite(mat);
+    sp.position.set(cx, cy, cz);
+    sp.scale.set(scale * 2.1, scale * 1.05, 1);
+    markNoInk(sp);
+    parent.add(sp);
+    sprites.push(sp);
+  }
+  return sprites;
+}

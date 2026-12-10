@@ -4,7 +4,16 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { PBR_LIGHTS } from "../engine/pbr_lights";
+import { StylePostPipeline } from "../engine/post_pipeline";
+import {
+  STYLE_PRESETS,
+  STYLE_UNIFORMS,
+  applyStylePresetToUniforms,
+  blendStylePresets,
+  markNoInk,
+  selectQualityTier,
+  type StylePreset,
+} from "../engine/style_core";
 import type { BodyMode } from "../engine/toon";
 import { sound } from "./audio";
 import { GameDoodleActor, HERO_OUTFIT, SHADOW_OUTFIT } from "./character";
@@ -55,8 +64,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const phaseRef = useRef<GamePhase>(phase);
   const fpsCapRef = useRef<30 | 60>(fpsCap);
+  const onPhaseChangeRef = useRef(onPhaseChange);
+  const onHudUpdateRef = useRef(onHudUpdate);
   phaseRef.current = phase;
   fpsCapRef.current = fpsCap;
+  onPhaseChangeRef.current = onPhaseChange;
+  onHudUpdateRef.current = onHudUpdate;
 
   const actionsRef = useRef<{
     resetGame: () => void;
@@ -85,48 +98,66 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const container = containerRef.current;
     if (!container) return;
 
-    // ---- 1. WebGLRenderer (mobile-thermal tuned) ----
+    // ---- 1. WebGLRenderer (mobile-thermal + software-WebGL tuned) ----
     const isMobile = window.innerWidth < 1024 || "ontouchstart" in window || navigator.maxTouchPoints > 0;
+    const isSoftwareGl = (() => {
+      const probeCanvas = document.createElement("canvas");
+      const gl = probeCanvas.getContext("webgl2");
+      if (!gl) return true;
+      const ext = gl.getExtension("WEBGL_debug_renderer_info");
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param) ?? "");
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isMobile,
+      antialias: !isMobile && !isSoftwareGl,
       powerPreference: isMobile ? "default" : "high-performance",
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.15 : 1.5));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isMobile ? 1.15 : 1.5));
     renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
+    renderer.domElement.dataset.testid = "game-canvas";
     container.appendChild(renderer.domElement);
+
+    const qualityTier = selectQualityTier({ isSoftwareGl, isMobile });
+    const postPipeline = new StylePostPipeline(renderer, container.clientWidth, Math.max(1, container.clientHeight), qualityTier);
 
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = isMobile ? 0.25 : PBR_LIGHTS.day.envI;
+    scene.environmentIntensity = isMobile ? 0.22 : 0.34;
     pmrem.dispose();
 
-    const fog = new THREE.Fog(PBR_LIGHTS.day.fog, 28, 175);
-    const storyFog = new THREE.FogExp2(0xcfe6f2, 0.012);
+    const dayPreset = STYLE_PRESETS.day;
+    applyStylePresetToUniforms(dayPreset);
+
+    const fog = new THREE.Fog(dayPreset.fogCol, dayPreset.fogNear, dayPreset.fogFar);
+    const storyFog = new THREE.FogExp2(0xcce6f7, 0.011);
     scene.fog = fog;
 
     const skyMat = new THREE.ShaderMaterial({
       uniforms: {
-        c0: { value: new THREE.Color("#c8dcf2") },
-        c1: { value: new THREE.Color("#9ec1ea") },
-        c2: { value: new THREE.Color("#6c9fe0") },
-        c3: { value: new THREE.Color("#4d85d2") },
-        c4: { value: new THREE.Color("#356fc2") },
+        c0: { value: new THREE.Color(dayPreset.skyStops[0]) },
+        c1: { value: new THREE.Color(dayPreset.skyStops[1]) },
+        c2: { value: new THREE.Color(dayPreset.skyStops[2]) },
+        c3: { value: new THREE.Color(dayPreset.skyStops[3]) },
+        c4: { value: new THREE.Color(dayPreset.skyStops[4]) },
       },
       vertexShader:
         "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
       fragmentShader: `uniform vec3 c0, c1, c2, c3, c4; varying vec3 vP;
         void main(){
           float el = clamp(normalize(vP).y, 0.0, 1.0);
-          vec3 c = mix(c0, c1, smoothstep(0.0, 0.08, el));
-          c = mix(c, c2, smoothstep(0.08, 0.22, el));
+          vec3 c = mix(c0, c1, smoothstep(0.0, 0.07, el));
+          c = mix(c, c2, smoothstep(0.07, 0.22, el));
           c = mix(c, c3, smoothstep(0.22, 0.48, el));
-          c = mix(c, c4, smoothstep(0.48, 0.9, el));
+          c = mix(c, c4, smoothstep(0.48, 0.88, el));
           gl_FragColor = vec4(c, 1.0);
         }`,
       side: THREE.BackSide,
@@ -134,11 +165,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       fog: false,
     });
     const sky = new THREE.Mesh(new THREE.SphereGeometry(280, 24, 16), skyMat);
+    markNoInk(sky);
     scene.add(sky);
 
-    const hemi = new THREE.HemisphereLight(PBR_LIGHTS.day.sky, PBR_LIGHTS.day.ground, PBR_LIGHTS.day.hemiI);
-    const sun = new THREE.DirectionalLight(PBR_LIGHTS.day.sunCol, PBR_LIGHTS.day.sunI);
-    sun.castShadow = true;
+    const hemi = new THREE.HemisphereLight(dayPreset.hemiSky, dayPreset.hemiGround, dayPreset.hemiIntensity);
+    const sun = new THREE.DirectionalLight(dayPreset.sunCol, dayPreset.sunIntensity);
+    sun.castShadow = !isSoftwareGl;
     sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 75;
@@ -168,7 +200,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     scene.add(shadowWatcher.group);
 
     // Opening Voiceover Audio Player
-    const voAudio = new Audio("./audio/opening_vo.mp3");
+    const voAudio = new Audio("/audio/opening_vo.mp3");
     voAudio.preload = "auto";
 
     // ---- 3. Game State ----
@@ -246,22 +278,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       level.interactables.forEach((it) => (it.activated = false));
     };
 
-    const setDayMood = (twilightBlend: number) => {
-      const d = PBR_LIGHTS.day;
-      const t = PBR_LIGHTS.twilight;
-      const k = Math.max(0, Math.min(1, twilightBlend));
-      const cA = new THREE.Color();
-      const cB = new THREE.Color();
+    let invertedMoodBlend = 0;
+    let activePreset: StylePreset = STYLE_PRESETS.day;
+
+    const applyGameplayMood = (invBlend: number) => {
+      const k = Math.max(0, Math.min(1, invBlend));
+      const p = k > 0.005 ? blendStylePresets(STYLE_PRESETS.day, STYLE_PRESETS.inverted, k) : STYLE_PRESETS.day;
+      activePreset = p;
+      applyStylePresetToUniforms(p);
       for (let i = 0; i < 5; i++) {
-        cA.set(d.skyStops[i]);
-        cB.set(t.skyStops[i]);
-        cA.lerp(cB, k);
-        (skyMat.uniforms[`c${i}`].value as THREE.Color).copy(cA);
+        (skyMat.uniforms[`c${i}`].value as THREE.Color).set(p.skyStops[i]);
       }
-      fog.color.set(d.fog).lerp(new THREE.Color(t.fog), k);
-      hemi.intensity = THREE.MathUtils.lerp(d.hemiI, t.hemiI, k);
-      sun.intensity = THREE.MathUtils.lerp(d.sunI, t.sunI * 0.65, k);
+      fog.color.set(p.fogCol);
+      fog.near = p.fogNear;
+      fog.far = p.fogFar;
+      hemi.color.set(p.hemiSky);
+      hemi.groundColor.set(p.hemiGround);
+      hemi.intensity = p.hemiIntensity;
+      sun.color.set(p.sunCol);
+      sun.intensity = p.sunIntensity;
     };
+
+    const setDayMood = (blend: number) => applyGameplayMood(blend);
 
     const stopVo = () => {
       voAudio.pause();
@@ -287,7 +325,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       restoreGameplayAtmosphere();
       setDayMood(0);
       resetWorldEntities();
-      onPhaseChange("playing");
+      onPhaseChangeRef.current("playing");
     };
 
     const startOpening = () => {
@@ -296,7 +334,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       voAudio.currentTime = 0;
       voAudio.muted = sound.isMuted();
       void voAudio.play().catch(() => undefined);
-      onPhaseChange("opening");
+      onPhaseChangeRef.current("opening");
     };
 
     const triggerRespawn = () => {
@@ -321,11 +359,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         camPos.set(0, 3.0, 17.2);
         camLook.set(0, 1.2, 12.2);
         shadowWatcher.group.visible = false;
-        onPhaseChange("playing");
+        onPhaseChangeRef.current("playing");
       } else if (phaseRef.current === "cutscene") {
         cutsceneT = CUTSCENE_DURATION;
         shadowWatcher.group.visible = false;
-        onPhaseChange("complete");
+        onPhaseChangeRef.current("complete");
       }
     };
 
@@ -381,12 +419,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      postPipeline.resize(w, h);
     };
     const ro = new ResizeObserver(onResize);
     ro.observe(container);
 
     // ---- 5. Main Loop ----
     let rafId = 0;
+    let timeoutId = 0;
+    let disposed = false;
     let lastTime = performance.now();
     let hudTimer = 0;
     let fpsCounter = 0;
@@ -398,6 +439,37 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const rayDir = new THREE.Vector3();
     const desiredCamPos = new THREE.Vector3();
     const desiredCamLook = new THREE.Vector3();
+    const shadowWatcherPos = new THREE.Vector3(3.4, 0, -17.6);
+
+    const afterDraw = (cb: () => void) => {
+      if (disposed) return;
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const sync = typeof gl.fenceSync === "function" ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+      gl.flush();
+      const poll = () => {
+        if (disposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+        if (state === gl.UNSIGNALED) {
+          timeoutId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          timeoutId = window.setTimeout(cb, 80);
+        }
+      };
+      timeoutId = window.setTimeout(poll, 5);
+    };
+
+    const scheduleNext = () => {
+      if (disposed) return;
+      if (isSoftwareGl) {
+        afterDraw(() => tick(performance.now()));
+      } else {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
 
     const getObjective = (): { objective: string; hint: string | null } => {
       if (player.pos.z < -6.5 && player.gravDir < 0) {
@@ -425,12 +497,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const tick = (now: number) => {
-      rafId = requestAnimationFrame(tick);
-      if (document.hidden) return;
+      if (disposed) return;
+      if (document.hidden) {
+        scheduleNext();
+        return;
+      }
 
-      const minStepMs = fpsCapRef.current === 30 ? 32 : 0;
-      const rawDtMs = now - lastTime;
-      if (rawDtMs < minStepMs) return;
+      const minStepMs = !isSoftwareGl && fpsCapRef.current === 30 ? 32 : 0;
+      const rawDtMs = Math.max(0, now - lastTime);
+      if (rawDtMs < minStepMs) {
+        scheduleNext();
+        return;
+      }
       lastTime = now;
 
       const dt = Math.min(rawDtMs / 1000, 0.05);
@@ -531,6 +609,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           sun.visible = false;
 
           const atmo = storyWorld.atmosphere(openingT);
+          activePreset = atmo.preset;
+          applyStylePresetToUniforms(activePreset);
           storyFog.color.copy(atmo.fogColor);
           storyFog.density = atmo.fogDensity;
           scene.fog = storyFog;
@@ -582,13 +662,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           restoreGameplayAtmosphere();
           setDayMood(0);
           resetWorldEntities();
-          onPhaseChange("playing");
+          onPhaseChangeRef.current("playing");
         }
       } else if (curPhase === "playing") {
         storyWorld.root.visible = false;
         level.root.visible = true;
         restoreGameplayAtmosphere();
-        setDayMood(0);
+        const targetInv = player.gravDir > 0 ? 1 : 0;
+        invertedMoodBlend += (targetInv - invertedMoodBlend) * Math.min(1, dt * 4.0);
+        applyGameplayMood(invertedMoodBlend);
         elapsedSec += dt;
 
         camYaw += mergedInput.camDeltaYaw;
@@ -695,7 +777,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.pos.set(0, 0, -12.6);
             player.yaw = Math.PI;
             sound.playTowerCutscene();
-            onPhaseChange("cutscene");
+            onPhaseChangeRef.current("cutscene");
           }
         }
 
@@ -760,7 +842,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           subtitle = '"You are not fixing the world... you are unlocking it."';
           shadowWatcher.group.visible = true;
           shadowWatcher.update({
-            pos: new THREE.Vector3(3.4, 0, -17.6),
+            pos: shadowWatcherPos,
             yaw: -0.6,
             visualRoll: 0,
             gravDir: -1,
@@ -780,17 +862,38 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         if (cutsceneT >= CUTSCENE_DURATION) {
           shadowWatcher.group.visible = false;
-          onPhaseChange("complete");
+          onPhaseChangeRef.current("complete");
         }
       }
 
-      // Follow shadow frustum near camera focus
+      // Sync sun direction with active StylePreset so cast shadows and two-tone cel ramp align!
       const sunCenter = curPhase === "opening" ? camLook : player.pos;
       sun.target.position.set(sunCenter.x, sunCenter.y, sunCenter.z);
-      sun.position.set(sunCenter.x + 14, sunCenter.y + 22, sunCenter.z + 10);
+      sun.position.set(
+        sunCenter.x + STYLE_UNIFORMS.uSunDir.value.x * 26,
+        sunCenter.y + STYLE_UNIFORMS.uSunDir.value.y * 26,
+        sunCenter.z + STYLE_UNIFORMS.uSunDir.value.z * 26,
+      );
       sky.position.copy(camera.position);
 
       level.update(totalTime, player.gravDir, pulseAge, curPhase === "cutscene" ? cutsceneT : 0, openingAnomaly);
+
+      // Practical accent glow on Hero when close to the Glowing Blue Flower or Ancient Tower!
+      if (curPhase !== "opening" || openingT >= 66.0) {
+        const dFlower = Math.hypot(player.pos.x + 2.6, player.pos.z - 4.0);
+        const dTower = Math.hypot(player.pos.x, player.pos.z + 16.5);
+        if (dFlower < 5.5) {
+          STYLE_UNIFORMS.uCharAccentPos.value.set(-2.6, 1.0, 4.0);
+          STYLE_UNIFORMS.uCharAccentCol.value.set("#5ce1ff");
+          STYLE_UNIFORMS.uCharAccentIntensity.value = Math.max(0, 1 - dFlower / 5.5) * 1.15;
+        } else if (dTower < 7.0) {
+          STYLE_UNIFORMS.uCharAccentPos.value.set(0, 3.4, -17.0);
+          STYLE_UNIFORMS.uCharAccentCol.value.set("#5ce1ff");
+          STYLE_UNIFORMS.uCharAccentIntensity.value = Math.max(0, 1 - dTower / 7.0) * (curPhase === "cutscene" ? 1.85 : 1.05);
+        } else {
+          STYLE_UNIFORMS.uCharAccentIntensity.value = 0.0;
+        }
+      }
 
       // Hide Level-1 hero during dedicated story acts 1..6 (storyWorld renders its own cast)
       hero.group.visible = curPhase !== "opening" || openingT >= 66.0;
@@ -808,16 +911,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           tilt: player.speedRatio * 6,
           timeSec: totalTime,
           grounded: player.grounded,
+          fogColor: fog.color,
+          fogNear: fog.near,
+          fogFar: fog.far,
         });
       }
 
-      renderer.render(scene, camera);
+      const focusDist =
+        curPhase === "opening" || curPhase === "cutscene"
+          ? camera.position.distanceTo(camLook)
+          : camera.position.distanceTo(player.pos);
+      const dofScale = curPhase === "opening" || curPhase === "cutscene" ? 1.0 : curPhase === "title" ? 0.55 : 0.32;
+      postPipeline.render(scene, camera, { preset: activePreset, focusDist, dofScale });
 
       hudTimer += dt;
-      if (hudTimer >= 0.066) {
+      if (hudTimer >= 0.066 || isSoftwareGl) {
         hudTimer = 0;
         const { objective, hint } = getObjective();
-        onHudUpdate({
+        onHudUpdateRef.current({
           phase: curPhase,
           objective,
           hint,
@@ -839,12 +950,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           fps: measuredFps,
         });
       }
+
+      scheduleNext();
     };
 
     rafId = requestAnimationFrame(tick);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
+      clearTimeout(timeoutId);
       stopVo();
       ro.disconnect();
       window.removeEventListener("keydown", onKeyDown);
@@ -855,11 +970,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       hero.dispose();
       shadowWatcher.dispose();
       storyWorld.dispose();
+      postPipeline.dispose();
       envRT.dispose();
       renderer.dispose();
       if (dom.parentNode === container) container.removeChild(dom);
     };
-  }, [onHudUpdate, onPhaseChange, touchInputRef]);
+  }, [touchInputRef]);
 
   return <div ref={containerRef} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />;
 };

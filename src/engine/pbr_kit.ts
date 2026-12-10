@@ -6,6 +6,7 @@
  */
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { applyStylizedToon } from "./style_core";
 
 export function makeCanvasTex(
   w: number,
@@ -61,22 +62,30 @@ export const pbrStd = (
   color: string,
   opts: { roughness?: number; metalness?: number; map?: THREE.Texture | null; roughnessMap?: THREE.Texture | null; bumpMap?: THREE.Texture | null; bumpScale?: number; envMapIntensity?: number } = {},
 ) =>
-  new THREE.MeshStandardMaterial({
-    color,
-    roughness: opts.roughness ?? 0.65,
-    metalness: opts.metalness ?? 0.05,
-    map: opts.map ?? null,
-    roughnessMap: opts.roughnessMap ?? null,
-    bumpMap: opts.bumpMap ?? null,
-    bumpScale: opts.bumpScale ?? 0.015,
-    envMapIntensity: opts.envMapIntensity ?? 0.75,
-  });
+  applyStylizedToon(
+    new THREE.MeshStandardMaterial({
+      color,
+      roughness: opts.roughness ?? 0.65,
+      metalness: opts.metalness ?? 0.05,
+      map: opts.map ?? null,
+      roughnessMap: opts.roughnessMap ?? null,
+      bumpMap: opts.bumpMap ?? null,
+      bumpScale: opts.bumpScale ?? 0.015,
+      envMapIntensity: opts.envMapIntensity ?? 0.65,
+    }),
+  );
 
-export const pbrChrome = (color = "#d6dbe6", roughness = 0.22) =>
-  pbrStd(color, { roughness, metalness: 0.88, envMapIntensity: 1.25 });
+export const pbrChrome = (color = "#d6dbe6", roughness = 0.24) =>
+  applyStylizedToon(
+    new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.68, envMapIntensity: 1.0 }),
+    { shadeFloor: 0.36, rimBoost: 1.35, metalBand: true },
+  );
 
-export const pbrBrass = (color = "#d2a24a", roughness = 0.28) =>
-  pbrStd(color, { roughness, metalness: 0.82, envMapIntensity: 1.2 });
+export const pbrBrass = (color = "#dfa946", roughness = 0.28) =>
+  applyStylizedToon(
+    new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.58, envMapIntensity: 1.0 }),
+    { shadeFloor: 0.38, rimBoost: 1.35, metalBand: true },
+  );
 
 export const pbrGold = (color = "#f2bf38", roughness = 0.20) =>
   new THREE.MeshPhysicalMaterial({
