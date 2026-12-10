@@ -1,0 +1,22 @@
+# Dependencies & build caches
+node_modules/
+dist/
+build/
+
+# Android local & build files
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-android/build/
+android/keystore.properties
+android/local.properties
+*.jks
+*.keystore
+
+# OS & environment secrets
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.env
+.env.*

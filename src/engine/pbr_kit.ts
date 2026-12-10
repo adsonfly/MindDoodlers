@@ -1,0 +1,359 @@
+/**
+ * Reusable Soft-PBR 3D World Kit (`src/longform/pbr_base/pbr_kit.ts`).
+ * Provides physical MeshStandardMaterial presets (satin wet asphalt, metallic chrome/brass,
+ * emissive neon signs with Bloom glow, overhead catenary wires, detailed interior alcoves),
+ * plus seamless upgrade of read-only `src/shared/kit/` props without Two-Tone / world InkPass outlines.
+ */
+import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+
+export function makeCanvasTex(
+  w: number,
+  h: number,
+  draw: (g: CanvasRenderingContext2D, w: number, h: number) => void,
+  opts: { srgb?: boolean; repeat?: [number, number] } = {},
+): THREE.CanvasTexture {
+  const { srgb = true, repeat } = opts;
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  draw(c.getContext("2d")!, w, h);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.anisotropy = 8;
+  if (repeat) {
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeat[0], repeat[1]);
+  }
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function makeRoughnessNoiseTex(seed = 42, base = 138, streakAlpha = 0.42, repeat: [number, number] = [3, 3]): THREE.CanvasTexture {
+  return makeCanvasTex(
+    512,
+    512,
+    (g, w, h) => {
+      g.fillStyle = `rgb(${base},${base},${base})`;
+      g.fillRect(0, 0, w, h);
+      let s = (seed >>> 0) || 1;
+      const rnd = () => {
+        s = (s * 1664525 + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+      for (let i = 0; i < 5500; i++) {
+        const v = Math.max(25, Math.min(240, Math.floor(70 + rnd() * 115)));
+        g.fillStyle = `rgb(${v},${v},${v})`;
+        g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 8, 2 + rnd() * 6);
+      }
+      const gr = g.createLinearGradient(0, h * 0.25, w, h * 0.75);
+      gr.addColorStop(0, `rgba(40,40,40,${streakAlpha})`);
+      gr.addColorStop(0.5, "rgba(185,185,185,0.12)");
+      gr.addColorStop(1, `rgba(55,55,55,${streakAlpha})`);
+      g.fillStyle = gr;
+      g.fillRect(0, 0, w, h);
+    },
+    { srgb: false, repeat },
+  );
+}
+
+export const pbrStd = (
+  color: string,
+  opts: { roughness?: number; metalness?: number; map?: THREE.Texture | null; roughnessMap?: THREE.Texture | null; bumpMap?: THREE.Texture | null; bumpScale?: number; envMapIntensity?: number } = {},
+) =>
+  new THREE.MeshStandardMaterial({
+    color,
+    roughness: opts.roughness ?? 0.65,
+    metalness: opts.metalness ?? 0.05,
+    map: opts.map ?? null,
+    roughnessMap: opts.roughnessMap ?? null,
+    bumpMap: opts.bumpMap ?? null,
+    bumpScale: opts.bumpScale ?? 0.015,
+    envMapIntensity: opts.envMapIntensity ?? 0.75,
+  });
+
+export const pbrChrome = (color = "#d6dbe6", roughness = 0.22) =>
+  pbrStd(color, { roughness, metalness: 0.88, envMapIntensity: 1.25 });
+
+export const pbrBrass = (color = "#d2a24a", roughness = 0.28) =>
+  pbrStd(color, { roughness, metalness: 0.82, envMapIntensity: 1.2 });
+
+export const pbrGold = (color = "#f2bf38", roughness = 0.20) =>
+  new THREE.MeshPhysicalMaterial({
+    color,
+    roughness,
+    metalness: 0.92,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.14,
+    emissive: new THREE.Color("#6b4406"),
+    emissiveIntensity: 0.18,
+    envMapIntensity: 1.45,
+  });
+
+/**
+ * Tag a furniture mesh layer for intentional 2D-card sorting:
+ * - `"behind"` (mattress, back cushion, sofa seat): `renderOrder = -1`, `depthWrite = false` so seated actor draws over it cleanly.
+ * - `"front"` (blanket, sofa front apron, armrests, table edge): `renderOrder = 2`, normal `depthWrite = true` so it covers legs cleanly.
+ */
+export function tagRenderLayer(obj: THREE.Object3D, layer: "behind" | "front"): THREE.Object3D {
+  obj.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (layer === "behind") {
+      mesh.renderOrder = -1;
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map((m) => {
+          const c = m.clone();
+          c.depthWrite = false;
+          return c;
+        });
+      } else if (mesh.material) {
+        const c = mesh.material.clone();
+        c.depthWrite = false;
+        mesh.material = c;
+      }
+    } else {
+      mesh.renderOrder = 2;
+    }
+  });
+  return obj;
+}
+
+/**
+ * Raise/indent segmented cloth vertices around `(hipX, hipZ)` with a smooth Gaussian mound (for blankets)
+ * or negative cushion dent (for sofas), storing original Y in `userData.baseY` so deformations stay clean.
+ */
+export function deformClothMound(
+  geom: THREE.BufferGeometry,
+  bumps: Array<{ x: number; z: number; peak?: number; sigma?: number }>,
+): THREE.BufferGeometry {
+  const pos = geom.attributes.position as THREE.BufferAttribute;
+  let baseY = geom.userData.baseY as Float32Array | undefined;
+  if (!baseY) {
+    baseY = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) baseY[i] = pos.getY(i);
+    geom.userData.baseY = baseY;
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vz = pos.getZ(i);
+    const by = baseY[i];
+    if (by > 0) {
+      let dy = 0;
+      for (const b of bumps) {
+        const d = Math.hypot(vx - b.x, vz - b.z);
+        const s = b.sigma ?? 0.35;
+        dy += (b.peak ?? 0.16) * Math.exp(-(d * d) / (2 * s * s));
+      }
+      pos.setY(i, by + dy);
+    }
+  }
+  pos.needsUpdate = true;
+  geom.computeVertexNormals();
+  return geom;
+}
+
+export const pbrWetGround = (color = "#383e54", seed = 42, repeat: [number, number] = [3, 3]) =>
+  pbrStd(color, {
+    roughness: 0.56,
+    metalness: 0.14,
+    roughnessMap: makeRoughnessNoiseTex(seed, 138, 0.42, repeat),
+    envMapIntensity: 0.85,
+  });
+
+export const pbrGlass = (
+  color = "#d8e7f5",
+  opts: { transmission?: number; roughness?: number; ior?: number; thickness?: number; seed?: number; opacity?: number } = {},
+) =>
+  new THREE.MeshPhysicalMaterial({
+    color,
+    roughness: opts.roughness ?? 0.14,
+    ior: opts.ior ?? 1.5,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    roughnessMap: makeRoughnessNoiseTex(opts.seed ?? 91, 80, 0.52, [2, 2]),
+    transparent: true,
+    opacity: opts.opacity ?? 0.30,
+    depthWrite: false,
+    envMapIntensity: 1.55,
+  });
+
+export const pbrFabric = (
+  color: string,
+  opts: { roughness?: number; sheen?: number; sheenColor?: string; seed?: number; repeat?: [number, number]; bumpScale?: number } = {},
+) => {
+  const sheenCol = new THREE.Color(opts.sheenColor ?? "#ffffff").lerp(new THREE.Color(color), 0.35);
+  const bump = makeRoughnessNoiseTex(opts.seed ?? 57, 130, 0.25, opts.repeat ?? [6, 6]);
+  return new THREE.MeshPhysicalMaterial({
+    color,
+    roughness: opts.roughness ?? 0.88,
+    metalness: 0.0,
+    sheen: opts.sheen ?? 0.88,
+    sheenRoughness: 0.65,
+    sheenColor: sheenCol,
+    bumpMap: bump,
+    bumpScale: opts.bumpScale ?? 0.014,
+    envMapIntensity: 0.55,
+  });
+};
+
+export const pbrLacquer = (
+  color: string,
+  opts: { roughness?: number; clearcoat?: number; clearcoatRoughness?: number; map?: THREE.Texture | null; seed?: number } = {},
+) =>
+  new THREE.MeshPhysicalMaterial({
+    color,
+    roughness: opts.roughness ?? 0.38,
+    metalness: 0.04,
+    clearcoat: opts.clearcoat ?? 0.78,
+    clearcoatRoughness: opts.clearcoatRoughness ?? 0.15,
+    map: opts.map ?? null,
+    roughnessMap: makeRoughnessNoiseTex(opts.seed ?? 73, 128, 0.30, [3, 3]),
+    envMapIntensity: 1.05,
+  });
+
+export const pbrEmissiveSign = (tex: THREE.Texture, emissiveHex = "#ffdca8", emissiveIntensity = 0.78) =>
+  new THREE.MeshStandardMaterial({
+    map: tex,
+    emissiveMap: tex,
+    emissive: new THREE.Color(emissiveHex),
+    emissiveIntensity,
+    roughness: 0.30,
+    metalness: 0.20,
+  });
+
+export function pbrBox(
+  parent: THREE.Object3D,
+  w: number,
+  h: number,
+  d: number,
+  mat: THREE.Material,
+  x: number,
+  y: number,
+  z: number,
+  opts: { rx?: number; ry?: number; rz?: number; cast?: boolean; recv?: boolean; radius?: number; segments?: number; sharp?: boolean } = {},
+): THREE.Mesh {
+  const r = opts.sharp ? 0 : (opts.radius ?? Math.min(0.032, Math.min(w, h, d) * 0.16));
+  const geo = r >= 0.003 ? new RoundedBoxGeometry(w, h, d, opts.segments ?? 2, r) : new THREE.BoxGeometry(w, h, d);
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  if (opts.rx || opts.ry || opts.rz) m.rotation.set(opts.rx ?? 0, opts.ry ?? 0, opts.rz ?? 0);
+  m.castShadow = opts.cast ?? true;
+  m.receiveShadow = opts.recv ?? true;
+  parent.add(m);
+  return m;
+}
+
+export function pbrCyl(
+  parent: THREE.Object3D,
+  rt: number,
+  rb: number,
+  h: number,
+  mat: THREE.Material,
+  x: number,
+  y: number,
+  z: number,
+  opts: { seg?: number; rx?: number; ry?: number; rz?: number; cast?: boolean; recv?: boolean } = {},
+): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, opts.seg ?? 16), mat);
+  m.position.set(x, y, z);
+  if (opts.rx || opts.ry || opts.rz) m.rotation.set(opts.rx ?? 0, opts.ry ?? 0, opts.rz ?? 0);
+  m.castShadow = opts.cast ?? true;
+  m.receiveShadow = opts.recv ?? true;
+  parent.add(m);
+  return m;
+}
+
+export function addCatenaryWire(
+  parent: THREE.Object3D,
+  p0: [number, number, number],
+  p1: [number, number, number],
+  sag = 0.35,
+  radius = 0.008,
+  color = "#1e1b28",
+): THREE.Mesh {
+  const mid = new THREE.Vector3((p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5 - sag, (p0[2] + p1[2]) * 0.5);
+  const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(...p0), mid, new THREE.Vector3(...p1));
+  const mesh = new THREE.Mesh(
+    new THREE.TubeGeometry(curve, 18, radius, 5, false),
+    new THREE.MeshStandardMaterial({ color, roughness: 0.6 }),
+  );
+  parent.add(mesh);
+  return mesh;
+}
+
+export function addPbrPointLight(
+  parent: THREE.Object3D,
+  color: string,
+  intensity: number,
+  distance: number,
+  x: number,
+  y: number,
+  z: number,
+  decay = 1.5,
+): THREE.PointLight {
+  const pt = new THREE.PointLight(color, intensity, distance, decay);
+  pt.position.set(x, y, z);
+  pt.castShadow = false;
+  parent.add(pt);
+  return pt;
+}
+
+export function addPbrSpotLight(
+  parent: THREE.Object3D,
+  color: string,
+  intensity: number,
+  distance: number,
+  x: number,
+  y: number,
+  z: number,
+  tx: number,
+  ty: number,
+  tz: number,
+  opts: { angle?: number; penumbra?: number; castShadow?: boolean; decay?: number } = {},
+): THREE.SpotLight {
+  const sp = new THREE.SpotLight(color, intensity, distance, opts.angle ?? 0.62, opts.penumbra ?? 0.68, opts.decay ?? 1.4);
+  sp.position.set(x, y, z);
+  sp.target.position.set(tx, ty, tz);
+  if (opts.castShadow) {
+    sp.castShadow = true;
+    sp.shadow.mapSize.set(512, 512);
+    sp.shadow.bias = -0.0006;
+    sp.shadow.normalBias = 0.02;
+  }
+  parent.add(sp, sp.target);
+  return sp;
+}
+
+export function addLightCone(
+  parent: THREE.Object3D,
+  color: string,
+  radiusTop: number,
+  radiusBot: number,
+  length: number,
+  opacity = 0.16,
+): THREE.Mesh {
+  const tex = makeCanvasTex(64, 256, (g, w, h) => {
+    const gr = g.createLinearGradient(0, 0, 0, h);
+    gr.addColorStop(0, "rgba(255,255,255,0.0)");
+    gr.addColorStop(0.18, "rgba(255,255,255,0.72)");
+    gr.addColorStop(0.65, "rgba(255,255,255,0.25)");
+    gr.addColorStop(1, "rgba(255,255,255,0.0)");
+    g.fillStyle = gr;
+    g.fillRect(0, 0, w, h);
+  });
+  const mat = new THREE.MeshBasicMaterial({
+    color,
+    alphaMap: tex,
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const geo = new THREE.CylinderGeometry(radiusTop, radiusBot, length, 18, 1, true);
+  geo.translate(0, -length * 0.5, 0);
+  const mesh = new THREE.Mesh(geo, mat);
+  parent.add(mesh);
+  return mesh;
+}

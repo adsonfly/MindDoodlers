@@ -1,0 +1,92 @@
+/**
+ * Core types for MindDoodlers: The Broken World (`src/game/types.ts`).
+ */
+import * as THREE from "three";
+
+export type GamePhase = "title" | "opening" | "playing" | "cutscene" | "complete";
+
+export type GravityDir = -1 | 1; // -1 = normal downward gravity, +1 = inverted upward gravity
+
+export interface BoxCollider {
+  id: string;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+  /** Optional tag for special surfaces (e.g. "overhead" | "ground" | "crate") */
+  kind?: "ground" | "overhead" | "wall" | "crate" | "hatch";
+  /** Dynamic offset when a movable collider (like a crate or sliding hatch) moves */
+  active?: boolean;
+}
+
+export interface Interactable {
+  id: string;
+  kind: "gravity_flower" | "restore_crystal" | "tower_rune";
+  label: string;
+  pos: [number, number, number];
+  radius: number;
+  /** Which gravity state this interactable works in, or "any" */
+  requiredGrav?: GravityDir | "any";
+  activated?: boolean;
+}
+
+export interface MemoryOrb {
+  id: string;
+  pos: [number, number, number];
+  collected: boolean;
+}
+
+export interface Checkpoint {
+  id: string;
+  label: string;
+  pos: [number, number, number];
+  gravDir: GravityDir;
+  yaw: number;
+}
+
+export interface PlayerState {
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  yaw: number;
+  gravDir: GravityDir;
+  /** Smoothly interpolated gravity roll in radians (0 = normal, PI = upside down) */
+  visualRoll: number;
+  grounded: boolean;
+  coyoteTimer: number;
+  jumpBufferTimer: number;
+  walkPhase: number;
+  speedRatio: number; // 0..1
+  expr: string;
+  exprTimer: number;
+  squash: number;
+  checkpointId: string;
+}
+
+export interface InputState {
+  moveX: number; // -1..1 (right positive)
+  moveY: number; // -1..1 (forward positive)
+  sprint: boolean;
+  jumpPressed: boolean;
+  interactPressed: boolean;
+  camDeltaYaw: number;
+  camDeltaPitch: number;
+}
+
+export interface HudSnapshot {
+  phase: GamePhase;
+  objective: string;
+  hint: string | null;
+  nearbyInteractable: { id: string; label: string; kind: Interactable["kind"] } | null;
+  gravDir: GravityDir;
+  orbsCollected: number;
+  orbsTotal: number;
+  checkpointToast: string | null;
+  cutsceneSubtitle: string | null;
+  cutsceneProgress: number; // 0..1
+  openingTitleAlpha?: number;
+  elapsedSec: number;
+  gravityFlips: number;
+  fps: number;
+}
