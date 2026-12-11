@@ -72,6 +72,38 @@ export interface RewardedAdOutcome {
   errorMessage?: string;
 }
 
+export type AdReviveStage = "prompt" | "loading_ad" | "watching_ad" | "reward_success";
+
+/**
+ * Pure state-transition rule after an AdMob Rewarded Interstitial completes:
+ * NEVER auto-starts gameplay when a reward is granted — always transitions to
+ * `"reward_success"` so the player sees the confirmation screen and taps "Let's Continue".
+ */
+export function resolvePostAdOutcome(outcome: RewardedAdOutcome): {
+  nextStage: AdReviveStage;
+  shouldAutoResume: false;
+  errorMessage: string | null;
+} {
+  if (outcome.status === "rewarded") {
+    return { nextStage: "reward_success", shouldAutoResume: false, errorMessage: null };
+  }
+  if (outcome.status === "web_preview") {
+    return { nextStage: "watching_ad", shouldAutoResume: false, errorMessage: null };
+  }
+  if (outcome.status === "dismissed") {
+    return {
+      nextStage: "prompt",
+      shouldAutoResume: false,
+      errorMessage: "Ad closed before completion — watch the full ad to claim +3 Hearts.",
+    };
+  }
+  return {
+    nextStage: "prompt",
+    shouldAutoResume: false,
+    errorMessage: outcome.errorMessage ?? "AdMob ad unavailable right now. Try again or restart the level.",
+  };
+}
+
 /**
  * Trigger a Google AdMob Rewarded Interstitial Ad for +3 Hearts.
  * On native Android/iOS, uses `@capacitor-community/admob` Rewarded Interstitial API directly.

@@ -9,7 +9,12 @@
  *    restarts Level 2 from the beginning with 3 fresh hearts (persisted in localStorage).
  */
 import React, { useEffect, useRef, useState } from "react";
-import { getAdMobConfig, requestRewardedHeartsAd } from "./admob";
+import {
+  getAdMobConfig,
+  requestRewardedHeartsAd,
+  resolvePostAdOutcome,
+  type AdReviveStage,
+} from "./admob";
 import { sound } from "./audio";
 import { AD_REWARD_HEARTS } from "./progressStorage";
 
@@ -42,7 +47,7 @@ export const AdMobReviveModal: React.FC<AdMobReviveModalProps> = ({
   onClaimRevive,
   onDeclineAndRestart,
 }) => {
-  const [stage, setStage] = useState<"prompt" | "loading_ad" | "watching_ad" | "reward_ready">("prompt");
+  const [stage, setStage] = useState<AdReviveStage>("prompt");
   const [secondsLeft, setSecondsLeft] = useState(WEB_AD_SECONDS);
   const [statusError, setStatusError] = useState<string | null>(null);
   const claimedRef = useRef(false);
@@ -58,7 +63,8 @@ export const AdMobReviveModal: React.FC<AdMobReviveModalProps> = ({
   useEffect(() => {
     if (stage !== "watching_ad") return;
     if (secondsLeft <= 0) {
-      setStage("reward_ready");
+      sound.playVictory();
+      setStage("reward_success");
       return;
     }
     const id = window.setTimeout(() => {
@@ -72,23 +78,15 @@ export const AdMobReviveModal: React.FC<AdMobReviveModalProps> = ({
     setStatusError(null);
     setStage("loading_ad");
     const outcome = await requestRewardedHeartsAd();
+    const transition = resolvePostAdOutcome(outcome);
 
-    if (outcome.status === "rewarded") {
-      triggerSafeClaim();
-      return;
-    }
-    if (outcome.status === "web_preview") {
+    if (transition.nextStage === "watching_ad") {
       setSecondsLeft(WEB_AD_SECONDS);
-      setStage("watching_ad");
-      return;
+    } else if (transition.nextStage === "reward_success") {
+      sound.playVictory();
     }
-    if (outcome.status === "dismissed") {
-      setStatusError("Ad closed before completion — watch the full ad to claim +3 Hearts.");
-      setStage("prompt");
-      return;
-    }
-    setStatusError(outcome.errorMessage ?? "AdMob ad unavailable right now. Try again or restart the level.");
-    setStage("prompt");
+    setStatusError(transition.errorMessage);
+    setStage(transition.nextStage);
   };
 
   const handleCloseWebAdEarly = () => {
@@ -104,6 +102,7 @@ export const AdMobReviveModal: React.FC<AdMobReviveModalProps> = ({
       aria-modal="true"
       aria-label="Out of Hearts — Google AdMob Rewarded Revive"
       data-testid="admob-revive-modal"
+      data-stage={stage}
       style={{
         position: "absolute",
         inset: 0,
@@ -116,7 +115,104 @@ export const AdMobReviveModal: React.FC<AdMobReviveModalProps> = ({
         padding: 20,
       }}
     >
-      {stage === "watching_ad" || stage === "reward_ready" ? (
+      {stage === "reward_success" ? (
+        <div
+          data-testid="admob-reward-success"
+          style={{
+            width: "min(440px, 92vw)",
+            background: "#0f172a",
+            border: "2px solid #22c55e",
+            borderRadius: 18,
+            padding: "24px 22px",
+            color: "#f8fafc",
+            textAlign: "center",
+            boxShadow: "0 20px 50px rgba(0, 0, 0, 0.65)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 14,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "center" }}>
+            <div
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: "50%",
+                background: "rgba(34, 197, 94, 0.18)",
+                border: "2px solid #4ade80",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M5 13l4 4L19 7"
+                  stroke="#4ade80"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
+          </div>
+
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 800, color: "#4ade80", letterSpacing: 2 }}>
+              REWARD GRANTED SUCCESSFULLY
+            </div>
+            <h2 style={{ margin: "6px 0 6px", fontSize: 26, fontWeight: 900 }}>
+              +{AD_REWARD_HEARTS} Hearts Claimed!
+            </h2>
+            <div style={{ fontSize: 13, color: "#cbd5e1", lineHeight: 1.45 }}>
+              Your {AD_REWARD_HEARTS} hearts have been restored. The game is paused until you tap below.
+            </div>
+          </div>
+
+          <div
+            style={{
+              background: "linear-gradient(135deg, rgba(22, 163, 74, 0.16) 0%, rgba(15, 23, 42, 0.9) 100%)",
+              border: "1px solid rgba(74, 222, 128, 0.32)",
+              borderRadius: 12,
+              padding: "14px 12px",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "center", gap: 10 }}>
+              <HeartIcon filled size={36} />
+              <HeartIcon filled size={36} />
+              <HeartIcon filled size={36} />
+            </div>
+            {outLocationLabel && (
+              <div style={{ fontSize: 12, color: "#cbd5e1" }}>
+                Resuming from: <strong style={{ color: "#7dd3fc" }}>{outLocationLabel}</strong>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            data-testid="admob-continue-btn"
+            onClick={triggerSafeClaim}
+            style={{
+              background: "#16a34a",
+              color: "#ffffff",
+              border: "2px solid #86efac",
+              borderRadius: 12,
+              padding: "14px 20px",
+              fontSize: 16,
+              fontWeight: 900,
+              cursor: "pointer",
+              boxShadow: "0 10px 24px rgba(22, 163, 74, 0.45)",
+            }}
+          >
+            Let&apos;s Continue
+          </button>
+        </div>
+      ) : stage === "watching_ad" ? (
         <div
           style={{
             width: "min(460px, 92vw)",
@@ -143,25 +239,21 @@ export const AdMobReviveModal: React.FC<AdMobReviveModalProps> = ({
             >
               Google AdMob · Rewarded Interstitial
             </span>
-            {stage === "watching_ad" ? (
-              <button
-                onClick={handleCloseWebAdEarly}
-                style={{
-                  background: "transparent",
-                  color: "#94a3b8",
-                  border: "1px solid rgba(148, 163, 184, 0.35)",
-                  borderRadius: 8,
-                  padding: "4px 10px",
-                  fontSize: 11,
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-              >
-                Skip (No Reward)
-              </button>
-            ) : (
-              <span style={{ fontSize: 12, fontWeight: 800, color: "#4ade80" }}>Reward Unlocked</span>
-            )}
+            <button
+              onClick={handleCloseWebAdEarly}
+              style={{
+                background: "transparent",
+                color: "#94a3b8",
+                border: "1px solid rgba(148, 163, 184, 0.35)",
+                borderRadius: 8,
+                padding: "4px 10px",
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Skip (No Reward)
+            </button>
           </div>
 
           <div
@@ -178,49 +270,26 @@ export const AdMobReviveModal: React.FC<AdMobReviveModalProps> = ({
               <HeartIcon filled size={34} />
               <HeartIcon filled size={34} />
             </div>
-            <div style={{ fontSize: 20, fontWeight: 900, marginBottom: 6 }}>
-              {stage === "reward_ready" ? `+${AD_REWARD_HEARTS} Hearts Ready to Claim!` : "Sponsored AdMob Reward"}
-            </div>
+            <div style={{ fontSize: 20, fontWeight: 900, marginBottom: 6 }}>Sponsored AdMob Reward</div>
             <div style={{ fontSize: 13, color: "#cbd5e1", lineHeight: 1.45 }}>
-              {stage === "reward_ready"
-                ? "Your reward has been verified. Jump right back in where you got out!"
-                : `Reward grants +${AD_REWARD_HEARTS} Hearts in ${secondsLeft}s · Unit ${admobCfg.rewardedAdUnitId.slice(-10)}`}
+              Reward grants +{AD_REWARD_HEARTS} Hearts in {secondsLeft}s · Unit {admobCfg.rewardedAdUnitId.slice(-10)}
             </div>
           </div>
 
           <div style={{ height: 8, background: "#1e293b", borderRadius: 6, overflow: "hidden" }}>
             <div
               style={{
-                width: `${stage === "reward_ready" ? 100 : progressPct}%`,
+                width: `${progressPct}%`,
                 height: "100%",
-                background: stage === "reward_ready" ? "#22c55e" : "#38bdf8",
+                background: "#38bdf8",
                 transition: "width 250ms linear",
               }}
             />
           </div>
 
-          {stage === "reward_ready" ? (
-            <button
-              type="button"
-              onClick={triggerSafeClaim}
-              style={{
-                background: "#16a34a",
-                color: "#ffffff",
-                border: "2px solid #86efac",
-                borderRadius: 12,
-                padding: "13px 18px",
-                fontSize: 15,
-                fontWeight: 900,
-                cursor: "pointer",
-              }}
-            >
-              Claim +{AD_REWARD_HEARTS} Hearts &amp; Continue
-            </button>
-          ) : (
-            <div style={{ textAlign: "center", fontSize: 12, fontWeight: 700, color: "#94a3b8" }}>
-              Please wait {secondsLeft}s to claim your +{AD_REWARD_HEARTS} Hearts reward...
-            </div>
-          )}
+          <div style={{ textAlign: "center", fontSize: 12, fontWeight: 700, color: "#94a3b8" }}>
+            Please wait {secondsLeft}s to unlock your +{AD_REWARD_HEARTS} Hearts reward...
+          </div>
         </div>
       ) : (
         <div

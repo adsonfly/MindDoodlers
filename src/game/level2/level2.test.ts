@@ -47,6 +47,7 @@ import {
   DEFAULT_ADMOB_ANDROID_APP_ID,
   DEFAULT_ADMOB_REWARDED_INTERSTITIAL_ID,
   getAdMobConfig,
+  resolvePostAdOutcome,
 } from "../admob";
 
 test("Level 2 defines all 24 PRD obstacles in strictly increasing distance across 4 zones", () => {
@@ -366,4 +367,20 @@ test("AdMob reward claim always restores full 3 hearts even after repeated deple
   const claimed2 = claimRewardedAdHearts(mockStorage);
   assert.equal(claimed2.level2Hearts, 3);
   assert.equal(claimed2.totalAdsClaimed, 2);
+});
+
+test("AdMob granted reward always shows success screen and never auto-starts gameplay until user taps Let's Continue", () => {
+  const rewarded = resolvePostAdOutcome({ status: "rewarded", heartsGranted: 3 });
+  assert.equal(rewarded.nextStage, "reward_success");
+  assert.equal(rewarded.shouldAutoResume, false);
+  assert.equal(rewarded.errorMessage, null);
+
+  const preview = resolvePostAdOutcome({ status: "web_preview", heartsGranted: 0 });
+  assert.equal(preview.nextStage, "watching_ad");
+  assert.equal(preview.shouldAutoResume, false);
+
+  const dismissed = resolvePostAdOutcome({ status: "dismissed", heartsGranted: 0 });
+  assert.equal(dismissed.nextStage, "prompt");
+  assert.equal(dismissed.shouldAutoResume, false);
+  assert.ok(dismissed.errorMessage);
 });
