@@ -95,6 +95,7 @@ export class Level02Controller {
   private _town: TownWorldBuild | null = null;
   private _tunnel: TunnelWorldBuild | null = null;
   private _bunker: BunkerWorldBuild | null = null;
+  private readonly onWorldBuilt?: () => void;
   private hero: GameDoodleActor;
   private thief: GameDoodleActor;
 
@@ -222,7 +223,8 @@ export class Level02Controller {
   private toastTimer = 0;
   private alertPrompt: string | null = null;
 
-  constructor() {
+  constructor(opts?: { onWorldBuilt?: () => void }) {
+    this.onWorldBuilt = opts?.onWorldBuilt;
     this.save = loadLevel2Save();
     // Sub-worlds (Town, Tunnel, Bunker) are built lazily on demand via setActiveWorld()
     // so mobile devices never hold all 3 heavy 3D worlds in GPU memory at once!
@@ -233,11 +235,10 @@ export class Level02Controller {
 
     // Gleaming Gravity Stabilizer Core gem held in Thief's or Hero's hand
     this.heldCoreMesh = new THREE.Group();
-    const coreMat = new THREE.MeshStandardMaterial({
+    const coreMat = new THREE.MeshLambertMaterial({
       color: "#38bdf8",
       emissive: "#22d3ee",
       emissiveIntensity: 2.2,
-      roughness: 0.12,
     });
     const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), coreMat);
     gem.scale.set(0.86, 1.26, 0.86);
@@ -404,12 +405,20 @@ export class Level02Controller {
     if (world !== "tunnel") this.releaseWorld("tunnel");
     if (world !== "bunker") this.releaseWorld("bunker");
 
+    const wasNew =
+      (world === "town" && !this._town) ||
+      (world === "tunnel" && !this._tunnel) ||
+      (world === "bunker" && !this._bunker);
+
     if (world === "town") {
       this.town.root.visible = true;
     } else if (world === "tunnel") {
       this.tunnel.root.visible = true;
     } else {
       this.bunker.root.visible = true;
+    }
+    if (wasNew && this.root.visible) {
+      this.onWorldBuilt?.();
     }
   }
 

@@ -37,7 +37,7 @@ export interface TownWorldBuild {
   coreMesh: THREE.Group;
   wellHatch: THREE.Group;
   elevatorDoors: [THREE.Mesh, THREE.Mesh];
-  clockBeaconMat: THREE.MeshStandardMaterial;
+  clockBeaconMat: THREE.MeshLambertMaterial;
   clockBeam: THREE.Mesh;
   wellPos: THREE.Vector3;
   coreMachinePos: THREE.Vector3;
@@ -234,11 +234,10 @@ export function buildTownWorld(): TownWorldBuild {
   const tPillarR = pbrBox(archGroup, 2.4, 8.2, 2.6, towerStoneMat, 3.4, 4.1, 0, { radius: 0.08 });
   pbrBox(archGroup, 9.8, 1.8, 3.0, towerStoneMat, 0, 8.6, 0, { radius: 0.1 });
   pbrBox(archGroup, 5.2, 6.8, 0.8, pbrStd("#1d263e", { roughness: 0.9 }), 0, 3.5, 0.6);
-  const runeGlowMat = new THREE.MeshStandardMaterial({
+  const runeGlowMat = new THREE.MeshLambertMaterial({
     color: "#38bdf8",
     emissive: "#38bdf8",
     emissiveIntensity: 1.5,
-    roughness: 0.3,
   });
   pbrBox(archGroup, 4.2, 0.24, 0.2, runeGlowMat, 0, 7.2, -1.52);
   pbrCyl(archGroup, 0.45, 0.85, 2.6, brassMat, 0, 10.6, 0, { seg: 8 });
@@ -250,7 +249,7 @@ export function buildTownWorld(): TownWorldBuild {
 
   // ---- 4. Town Fountain (Center Plaza at (0, 0, 8.2)) ----
   const waterTex = texStylizedWater("#30a4e0", "#1c7eb8", [2, 2]);
-  const waterMat = new THREE.MeshStandardMaterial({ map: waterTex, roughness: 0.25, metalness: 0.1 });
+  const waterMat = new THREE.MeshLambertMaterial({ map: waterTex });
   const fountain = new THREE.Group();
   fountain.position.set(0, 0, 8.2);
   pbrCyl(fountain, 2.65, 2.85, 0.65, towerStoneMat, 0, 0.32, 0, { seg: 16 });
@@ -315,12 +314,10 @@ export function buildTownWorld(): TownWorldBuild {
   // The Glowing Gravity Stabilizer Core inside the housing! (Extra-clear faceted gem silhouette at y = 1.38)
   const coreMesh = new THREE.Group();
   coreMesh.position.set(0, 1.38, 0);
-  const coreCrystalMat = new THREE.MeshStandardMaterial({
+  const coreCrystalMat = new THREE.MeshLambertMaterial({
     color: "#38bdf8",
     emissive: "#22d3ee",
     emissiveIntensity: 2.1,
-    roughness: 0.12,
-    metalness: 0.18,
   });
   const coreCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), coreCrystalMat);
   coreCrystal.scale.set(0.88, 1.24, 0.88);
@@ -335,11 +332,10 @@ export function buildTownWorld(): TownWorldBuild {
   addBoxCol("core_machine", coreMachinePos.x, 1.0, coreMachinePos.z, 2.0, 2.2, 2.0);
 
   // ---- 6. 10 Distinctive Town Buildings (Half-Timbered Cottages & Shops) ----
-  const winMat = new THREE.MeshStandardMaterial({
+  const winMat = new THREE.MeshLambertMaterial({
     color: "#fde68a",
     emissive: "#f59e0b",
     emissiveIntensity: 0.32,
-    roughness: 0.3,
   });
   const woodTrimMat = pbrStd("#6a3f22", { roughness: 0.82 });
   const buildingSpecs: {
@@ -512,7 +508,7 @@ export function buildTownWorld(): TownWorldBuild {
   // Glowing cyan beacon ring around outer stone curb
   const wellGuideRing = new THREE.Mesh(
     new THREE.TorusGeometry(2.55, 0.1, 8, 32),
-    new THREE.MeshStandardMaterial({ color: "#38bdf8", emissive: "#38bdf8", emissiveIntensity: 1.65, roughness: 0.25 }),
+    new THREE.MeshLambertMaterial({ color: "#38bdf8", emissive: "#38bdf8", emissiveIntensity: 1.65 }),
   );
   wellGuideRing.rotation.x = Math.PI / 2;
   wellGuideRing.position.y = 0.24;
@@ -522,11 +518,10 @@ export function buildTownWorld(): TownWorldBuild {
   // Floating Pulsing Downward 3D Arrow Beacon above the open well mouth (crystal-clear jump target!)
   const wellDownArrow = new THREE.Group();
   wellDownArrow.position.set(0, 2.25, 0);
-  const wellArrowMat = new THREE.MeshStandardMaterial({
+  const wellArrowMat = new THREE.MeshLambertMaterial({
     color: "#e0f2fe",
     emissive: "#38bdf8",
     emissiveIntensity: 1.9,
-    roughness: 0.2,
   });
   const waCone = new THREE.Mesh(new THREE.ConeGeometry(0.48, 0.72, 4), wellArrowMat);
   waCone.rotation.x = Math.PI;
@@ -602,11 +597,10 @@ export function buildTownWorld(): TownWorldBuild {
   spireMesh.rotation.y = Math.PI / 4;
   clockTower.add(spireMesh);
   // Crimson Beacon Orb + Sky Beam (calm amber during Day -> bright ominous red in Ending Cinematic!)
-  const clockBeaconMat = new THREE.MeshStandardMaterial({
+  const clockBeaconMat = new THREE.MeshLambertMaterial({
     color: "#fbbf24",
     emissive: "#f59e0b",
     emissiveIntensity: 0.6,
-    roughness: 0.2,
   });
   const beaconOrb = new THREE.Mesh(new THREE.OctahedronGeometry(1.05, 1), clockBeaconMat);
   beaconOrb.position.y = 24.9;

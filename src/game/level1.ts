@@ -42,20 +42,20 @@ export interface Level1SceneRefs {
   checkpoints: Checkpoint[];
   orbMeshes: Map<string, THREE.Mesh>;
   flowerGroup: THREE.Group;
-  flowerGlowMat: THREE.MeshStandardMaterial;
+  flowerGlowMat: THREE.MeshLambertMaterial;
   restoreGroup: THREE.Group;
   pulseRing: THREE.Mesh;
-  towerRuneMat: THREE.MeshStandardMaterial;
+  towerRuneMat: THREE.MeshLambertMaterial;
   towerBeam: THREE.Mesh;
   towerLight: THREE.PointLight;
   courtyardFlowers: {
-    mat: THREE.MeshStandardMaterial;
+    mat: THREE.MeshLambertMaterial;
   }[];
   hatchMesh: THREE.Mesh;
   waterfallTex: THREE.CanvasTexture;
   riverTex: THREE.CanvasTexture;
   machineGears: THREE.Group[];
-  machineCoreMat: THREE.MeshStandardMaterial;
+  machineCoreMat: THREE.MeshLambertMaterial;
   machineLight: THREE.PointLight;
   skyCrackGroup: THREE.Group;
   skyCrackMat: THREE.MeshBasicMaterial;
@@ -158,7 +158,7 @@ function makeGlowingFlower(
   upsideDown = false,
 ): {
   group: THREE.Group;
-  mat: THREE.MeshStandardMaterial;
+  mat: THREE.MeshLambertMaterial;
 } {
   const g = new THREE.Group();
   g.position.set(x, y, z);
@@ -168,12 +168,10 @@ function makeGlowingFlower(
   const stemMat = pbrStd("#349452", { roughness: 0.68 });
   // Emissive > 1.2 triggers clean selective HDR bloom on magical petals!
   const petalMat = applyStylizedToon(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: petalHex,
       emissive: new THREE.Color(emissiveHex),
       emissiveIntensity: 1.35,
-      roughness: 0.35,
-      metalness: 0.05,
     }),
   );
 
@@ -293,11 +291,10 @@ export function buildLevel1(): Level1SceneRefs {
   const orbMeshes = new Map<string, THREE.Mesh>();
   const pool = createStylizedPool();
   const lanternIronMat = makePaintedMetalMat("#3a4254", 0.35);
-  const lanternBulbMat = new THREE.MeshStandardMaterial({
+  const lanternBulbMat = new THREE.MeshLambertMaterial({
     color: "#fff7c2",
     emissive: new THREE.Color("#f59e0b"),
     emissiveIntensity: 1.65,
-    roughness: 0.2,
   });
 
   const addTerrainBlock = (
@@ -351,9 +348,8 @@ export function buildLevel1(): Level1SceneRefs {
     roughness: 0.78,
   });
   const mountainRockMat = applyStylizedToon(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: "#9a8e80",
-      roughness: 0.92,
       flatShading: true,
     }),
   );
@@ -471,11 +467,10 @@ export function buildLevel1(): Level1SceneRefs {
 
   // Raised beveled stone plinth + glowing cyan halo ring sitting proudly ABOVE the cobble floor (top = 0.045)
   pbrCyl(root, 1.18, 1.32, 0.08, ruinStoneMat, -1.4, 0.08, 3.6, { seg: 20, cast: false });
-  const padHaloMat = new THREE.MeshStandardMaterial({
+  const padHaloMat = new THREE.MeshLambertMaterial({
     color: "#38bdf8",
     emissive: "#0ea5e9",
     emissiveIntensity: 1.7,
-    roughness: 0.25,
   });
   const padRim = new THREE.Mesh(new THREE.TorusGeometry(1.16, 0.065, 10, 32), padHaloMat);
   padRim.rotation.x = Math.PI / 2;
@@ -517,11 +512,10 @@ export function buildLevel1(): Level1SceneRefs {
   }
   const gravityUpArrow = new THREE.Group();
   gravityUpArrow.position.set(-1.4, 1.45, 3.6);
-  const arrowMat = new THREE.MeshStandardMaterial({
+  const arrowMat = new THREE.MeshLambertMaterial({
     color: "#e0f2fe",
     emissive: "#38bdf8",
     emissiveIntensity: 1.75,
-    roughness: 0.2,
   });
   const arrowTip = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.42, 4), arrowMat);
   arrowTip.position.y = 0.24;
@@ -559,11 +553,10 @@ export function buildLevel1(): Level1SceneRefs {
 
   // ---- 5. Overhead Inverted Ruin Platforms (Ceiling walkable underside at y = 6.2) ----
   const cyanMossMat = applyStylizedToon(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: "#5ce1ff",
       emissive: new THREE.Color("#0ea5e9"),
       emissiveIntensity: 1.35,
-      roughness: 0.3,
     }),
   );
 
@@ -627,11 +620,10 @@ export function buildLevel1(): Level1SceneRefs {
   });
   const brassMat = makePaintedMetalMat("#e5b248", 0.28);
   const towerRuneMat = applyStylizedToon(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: "#5ce1ff",
       emissive: new THREE.Color("#0ea5e9"),
       emissiveIntensity: 1.35,
-      roughness: 0.28,
     }),
   );
 
@@ -707,12 +699,10 @@ export function buildLevel1(): Level1SceneRefs {
   const darkVaultMat = pbrStd("#2d3452", { roughness: 0.82, metalness: 0.18 });
   pbrCyl(chamber, 6.2, 6.2, 0.4, darkVaultMat, 0, -2.2, 0, { seg: 20 });
   pbrCyl(chamber, 6.5, 6.5, 5.2, darkVaultMat, 0, 0.4, -3.0, { seg: 16 });
-  const machineCoreMat = new THREE.MeshStandardMaterial({
+  const machineCoreMat = new THREE.MeshLambertMaterial({
     color: "#5ce1ff",
     emissive: new THREE.Color("#0ea5e9"),
     emissiveIntensity: 2.0,
-    roughness: 0.15,
-    metalness: 0.3,
   });
   const coreSphere = new THREE.Mesh(new THREE.OctahedronGeometry(1.1, 1), machineCoreMat);
   coreSphere.position.set(0, 0.2, 0);
@@ -785,12 +775,10 @@ export function buildLevel1(): Level1SceneRefs {
     { id: "orb_2", pos: [0.0, 4.9, -3.4], collected: false },
     { id: "orb_3", pos: [3.6, 1.05, -11.5], collected: false },
   ];
-  const orbMat = new THREE.MeshStandardMaterial({
+  const orbMat = new THREE.MeshLambertMaterial({
     color: "#fef08a",
     emissive: new THREE.Color("#facc15"),
     emissiveIntensity: 1.85,
-    roughness: 0.15,
-    metalness: 0.3,
   });
   for (const orb of orbs) {
     const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.3, 1), orbMat);

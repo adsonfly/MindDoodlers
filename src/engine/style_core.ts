@@ -971,7 +971,7 @@ export function applyStylizedToon<T extends THREE.MeshStandardMaterial | THREE.M
         "#include <opaque_fragment>",
         `
         vec3 wn = normalize(vStyleWorldNormal);
-        vec3 sunDir = normalize(uStyleSunDir);
+        vec3 sunDir = uStyleSunDir;
         vec3 viewDirW = normalize(cameraPosition - vStyleWorldPos);
 
         float ndl = dot(wn, sunDir);
@@ -984,7 +984,8 @@ export function applyStylizedToon<T extends THREE.MeshStandardMaterial | THREE.M
         vec3 shadeTint = max(uStyleShadeCol * 0.76, vec3(${shadeFloor.toFixed(2)} * 0.32));
         vec3 stylizedLit = albedo * mix(shadeTint, uStyleLitCol * 1.02, sunTerm);
 
-        float fresnel = pow(1.0 - max(dot(wn, viewDirW), 0.0), 3.0);
+        float ndv = 1.0 - max(dot(wn, viewDirW), 0.0);
+        float fresnel = ndv * ndv * ndv;
         float upMask = smoothstep(-0.2, 0.7, wn.y);
         stylizedLit += uStyleRimCol * fresnel * (0.35 + 0.65 * upMask) * uStyleRimStrength * ${rimBoost.toFixed(2)};
         ${metalChunk}

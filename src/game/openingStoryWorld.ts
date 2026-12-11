@@ -276,11 +276,10 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
   const cobbleMat = pbrStd("#ffffff", { map: texAshlarStone("#e2d6c4", "#cfc0ab", "#594f47", 18, [6, 2]), roughness: 0.76 });
   const plankMat = pbrStd("#ffffff", { map: texPaintedPlanks("#cb8b4b", "#b8783b", "#2a1812", 12, [3, 2]), roughness: 0.74 });
   const winGlowMat = applyStylizedToon(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: "#fff3b8",
       emissive: new THREE.Color("#f59e0b"),
       emissiveIntensity: 1.25,
-      roughness: 0.25,
     }),
   );
   const stoneDarkMat = pbrStd("#ffffff", { map: texAshlarStone("#3b4466", "#2c3352", "#171a30", 73, [4, 4]), roughness: 0.82 });
@@ -288,7 +287,7 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
     map: texPaintedGrass("#2c5746", "#396e57", "#1e3f35", 3030, [6, 6]),
     roughness: 0.88,
   });
-  const rockMat = applyStylizedToon(new THREE.MeshStandardMaterial({ color: "#8c8276", roughness: 0.92, flatShading: true }));
+  const rockMat = applyStylizedToon(new THREE.MeshLambertMaterial({ color: "#8c8276", flatShading: true }));
   const brassMat = makePaintedMetalMat("#cf922c", 0.28);
 
   // ---- Global Story Lights ----
@@ -455,10 +454,10 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
   addBoulderCluster(villageGroup, 5.8, 3.2, 1.0, "#9d9284", 52);
 
   // Layered aerial-hazed distant mountain ridges (rich cool slate-blue peaks like short12/short13)
-  const ridgeMats: Array<{ m: THREE.MeshStandardMaterial; haze: number; base: V3 }> = [];
+  const ridgeMats: Array<{ m: THREE.MeshLambertMaterial; haze: number; base: V3 }> = [];
   const ridgeBaseCols: V3[] = [hex3("#4d7a78"), hex3("#5582a8"), hex3("#6c9bc7")];
   for (let layer = 0; layer < 3; layer++) {
-    const m = applyStylizedToon(new THREE.MeshStandardMaterial({ color: "#5582a8", roughness: 1, flatShading: true }));
+    const m = applyStylizedToon(new THREE.MeshLambertMaterial({ color: "#5582a8", flatShading: true }));
     ridgeMats.push({ m, haze: 0.18 + layer * 0.22, base: ridgeBaseCols[layer] });
     for (let i = -4; i <= 4; i++) {
       const mh = 8 + ((Math.abs(i) + layer) % 3) * 3.2 + layer * 2;
@@ -469,11 +468,10 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
   }
 
   // Cataclysm rising river blobs & rocks
-  const risingWaterMat = new THREE.MeshStandardMaterial({
+  const risingWaterMat = new THREE.MeshLambertMaterial({
     color: "#5ce1ff",
     emissive: new THREE.Color("#0ea5e9"),
     emissiveIntensity: 1.35,
-    roughness: 0.1,
     transparent: true,
     opacity: 0.9,
   });
@@ -609,10 +607,9 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
   pbrBox(chamber, 26, 0.5, 26, stoneDarkMat, 0, 7.2, 0, { radius: 0.1 });
   // Enclosed deep-indigo subterranean stone vault wall so sky never leaks behind the gears!
   const vaultWallMat = applyStylizedToon(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: "#22274a",
       map: texAshlarStone("#333b63", "#252b4c", "#14172b", 84, [8, 3]),
-      roughness: 0.88,
       side: THREE.BackSide,
     }),
   );
@@ -627,12 +624,10 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
   }
   pbrBox(chamber, 6.4, 0.32, 2.5, brassMat, 0, -2.0, 2.5, { radius: 0.05 });
 
-  const coreMat = new THREE.MeshStandardMaterial({
+  const coreMat = new THREE.MeshLambertMaterial({
     color: "#67e8f9",
     emissive: new THREE.Color("#0ea5e9"),
     emissiveIntensity: 2.0,
-    roughness: 0.12,
-    metalness: 0.25,
   });
   const coreSphere = new THREE.Mesh(new THREE.OctahedronGeometry(1.7, 1), coreMat);
   coreSphere.position.set(0, 1.0, -1.6);
@@ -654,7 +649,7 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
   markNoInk(shockRing);
   chamber.add(shockRing);
 
-  const shardMat = new THREE.MeshStandardMaterial({
+  const shardMat = new THREE.MeshLambertMaterial({
     color: "#7dd3fc",
     emissive: new THREE.Color("#38bdf8"),
     emissiveIntensity: 1.6,
@@ -722,11 +717,10 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
   const gladeFlower = new THREE.Group();
   gladeFlower.position.set(1.2, 0, -0.8);
   const fPetalMat = applyStylizedToon(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshLambertMaterial({
       color: "#5ce1ff",
       emissive: new THREE.Color("#0ea5e9"),
       emissiveIntensity: 1.2,
-      roughness: 0.22,
     }),
   );
   pbrCyl(gladeFlower, 0.48, 0.65, 0.22, stoneDarkMat, 0, 0.11, 0, { seg: 12 });

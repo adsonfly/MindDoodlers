@@ -128,6 +128,8 @@ function buildCurvedTunnelShell(parent: THREE.Object3D): void {
   const cBunker = new THREE.Color("#445266");
   const cBunkerFloor = new THREE.Color("#6b788a");
   const tmpC = new THREE.Color();
+  const tmpWallC = new THREE.Color();
+  const tmpFloorC = new THREE.Color();
 
   for (let i = 0; i <= steps; i++) {
     const d = -12 + (i / steps) * (TUNNEL_LENGTH + 30);
@@ -145,22 +147,22 @@ function buildCurvedTunnelShell(parent: THREE.Object3D): void {
       floorC = cEarthFloor;
     } else if (d < 158) {
       const k = (d - 146) / 12;
-      wallC = cEarth.clone().lerp(cNest, k);
-      floorC = cEarthFloor.clone().lerp(cNestFloor, k);
+      wallC = tmpWallC.copy(cEarth).lerp(cNest, k);
+      floorC = tmpFloorC.copy(cEarthFloor).lerp(cNestFloor, k);
     } else if (d < 282) {
       wallC = cNest;
       floorC = cNestFloor;
     } else if (d < 294) {
       const k = (d - 282) / 12;
-      wallC = cNest.clone().lerp(cCrystal, k);
-      floorC = cNestFloor.clone().lerp(cCrystalFloor, k);
+      wallC = tmpWallC.copy(cNest).lerp(cCrystal, k);
+      floorC = tmpFloorC.copy(cNestFloor).lerp(cCrystalFloor, k);
     } else if (d < 420) {
       wallC = cCrystal;
       floorC = cCrystalFloor;
     } else if (d < 432) {
       const k = (d - 420) / 12;
-      wallC = cCrystal.clone().lerp(cBunker, k);
-      floorC = cCrystalFloor.clone().lerp(cBunkerFloor, k);
+      wallC = tmpWallC.copy(cCrystal).lerp(cBunker, k);
+      floorC = tmpFloorC.copy(cCrystalFloor).lerp(cBunkerFloor, k);
     } else {
       wallC = cBunker;
       floorC = cBunkerFloor;

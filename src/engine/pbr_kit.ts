@@ -46,8 +46,13 @@ export function makeCanvasTex(
   return tex;
 }
 
+const noiseTexCache = new Map<string, THREE.CanvasTexture>();
+
 export function makeRoughnessNoiseTex(seed = 42, base = 138, streakAlpha = 0.42, repeat: [number, number] = [3, 3]): THREE.CanvasTexture {
-  return makeCanvasTex(
+  const key = `${seed}|${base}|${streakAlpha}|${repeat[0]}|${repeat[1]}|${kitTextureScale}`;
+  const cached = noiseTexCache.get(key);
+  if (cached) return cached;
+  const tex = makeCanvasTex(
     512,
     512,
     (g, w, h) => {
@@ -58,7 +63,8 @@ export function makeRoughnessNoiseTex(seed = 42, base = 138, streakAlpha = 0.42,
         s = (s * 1664525 + 1013904223) >>> 0;
         return s / 4294967296;
       };
-      for (let i = 0; i < 5500; i++) {
+      const count = Math.round(5500 * kitTextureScale * kitTextureScale);
+      for (let i = 0; i < count; i++) {
         const v = Math.max(25, Math.min(240, Math.floor(70 + rnd() * 115)));
         g.fillStyle = `rgb(${v},${v},${v})`;
         g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 8, 2 + rnd() * 6);
@@ -72,6 +78,9 @@ export function makeRoughnessNoiseTex(seed = 42, base = 138, streakAlpha = 0.42,
     },
     { srgb: false, repeat },
   );
+  tex.userData.shared = true;
+  noiseTexCache.set(key, tex);
+  return tex;
 }
 
 export const pbrStd = (
@@ -129,8 +138,18 @@ export const pbrBrass = (color = "#dfa946", roughness = 0.28) =>
     { shadeFloor: 0.38, rimBoost: 1.35, metalBand: true },
   );
 
-export const pbrGold = (color = "#f2bf38", roughness = 0.20) =>
-  new THREE.MeshPhysicalMaterial({
+export const pbrGold = (color = "#f2bf38", roughness = 0.20) => {
+  if (kitLowPolyGeometry) {
+    return applyStylizedToon(
+      new THREE.MeshLambertMaterial({
+        color,
+        emissive: new THREE.Color("#6b4406"),
+        emissiveIntensity: 0.24,
+      }),
+      { shadeFloor: 0.44, rimBoost: 1.35, metalBand: true },
+    );
+  }
+  return new THREE.MeshPhysicalMaterial({
     color,
     roughness,
     metalness: 0.92,
@@ -140,6 +159,7 @@ export const pbrGold = (color = "#f2bf38", roughness = 0.20) =>
     emissiveIntensity: 0.18,
     envMapIntensity: 1.45,
   });
+};
 
 /**
  * Tag a furniture mesh layer for intentional 2D-card sorting:
@@ -307,7 +327,9 @@ export function pbrCyl(
   z: number,
   opts: { seg?: number; rx?: number; ry?: number; rz?: number; cast?: boolean; recv?: boolean } = {},
 ): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, opts.seg ?? 16), mat);
+  const baseSeg = opts.seg ?? 16;
+  const seg = kitLowPolyGeometry && baseSeg > 10 ? Math.max(8, Math.round(baseSeg * 0.65)) : baseSeg;
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat);
   m.position.set(x, y, z);
   if (opts.rx || opts.ry || opts.rz) m.rotation.set(opts.rx ?? 0, opts.ry ?? 0, opts.rz ?? 0);
   m.castShadow = opts.cast ?? true;
@@ -328,7 +350,7 @@ export function addCatenaryWire(
   const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(...p0), mid, new THREE.Vector3(...p1));
   const mesh = new THREE.Mesh(
     new THREE.TubeGeometry(curve, 18, radius, 5, false),
-    new THREE.MeshStandardMaterial({ color, roughness: 0.6 }),
+    new THREE.MeshLambertMaterial({ color }),
   );
   parent.add(mesh);
   return mesh;

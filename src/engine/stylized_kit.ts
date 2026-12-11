@@ -16,12 +16,8 @@ import { makeCanvasTex, pbrBox, pbrBrass, pbrCyl, pbrStd } from "./pbr_kit";
 export { applyStylizedToon };
 
 /** Painted matcap-sheen metallic material for Ancient Machine gears, pipes, and Tower brass. */
-export function makePaintedMetalMat(color = "#dfa946", roughness = 0.32): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({
-    color,
-    roughness,
-    metalness: 0.45,
-  });
+export function makePaintedMetalMat(color = "#dfa946", _roughness = 0.32): THREE.MeshLambertMaterial {
+  const mat = new THREE.MeshLambertMaterial({ color });
   return applyStylizedToon(mat, { shadeFloor: 0.36, rimBoost: 1.35, metalBand: true });
 }
 

@@ -71,17 +71,15 @@ export function buildBunkerWorld(): BunkerWorldBuild {
   const rustIronMat = makePaintedMetalMat("#5a4842", 0.48);
   const steelMat = makePaintedMetalMat("#475569", 0.35);
   const brassMat = makePaintedMetalMat("#dfa946", 0.28);
-  const cyanGlowMat = new THREE.MeshStandardMaterial({
+  const cyanGlowMat = new THREE.MeshLambertMaterial({
     color: "#38bdf8",
     emissive: "#22d3ee",
     emissiveIntensity: 1.65,
-    roughness: 0.2,
   });
-  const alarmMat = new THREE.MeshStandardMaterial({
+  const alarmMat = new THREE.MeshLambertMaterial({
     color: "#f87171",
     emissive: "#ef4444",
     emissiveIntensity: 0.4,
-    roughness: 0.25,
   });
 
   // ---- 1. Circular Bunker Floor & Vaulted Industrial Walls ----
@@ -264,7 +262,7 @@ export function buildBunkerWorld(): BunkerWorldBuild {
   pbrBox(elevCabin, 3.8, 0.3, 3.4, brassMat, 0, 4.25, 0);
   const elevDoorL = pbrBox(elevCabin, 1.62, 3.8, 0.16, steelMat, -0.82, 2.0, -1.5);
   const elevDoorR = pbrBox(elevCabin, 1.62, 3.8, 0.16, steelMat, 0.82, 2.0, -1.5);
-  const elevLightMat = new THREE.MeshStandardMaterial({ color: "#fbbf24", emissive: "#f59e0b", emissiveIntensity: 0.35 });
+  const elevLightMat = new THREE.MeshLambertMaterial({ color: "#fbbf24", emissive: "#f59e0b", emissiveIntensity: 0.35 });
   const elevLamp = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.22, 0.35), elevLightMat);
   elevLamp.position.set(0, 3.85, 0);
   elevCabin.add(elevLamp);
@@ -274,7 +272,7 @@ export function buildBunkerWorld(): BunkerWorldBuild {
   const socketGroup = new THREE.Group();
   socketGroup.position.copy(elevatorSocketPos);
   pbrBox(socketGroup, 0.9, 1.45, 0.9, steelMat, 0, 0.72, 0, { radius: 0.05 });
-  const socketRingMat = new THREE.MeshStandardMaterial({ color: "#f59e0b", emissive: "#d97706", emissiveIntensity: 0.6 });
+  const socketRingMat = new THREE.MeshLambertMaterial({ color: "#f59e0b", emissive: "#d97706", emissiveIntensity: 0.6 });
   const socketOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), socketRingMat);
   socketOrb.position.y = 1.72;
   socketGroup.add(socketOrb);
@@ -303,8 +301,8 @@ export function buildBunkerWorld(): BunkerWorldBuild {
   const rockArmorMat = pbrStd("#ffffff", { map: texAshlarStone("#585266", "#423d50", "#1c1824", 301, [2, 2]), roughness: 0.86 });
   const furBodyMat = pbrStd("#3e354a", { roughness: 0.9 });
   const clawMetalMat = makePaintedMetalMat("#cbd5e1", 0.26);
-  const amberEyeMat = new THREE.MeshStandardMaterial({ color: "#fde047", emissive: "#f59e0b", emissiveIntensity: 2.0, roughness: 0.2 });
-  const weakCoreMat = new THREE.MeshStandardMaterial({ color: "#38bdf8", emissive: "#22d3ee", emissiveIntensity: 2.2, roughness: 0.15 });
+  const amberEyeMat = new THREE.MeshLambertMaterial({ color: "#fde047", emissive: "#f59e0b", emissiveIntensity: 2.0 });
+  const weakCoreMat = new THREE.MeshLambertMaterial({ color: "#38bdf8", emissive: "#22d3ee", emissiveIntensity: 2.2 });
 
   // Primary Mole Torso & Rock Shell
   const bossTorso = new THREE.Mesh(new THREE.DodecahedronGeometry(1.75, 1), furBodyMat);
