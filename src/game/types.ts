@@ -73,6 +73,7 @@ export interface InputState {
   sprint: boolean;
   jumpPressed: boolean;
   interactPressed: boolean;
+  duckPressed?: boolean;
   duckHeld?: boolean;
   attackPressed?: boolean;
   dodgePressed?: boolean;

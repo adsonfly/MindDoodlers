@@ -121,6 +121,8 @@ export interface Level2HudData {
   enemyStaggered: boolean;
   /** Gravity pulse & dodge cooldowns (0 = ready, 0..1 = recharging) */
   gravityPulseCooldown: number;
+  gravityPulseCooldownSec: number;
+  gravityPulseActive: boolean;
   gravityPulseRecommended: boolean;
   dodgeCooldown: number;
   attackCooldown: number;

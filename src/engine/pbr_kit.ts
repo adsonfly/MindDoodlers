@@ -21,7 +21,7 @@ export function makeCanvasTex(
   draw(c.getContext("2d")!, w, h);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 2;
   if (repeat) {
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeat[0], repeat[1]);
@@ -255,7 +255,8 @@ export function pbrBox(
   opts: { rx?: number; ry?: number; rz?: number; cast?: boolean; recv?: boolean; radius?: number; segments?: number; sharp?: boolean } = {},
 ): THREE.Mesh {
   const r = opts.sharp ? 0 : (opts.radius ?? Math.min(0.032, Math.min(w, h, d) * 0.16));
-  const geo = r >= 0.003 ? new RoundedBoxGeometry(w, h, d, opts.segments ?? 2, r) : new THREE.BoxGeometry(w, h, d);
+  const useRounded = r >= 0.02 && Math.min(w, h, d) > 0.22;
+  const geo = useRounded ? new RoundedBoxGeometry(w, h, d, opts.segments ?? 1, r) : new THREE.BoxGeometry(w, h, d);
   const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
   if (opts.rx || opts.ry || opts.rz) m.rotation.set(opts.rx ?? 0, opts.ry ?? 0, opts.rz ?? 0);

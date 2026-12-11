@@ -18,12 +18,13 @@ import {
   pbrWetGround,
 } from "../engine/pbr_kit";
 import { addBoulderCluster, addTimberFence } from "../engine/ref_props";
-import { applyStylizedToon, markNoInk } from "../engine/style_core";
+import { applyStylizedToon, disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../engine/style_core";
 import {
   addDistantFloatingPillars,
   addIronChest,
   addPuffyCloudCluster,
   addStylizedTree,
+  createStylizedPool,
   makePaintedMetalMat,
   texAshlarStone,
   texPaintedGrass,
@@ -67,6 +68,7 @@ export interface Level1SceneRefs {
     cutsceneT: number,
     openingAnomaly: number,
   ) => void;
+  dispose: () => void;
 }
 
 function makeSignTex(title: string, subtitle: string): THREE.CanvasTexture {
@@ -210,19 +212,20 @@ function makeGlowingFlower(
   return { group: g, mat: petalMat };
 }
 
-function addLanternPost(parent: THREE.Group, x: number, y: number, z: number, woodMat: THREE.Material): void {
+function addLanternPost(
+  parent: THREE.Group,
+  x: number,
+  y: number,
+  z: number,
+  woodMat: THREE.Material,
+  ironMat: THREE.Material,
+  bulbMat: THREE.Material,
+): void {
   const g = new THREE.Group();
   g.position.set(x, y, z);
-  const ironMat = makePaintedMetalMat("#3a4254", 0.35);
   pbrCyl(g, 0.065, 0.09, 1.52, woodMat, 0, 0.76, 0, { seg: 8 });
   pbrBox(g, 0.42, 0.08, 0.09, woodMat, 0.16, 1.44, 0, { radius: 0.02 });
   pbrBox(g, 0.16, 0.05, 0.16, ironMat, 0.32, 1.36, 0, { radius: 0.01 });
-  const bulbMat = new THREE.MeshStandardMaterial({
-    color: "#fff7c2",
-    emissive: new THREE.Color("#f59e0b"),
-    emissiveIntensity: 1.65,
-    roughness: 0.2,
-  });
   const bulb = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), bulbMat);
   bulb.position.set(0.32, 1.24, 0);
   g.add(bulb);
@@ -288,6 +291,14 @@ export function buildLevel1(): Level1SceneRefs {
   const colliders: BoxCollider[] = [];
   const interactables: Interactable[] = [];
   const orbMeshes = new Map<string, THREE.Mesh>();
+  const pool = createStylizedPool();
+  const lanternIronMat = makePaintedMetalMat("#3a4254", 0.35);
+  const lanternBulbMat = new THREE.MeshStandardMaterial({
+    color: "#fff7c2",
+    emissive: new THREE.Color("#f59e0b"),
+    emissiveIntensity: 1.65,
+    roughness: 0.2,
+  });
 
   const addTerrainBlock = (
     id: string,
@@ -361,8 +372,8 @@ export function buildLevel1(): Level1SceneRefs {
   // Bright ashlar stone path & warm lanterns
   pbrBox(root, 2.6, 0.07, 9.5, cobbleMat, 0, 0.01, 8.2, { radius: 0.02, cast: false });
   pbrBox(root, 3.6, 0.07, 2.0, cobbleMat, -1.7, 0.01, 4.2, { radius: 0.02, cast: false });
-  addLanternPost(root, -1.65, 0, 10.6, plankMat);
-  addLanternPost(root, -1.65, 0, 2.9, plankMat);
+  addLanternPost(root, -1.65, 0, 10.6, plankMat, lanternIronMat, lanternBulbMat);
+  addLanternPost(root, -1.65, 0, 2.9, plankMat, lanternIronMat, lanternBulbMat);
 
   // Hand-painted wooden signpost at clearing
   pbrCyl(root, 0.07, 0.095, 1.42, plankMat, 2.3, 0.71, 10.6);
@@ -373,14 +384,14 @@ export function buildLevel1(): Level1SceneRefs {
   addTimberFence(root, -6.5, 12.6, -3.2, 13.0, 3, 0.95);
   addTimberFence(root, 3.2, 12.8, 6.5, 12.2, 3, 0.95);
   addTerrainBlock("spawn_crate", 0.95, 0.95, 0.95, plankMat, 3.8, 0.475, 8.8, "crate", 0.06, false);
-  addIronChest(root, -4.4, 0, 10.4, 0.45, 1.05);
-  addIronChest(root, 4.8, 0, 6.2, -0.55, 0.95);
+  addIronChest(root, -4.4, 0, 10.4, 0.45, 1.05, pool);
+  addIronChest(root, 4.8, 0, 6.2, -0.55, 0.95, pool);
 
   // Stylized two-tone storybook trees & boulders placed outside camera orbit paths
-  addStylizedTree(root, -6.8, 12.8, { height: 5.0, crownScale: 1.22, seed: 11, leafTop: "#67b83c", leafBot: "#42822d" });
-  addStylizedTree(root, -7.2, 6.4, { height: 4.5, crownScale: 1.12, seed: 12, leafTop: "#5aa837", leafBot: "#397228" });
-  addStylizedTree(root, 6.6, 12.2, { height: 4.8, crownScale: 1.16, seed: 13, leafTop: "#71c040", leafBot: "#45882f" });
-  addStylizedTree(root, 7.0, 5.2, { height: 4.3, crownScale: 1.06, seed: 14, leafTop: "#5aa837", leafBot: "#3a7428" });
+  addStylizedTree(root, -6.8, 12.8, { height: 5.0, crownScale: 1.22, seed: 11, leafTop: "#67b83c", leafBot: "#42822d", pool });
+  addStylizedTree(root, -7.2, 6.4, { height: 4.5, crownScale: 1.12, seed: 12, leafTop: "#5aa837", leafBot: "#397228", pool });
+  addStylizedTree(root, 6.6, 12.2, { height: 4.8, crownScale: 1.16, seed: 13, leafTop: "#71c040", leafBot: "#45882f", pool });
+  addStylizedTree(root, 7.0, 5.2, { height: 4.3, crownScale: 1.06, seed: 14, leafTop: "#5aa837", leafBot: "#3a7428", pool });
   addBoulderCluster(root, -6.4, 9.5, 1.15, "#a69c8e", 21);
   addBoulderCluster(root, 6.2, 8.2, 1.0, "#9d9284", 22);
 
@@ -598,14 +609,14 @@ export function buildLevel1(): Level1SceneRefs {
   );
 
   pbrBox(root, 3.0, 0.07, 9.8, cobbleMat, 0, 0.01, -11.4, { radius: 0.02, cast: false });
-  addLanternPost(root, -1.75, 0, -8.5, plankMat);
-  addLanternPost(root, 1.75, 0, -8.5, plankMat);
-  addIronChest(root, -4.2, 0, -11.8, 0.4, 1.0);
+  addLanternPost(root, -1.75, 0, -8.5, plankMat, lanternIronMat, lanternBulbMat);
+  addLanternPost(root, 1.75, 0, -8.5, plankMat, lanternIronMat, lanternBulbMat);
+  addIronChest(root, -4.2, 0, -11.8, 0.4, 1.0, pool);
 
-  addStylizedTree(root, -6.9, -9.8, { height: 4.8, crownScale: 1.12, seed: 31, leafTop: "#64b338", leafBot: "#3d7a2b" });
-  addStylizedTree(root, 7.0, -10.8, { height: 4.9, crownScale: 1.12, seed: 32, leafTop: "#6ec03f", leafBot: "#42812e" });
-  addStylizedTree(root, -6.5, -18.8, { height: 5.2, crownScale: 1.22, seed: 33, leafTop: "#57a334", leafBot: "#366c26" });
-  addStylizedTree(root, 6.7, -18.8, { height: 4.9, crownScale: 1.16, seed: 34, leafTop: "#64b338", leafBot: "#3e7d2b" });
+  addStylizedTree(root, -6.9, -9.8, { height: 4.8, crownScale: 1.12, seed: 31, leafTop: "#64b338", leafBot: "#3d7a2b", pool });
+  addStylizedTree(root, 7.0, -10.8, { height: 4.9, crownScale: 1.12, seed: 32, leafTop: "#6ec03f", leafBot: "#42812e", pool });
+  addStylizedTree(root, -6.5, -18.8, { height: 5.2, crownScale: 1.22, seed: 33, leafTop: "#57a334", leafBot: "#366c26", pool });
+  addStylizedTree(root, 6.7, -18.8, { height: 4.9, crownScale: 1.16, seed: 34, leafTop: "#64b338", leafBot: "#3e7d2b", pool });
   addBoulderCluster(root, 5.4, -14.0, 1.0, "#9d9284", 35);
   addBoulderCluster(root, -5.6, -14.2, 1.0, "#94897c", 36);
 
@@ -796,6 +807,27 @@ export function buildLevel1(): Level1SceneRefs {
     { id: "cp_canyon", label: "Far Canyon Cliff", pos: [0, 0, -8.8], gravDir: -1, yaw: Math.PI },
   ];
 
+  // Batch static cliffs, trees, chests, ruins, lanterns, and pillars by material (~180 -> ~25 draw calls!)
+  mergeStaticMeshesByMaterial(root, [
+    flower.group,
+    restore.group,
+    pulseRing,
+    padRim,
+    launchPad,
+    ...gravityLiftRings,
+    gravityUpArrow,
+    towerBeam,
+    hatchMesh,
+    runeRing,
+    ...courtyardFlowers.map((cf) => cf.group),
+    chamber,
+    skyCrackGroup,
+    ...floatingRocks.map((fr) => fr.mesh),
+    ...orbMeshes.values(),
+    river,
+    waterfallMesh,
+  ]);
+
   // ---- Animation Update Loop ----
   const update = (
     timeSec: number,
@@ -912,5 +944,6 @@ export function buildLevel1(): Level1SceneRefs {
     floatingRocks,
     clouds,
     update,
+    dispose: () => disposeObject3D(root),
   };
 }

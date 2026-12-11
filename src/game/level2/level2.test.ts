@@ -7,16 +7,21 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   CHASE_CHECKPOINT_DISTANCES,
+  GRAVITY_PULSE_COOLDOWN,
+  GRAVITY_PULSE_DURATION,
   LANE_WIDTH,
   LEVEL2_OBSTACLES,
+  SLIDE_DUCK_TAP_DURATION,
   evaluateObstacleInteraction,
   evaluateThiefOnTunnel,
   getCheckpointForDistance,
   getTargetSlideSpeed,
   getZoneForDistance,
+  isObstaclePulseBreakable,
   sampleTunnelFrame,
 } from "./obstacles";
 import {
+  applyGravityPulseToThief,
   applyPlayerHitToBoss,
   applyPlayerHitToThief,
   computeBossPhase,
@@ -280,4 +285,56 @@ test("Google AdMob config uses configured Rewarded Interstitial IDs and honors e
   assert.equal(testOverride.appId, "ca-app-pub-1111111111111111~2222222222");
   assert.equal(testOverride.rewardedAdUnitId, "ca-app-pub-1111111111111111/3333333333");
   assert.equal(testOverride.isTesting, true);
+});
+
+test("Gravity Pulse shatters Crystal Barrier at warning distance, blasts breakable debris, and staggers Thief/Boss at pulse reach", () => {
+  assert.ok(SLIDE_DUCK_TAP_DURATION >= 0.75, "Tap-to-duck lasts long enough to clear overhead obstacles");
+  assert.ok(GRAVITY_PULSE_DURATION >= 0.6 && GRAVITY_PULSE_COOLDOWN <= 2.0);
+
+  // Crystal barrier shatters at 22m ahead (matching prompt range)
+  const barrier = LEVEL2_OBSTACLES.find((o) => o.type === "crystal_barrier")!;
+  const farRes = evaluateObstacleInteraction(
+    barrier,
+    { distance: barrier.distance - 22.0, lateralX: 0, jumpY: 0, ducking: false, pulseActive: true },
+    0,
+    false,
+  );
+  assert.equal(farRes.shatteredBarrier, true);
+  assert.equal(farRes.hit, false);
+
+  // Breakable rock/web obstacles also shatter when pulsed within 14m and never hit once shattered
+  const rock = LEVEL2_OBSTACLES.find((o) => o.type === "central_rock")!;
+  assert.equal(isObstaclePulseBreakable(rock.type), true);
+  const rockBlast = evaluateObstacleInteraction(
+    rock,
+    { distance: rock.distance - 12.0, lateralX: 0, jumpY: 0, ducking: false, pulseActive: true },
+    0,
+    false,
+  );
+  assert.equal(rockBlast.shatteredBarrier, true);
+  assert.equal(rockBlast.hit, false);
+  const rockAfter = evaluateObstacleInteraction(
+    rock,
+    { distance: rock.distance, lateralX: 0, jumpY: 0, ducking: false, pulseActive: false },
+    0,
+    true,
+  );
+  assert.equal(rockAfter.hit, false);
+
+  // Thief Gravity Pulse reaches across his 3.8m strafe orbit, knocks him back, and staggers him
+  const thief = createThiefCombatState();
+  thief.x = 0;
+  thief.z = -4.2;
+  const thiefPulse = applyGravityPulseToThief(thief, { x: 0, z: 0 });
+  assert.equal(thiefPulse.hit, true);
+  assert.equal(thief.action, "staggered");
+  assert.equal(thief.hp, 2);
+  assert.ok(thief.z < -6.0, "Gravity Pulse pushes Thief cleanly away from player");
+
+  // Boss Gravity Pulse kinetic strike reaches up to 7.2m
+  const boss = createBossState();
+  boss.x = 0;
+  boss.z = -6.5;
+  const bossPulse = applyPlayerHitToBoss(boss, { x: 0, z: 0 }, true);
+  assert.ok(bossPulse.dealt > 0);
 });

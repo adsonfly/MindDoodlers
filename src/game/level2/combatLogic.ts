@@ -220,6 +220,45 @@ export function applyPlayerHitToThief(thief: ThiefCombatState, playerPos: { x: n
   return true;
 }
 
+/**
+ * Gravity Pulse shockwave against the Masked Thief:
+ * Wide 6.8m radius pushes him back, interrupts attacks, staggers him, and deals 1 hit!
+ */
+export function applyGravityPulseToThief(
+  thief: ThiefCombatState,
+  playerPos: { x: number; z: number },
+  arenaRadius = 10.5,
+): { hit: boolean; defeated: boolean } {
+  if (thief.action === "defeated") return { hit: false, defeated: false };
+  const dx = thief.x - playerPos.x;
+  const dz = thief.z - playerPos.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist > 6.8) return { hit: false, defeated: false };
+
+  // Knock Thief back cleanly away from player
+  const nx = dist > 0.01 ? dx / dist : 0;
+  const nz = dist > 0.01 ? dz / dist : -1;
+  thief.x += nx * 2.4;
+  thief.z += nz * 2.4;
+  const r = Math.hypot(thief.x, thief.z);
+  if (r > arenaRadius) {
+    thief.x = (thief.x / r) * arenaRadius;
+    thief.z = (thief.z / r) * arenaRadius;
+  }
+
+  thief.hp = Math.max(0, thief.hp - 1);
+  thief.hitFlash = 0.4;
+  thief.attackHitApplied = true;
+  if (thief.hp <= 0) {
+    thief.action = "defeated";
+    thief.timer = 0;
+    return { hit: true, defeated: true };
+  }
+  thief.action = "staggered";
+  thief.timer = 0.95;
+  return { hit: true, defeated: false };
+}
+
 // =========================================================================
 // BURROW GUARDIAN BOSS (Scene D — 3 Distinct Phases, 120 Max HP)
 // =========================================================================
@@ -529,7 +568,7 @@ export function applyPlayerHitToBoss(
     return { dealt: 0, weakPoint: false, defeated: false };
   }
   const dist = Math.hypot(playerPos.x - boss.x, playerPos.z - boss.z);
-  const reach = boss.action === "levitated" ? 4.8 : 4.0;
+  const reach = isGravityStrike ? 7.2 : boss.action === "levitated" ? 4.8 : 4.0;
   if (dist > reach) return { dealt: 0, weakPoint: false, defeated: false };
 
   const weakPoint = boss.action === "exposed" || boss.action === "levitated";

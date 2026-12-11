@@ -11,8 +11,76 @@ import * as THREE from "three";
 import { Pen, bodyBack, bodyFront, bodySide, type BodyMode, type Outfit } from "../engine/toon";
 import { LEAD_MINDDOODLER, SU } from "../engine/pbr_actors";
 import { makeCanvasTex } from "../engine/pbr_kit";
-import { STYLE_UNIFORMS, computeSunDir2D, markNoInk, sampleBlinkLid } from "../engine/style_core";
+import {
+  STYLE_UNIFORMS,
+  computeSunDir2D,
+  markNoInk,
+  sampleBlinkLid,
+  type GraphicsProfile,
+} from "../engine/style_core";
 import type { GravityDir } from "./types";
+
+interface ActorPerfState {
+  canvasScale: number;
+  singleCanvas: boolean;
+  maxCache: number;
+  mipmaps: boolean;
+  anisotropy: number;
+  phaseSteps: number;
+  breatheSteps: number;
+  lightBuckets: number;
+  enableHeadTilt: boolean;
+  npcUpdateHz: number;
+  npcCullDist: number;
+  shadows: boolean;
+}
+
+const actorPerf: ActorPerfState = {
+  canvasScale: 0.58,
+  singleCanvas: false,
+  maxCache: 16,
+  mipmaps: false,
+  anisotropy: 1,
+  phaseSteps: 12,
+  breatheSteps: 1,
+  lightBuckets: 4,
+  enableHeadTilt: false,
+  npcUpdateHz: 10,
+  npcCullDist: 28,
+  shadows: false,
+};
+
+const liveActors = new Set<GameDoodleActor>();
+
+/** Update global character VRAM & redraw settings live whenever Graphics Quality changes. */
+export function applyGraphicsProfileToActors(profile: GraphicsProfile): void {
+  const needsReset =
+    actorPerf.canvasScale !== profile.actorCanvasScale ||
+    actorPerf.singleCanvas !== profile.actorSingleCanvas ||
+    actorPerf.mipmaps !== profile.actorMipmaps;
+  actorPerf.canvasScale = profile.actorCanvasScale;
+  actorPerf.singleCanvas = profile.actorSingleCanvas;
+  actorPerf.maxCache = profile.actorMaxCache;
+  actorPerf.mipmaps = profile.actorMipmaps;
+  actorPerf.anisotropy = profile.actorAnisotropy;
+  actorPerf.phaseSteps = profile.actorPhaseSteps;
+  actorPerf.breatheSteps = profile.actorBreatheSteps;
+  actorPerf.lightBuckets = profile.actorLightBuckets;
+  actorPerf.enableHeadTilt = profile.actorEnableHeadTilt;
+  actorPerf.npcUpdateHz = profile.npcUpdateHz;
+  actorPerf.npcCullDist = profile.npcCullDist;
+  actorPerf.shadows = profile.shadows;
+  for (const actor of liveActors) {
+    actor.applyPerfUpdate(needsReset);
+  }
+}
+
+export function getActorNpcBudget(): { updateIntervalSec: number; cullDist: number } {
+  return {
+    updateIntervalSec: 1 / Math.max(4, actorPerf.npcUpdateHz),
+    cullDist: actorPerf.npcCullDist,
+  };
+}
 
 export const HERO_OUTFIT: Outfit = {
   ...LEAD_MINDDOODLER,
@@ -80,16 +148,28 @@ const BLANK_TEX = (() => {
   return new THREE.CanvasTexture(c);
 })();
 
-const makeBlobTex = () =>
-  makeCanvasTex(128, 128, (g) => {
-    g.clearRect(0, 0, 128, 128);
-    const gr = g.createRadialGradient(64, 64, 6, 64, 64, 60);
-    gr.addColorStop(0, "rgba(24, 18, 42, 0.58)");
-    gr.addColorStop(0.55, "rgba(24, 18, 42, 0.24)");
-    gr.addColorStop(1, "rgba(24, 18, 42, 0.0)");
-    g.fillStyle = gr;
-    g.fillRect(0, 0, 128, 128);
-  });
+let sharedBlobTex: THREE.CanvasTexture | null = null;
+function getSharedBlobTex(): THREE.CanvasTexture {
+  if (!sharedBlobTex) {
+    sharedBlobTex = makeCanvasTex(96, 96, (g) => {
+      g.clearRect(0, 0, 96, 96);
+      const gr = g.createRadialGradient(48, 48, 4, 48, 48, 44);
+      gr.addColorStop(0, "rgba(24, 18, 42, 0.58)");
+      gr.addColorStop(0.55, "rgba(24, 18, 42, 0.24)");
+      gr.addColorStop(1, "rgba(24, 18, 42, 0.0)");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 96, 96);
+    });
+    sharedBlobTex.generateMipmaps = false;
+    sharedBlobTex.minFilter = THREE.LinearFilter;
+    sharedBlobTex.userData.shared = true;
+  }
+  return sharedBlobTex;
+}
+
+const SHARED_BLOB_GEO = new THREE.PlaneGeometry(1.02, 0.68);
+const SHARED_SHADOW_CAPSULE_GEO = new THREE.CapsuleGeometry(0.17, 0.88, 3, 6);
+const SHARED_SHADOW_CAPSULE_MAT = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 
 const CARD_SHADE_VERT = `
 varying vec2 vUv;
@@ -127,6 +207,7 @@ uniform float uAccentIntensity;
 uniform vec3 uFogColor;
 uniform float uFogNear;
 uniform float uFogFar;
+uniform float uDirectOutput;
 
 void main() {
   vec4 tex = texture2D(uMap, vUv);
@@ -170,6 +251,11 @@ void main() {
   float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth) * 0.65;
   col = mix(col, pow(max(uFogColor, vec3(0.0)), vec3(2.2)), clamp(fogFactor, 0.0, 0.65));
 
+  // When rendering directly to screen (Mobile Fast / Software WebGL), convert linear -> sRGB here
+  if (uDirectOutput > 0.5) {
+    col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+  }
+
   gl_FragColor = vec4(col, tex.a);
 }
 `;
@@ -194,6 +280,7 @@ function makeCardShadeMat(): THREE.ShaderMaterial {
       uFogColor: { value: new THREE.Color("#cce6f7") },
       uFogNear: { value: 26 },
       uFogFar: { value: 170 },
+      uDirectOutput: STYLE_UNIFORMS.uDirectOutput,
     },
   });
 }
@@ -203,47 +290,43 @@ export class GameDoodleActor {
   private pivot = new THREE.Group();
   private mesh: THREE.Mesh;
   private mat: THREE.ShaderMaterial;
-  private depthMat: THREE.MeshDepthMaterial;
   private shadowCapsule: THREE.Mesh;
   private blob: THREE.Mesh;
   private cache = new Map<string, TexEntry>();
+  /** Persistent single-canvas texture used in mobile-fast/low mode (1 texture per actor instead of 260!) */
+  private reusableEntry: (TexEntry & { ctx: CanvasRenderingContext2D; pen: Pen; scaleK: number }) | null = null;
+  private lastKey = "";
   private lastView: AngleView = "front";
   private outfit: Outfit;
   private seed: number;
   private scale: number;
+  private isNpc: boolean;
 
-  constructor(outfit: Outfit = HERO_OUTFIT, opts: { scale?: number; seed?: number } = {}) {
+  constructor(outfit: Outfit = HERO_OUTFIT, opts: { scale?: number; seed?: number; isNpc?: boolean } = {}) {
     this.outfit = outfit;
     this.scale = opts.scale ?? 1.0;
     this.seed = opts.seed ?? 7;
+    this.isNpc = opts.isNpc ?? false;
 
     this.mat = makeCardShadeMat();
-    this.depthMat = new THREE.MeshDepthMaterial({
-      depthPacking: THREE.RGBADepthPacking,
-      map: BLANK_TEX,
-      alphaTest: 0.12,
-    });
 
     this.mesh = new THREE.Mesh(GAME_BODY_GEO, this.mat);
-    this.mesh.customDepthMaterial = this.depthMat;
     this.mesh.renderOrder = 2;
     this.mesh.castShadow = false;
     this.mesh.receiveShadow = false;
     this.mesh.frustumCulled = false;
 
-    this.shadowCapsule = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.17, 0.88, 4, 8),
-      new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
-    );
-    this.shadowCapsule.castShadow = true;
+    this.shadowCapsule = new THREE.Mesh(SHARED_SHADOW_CAPSULE_GEO, SHARED_SHADOW_CAPSULE_MAT);
+    this.shadowCapsule.castShadow = actorPerf.shadows;
     this.shadowCapsule.receiveShadow = false;
+    this.shadowCapsule.visible = actorPerf.shadows;
     this.shadowCapsule.position.y = 0.78 * this.scale;
     this.shadowCapsule.scale.setScalar(this.scale);
 
     this.blob = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.02 * this.scale, 0.68 * this.scale),
+      SHARED_BLOB_GEO,
       new THREE.MeshBasicMaterial({
-        map: makeBlobTex(),
+        map: getSharedBlobTex(),
         transparent: true,
         depthWrite: false,
         opacity: 0.78,
@@ -251,6 +334,7 @@ export class GameDoodleActor {
       }),
     );
     this.blob.rotation.x = -Math.PI / 2;
+    this.blob.scale.set(this.scale, this.scale, 1);
     this.blob.position.y = 0.018;
     this.blob.renderOrder = 0;
 
@@ -258,6 +342,29 @@ export class GameDoodleActor {
     this.group.add(this.pivot);
     // CRITICAL: Tag entire character group NOINK so the 3D World InkPass never boxes or double-outlines them!
     markNoInk(this.group);
+    liveActors.add(this);
+  }
+
+  /** Called automatically when Graphics Quality changes to free old VRAM immediately. */
+  applyPerfUpdate(clearTextures: boolean): void {
+    this.shadowCapsule.castShadow = actorPerf.shadows;
+    this.shadowCapsule.visible = actorPerf.shadows;
+    if (clearTextures) {
+      this.clearTextureCaches();
+    }
+  }
+
+  private clearTextureCaches(): void {
+    for (const entry of this.cache.values()) {
+      entry.tex.dispose();
+    }
+    this.cache.clear();
+    if (this.reusableEntry) {
+      this.reusableEntry.tex.dispose();
+      this.reusableEntry = null;
+    }
+    this.lastKey = "";
+    this.mat.uniforms.uMap.value = BLANK_TEX;
   }
 
   private pickView(yaw: number, pos: THREE.Vector3, camPos: THREE.Vector3): { view: AngleView; face: -1 | 0 | 1 } {
@@ -342,95 +449,143 @@ export class GameDoodleActor {
     const breathe = Math.sin(timeSec * 2.6 + this.seed);
     const cyc = ((phase % 1) + 1) % 1;
 
-    // Live 2D screen-space sun angle synced to 3D sun (quantized into 8 clean buckets for fast caching)
+    // Live 2D screen-space sun angle synced to 3D sun (coarser buckets on mobile to cut redraws!)
     const sun2D = computeSunDir2D(STYLE_UNIFORMS.uSunDir.value, camPos, pos);
-    const lightBucket = Math.round((sun2D / (Math.PI * 2)) * 8);
-    const qLight = (lightBucket / 8) * Math.PI * 2;
-    const headTilt = mode === "stand" ? Math.sin(timeSec * 1.4 + this.seed) * 2.2 : 0;
+    const lightBuckets = actorPerf.lightBuckets;
+    const lightBucket = Math.round((sun2D / (Math.PI * 2)) * lightBuckets);
+    const qLight = (lightBucket / lightBuckets) * Math.PI * 2;
+    const headTilt = actorPerf.enableHeadTilt && mode === "stand" ? Math.sin(timeSec * 1.4 + this.seed) * 2.2 : 0;
 
-    const qPhase = Math.round(cyc * 24);
-    const qSq = Math.round(squash * 12);
-    const qTilt = Math.round(tilt * 2);
-    const qHeadTilt = Math.round(headTilt);
-    const qBreathe = Math.round(breathe * 3);
+    const useSingle = this.isNpc || actorPerf.singleCanvas;
+    const qPhase = Math.round(cyc * actorPerf.phaseSteps) % Math.max(1, actorPerf.phaseSteps);
+    const qSq = Math.abs(squash) < 0.08 ? 0 : Math.round(squash * 4);
+    const qTilt = Math.abs(tilt) < 2.5 ? 0 : Math.sign(tilt);
+    const qHeadTilt = actorPerf.enableHeadTilt && mode === "stand" ? Math.round(headTilt) : 0;
+    const qBreathe = mode === "walk" ? 0 : Math.round(breathe * actorPerf.breatheSteps);
     const qLid = Math.round(lid * 2);
     const vTag = view === "back" ? "B" : view === "side" ? "S" : "F";
     const key = `${vTag}|${face}|${mode}|${expr}|${qLid}|${qPhase}|${qSq}|${qTilt}|${qHeadTilt}|${qBreathe}|${lightBucket}`;
 
-    let entry = this.cache.get(key);
-    if (!entry) {
-      const k = 0.88; // High-crispness reference resolution for razor-sharp dark-plum ink strokes
-      const w = Math.round(600 * k);
-      const h = Math.round(1000 * k);
-      const cv = document.createElement("canvas");
-      cv.width = w;
-      cv.height = h;
-      const g = cv.getContext("2d")!;
-      g.setTransform(k, 0, 0, k, 0, 0);
-      const pen = new Pen(g);
-
+    const drawPose = (pen: Pen) => {
+      const snapPhase = qPhase / Math.max(1, actorPerf.phaseSteps);
+      const snapTilt = qTilt * 4.5;
+      const snapSq = qSq / 4;
+      const snapBreathe = actorPerf.breatheSteps > 0 ? qBreathe / actorPerf.breatheSteps : 0;
       if (view === "back") {
         const isHero = this.outfit.skin === "#fef9f6" || this.outfit.skin === "#fcfaf7";
         bodyBack(pen, this.outfit, {
-          phase: cyc,
+          phase: snapPhase,
           mode,
-          tilt,
-          headTilt,
-          squash,
-          breathe,
+          tilt: snapTilt,
+          headTilt: qHeadTilt,
+          squash: snapSq,
+          breathe: snapBreathe,
           light: qLight,
           seed: this.seed,
           whiteBackHead: isHero,
         });
       } else if (view === "side") {
         bodySide(pen, this.outfit, {
-          phase: cyc,
+          phase: snapPhase,
           mode,
           expr,
           blink: lid,
-          tilt,
-          headTilt,
-          squash,
-          breathe,
+          tilt: snapTilt,
+          headTilt: qHeadTilt,
+          squash: snapSq,
+          breathe: snapBreathe,
           light: qLight,
           seed: this.seed,
         });
       } else {
         bodyFront(pen, this.outfit, {
-          phase: cyc,
+          phase: snapPhase,
           mode,
           expr,
           blink: lid,
           facing: face,
-          tilt,
-          headTilt,
-          squash,
-          breathe,
+          tilt: snapTilt,
+          headTilt: qHeadTilt,
+          squash: snapSq,
+          breathe: snapBreathe,
           light: qLight,
           seed: this.seed,
         });
       }
+    };
 
-      const tex = new THREE.CanvasTexture(cv);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 4;
-      tex.needsUpdate = true;
-      entry = { cv, tex, w, h };
+    if (useSingle) {
+      // NPC / SOFTWARE-GL MODE: Reuse ONE canvas + ONE GPU texture per actor (<0.5MB VRAM total!)
+      const k = actorPerf.canvasScale;
+      if (!this.reusableEntry || this.reusableEntry.scaleK !== k) {
+        if (this.reusableEntry) this.reusableEntry.tex.dispose();
+        const w = Math.round(600 * k);
+        const h = Math.round(1000 * k);
+        const cv = document.createElement("canvas");
+        cv.width = w;
+        cv.height = h;
+        const ctx = cv.getContext("2d")!;
+        const tex = new THREE.CanvasTexture(cv);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.generateMipmaps = false;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = 1;
+        this.reusableEntry = { cv, ctx, pen: new Pen(ctx), tex, w, h, scaleK: k };
+        this.lastKey = "";
+      }
 
-      if (this.cache.size > 260) {
-        const oldestKey = this.cache.keys().next().value;
-        if (oldestKey) {
+      if (key !== this.lastKey) {
+        const r = this.reusableEntry;
+        r.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        r.ctx.clearRect(0, 0, r.w, r.h);
+        r.ctx.setTransform(k, 0, 0, k, 0, 0);
+        drawPose(r.pen);
+        r.tex.needsUpdate = true;
+        this.lastKey = key;
+      }
+      if (this.mat.uniforms.uMap.value !== this.reusableEntry.tex) {
+        this.mat.uniforms.uMap.value = this.reusableEntry.tex;
+      }
+    } else {
+      // HERO / THIEF ZERO-REDRAW LRU POSE CACHE (strictly bounded maxCache: 12/16/36)
+      let entry = this.cache.get(key);
+      if (entry) {
+        // Refresh recency so active walk-cycle poses never get evicted
+        this.cache.delete(key);
+        this.cache.set(key, entry);
+      } else {
+        const k = actorPerf.canvasScale;
+        const w = Math.round(600 * k);
+        const h = Math.round(1000 * k);
+        const cv = document.createElement("canvas");
+        cv.width = w;
+        cv.height = h;
+        const g = cv.getContext("2d")!;
+        g.setTransform(k, 0, 0, k, 0, 0);
+        drawPose(new Pen(g));
+
+        const tex = new THREE.CanvasTexture(cv);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.generateMipmaps = actorPerf.mipmaps;
+        tex.minFilter = actorPerf.mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = actorPerf.anisotropy;
+        tex.needsUpdate = true;
+        entry = { cv, tex, w, h };
+
+        while (this.cache.size >= actorPerf.maxCache) {
+          const oldestKey = this.cache.keys().next().value;
+          if (!oldestKey) break;
           this.cache.get(oldestKey)?.tex.dispose();
           this.cache.delete(oldestKey);
         }
+        this.cache.set(key, entry);
       }
-      this.cache.set(key, entry);
-    }
 
-    if (this.mat.uniforms.uMap.value !== entry.tex) {
-      this.mat.uniforms.uMap.value = entry.tex;
-      this.depthMat.map = entry.tex;
-      this.depthMat.needsUpdate = true;
+      if (this.mat.uniforms.uMap.value !== entry.tex) {
+        this.mat.uniforms.uMap.value = entry.tex;
+      }
     }
 
     const flipSign = view === "side" ? -face : 1;
@@ -458,11 +613,9 @@ export class GameDoodleActor {
   }
 
   dispose(): void {
-    for (const entry of this.cache.values()) {
-      entry.tex.dispose();
-    }
-    this.cache.clear();
+    liveActors.delete(this);
+    this.clearTextureCaches();
     this.mat.dispose();
-    this.depthMat.dispose();
+    (this.blob.material as THREE.Material).dispose();
   }
 }

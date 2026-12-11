@@ -12,7 +12,7 @@
  */
 import * as THREE from "three";
 import { makeCanvasTex, pbrBox, pbrCyl, pbrStd } from "../../engine/pbr_kit";
-import { markNoInk } from "../../engine/style_core";
+import { disposeObject3D, markNoInk } from "../../engine/style_core";
 import { makePaintedMetalMat, texAshlarStone, texPaintedPlanks } from "../../engine/stylized_kit";
 import {
   LANE_WIDTH,
@@ -20,6 +20,7 @@ import {
   TUNNEL_HALF_WIDTH,
   TUNNEL_LENGTH,
   getMovingObstacleX,
+  isTunnelSegmentVisible,
   sampleTunnelFrame,
 } from "./obstacles";
 import type { ObstacleConfig } from "./types";
@@ -27,6 +28,7 @@ import type { ObstacleConfig } from "./types";
 export interface TunnelWorldBuild {
   root: THREE.Group;
   update: (timeSec: number, playerDist: number, shatteredIds: Set<string>) => void;
+  dispose: () => void;
 }
 
 interface AnimatedObstacle {
@@ -178,7 +180,7 @@ function buildCurvedTunnelShell(parent: THREE.Object3D): void {
     map: makeTunnelStripTex(),
     vertexColors: true,
     roughness: 0.88,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
   });
   const mesh = new THREE.Mesh(geo, tunnelMat);
   mesh.receiveShadow = true;
@@ -232,7 +234,8 @@ export function buildTunnelWorld(): TunnelWorldBuild {
   const beaconAmberMat = new THREE.MeshStandardMaterial({ color: "#fbbf24", emissive: "#f59e0b", emissiveIntensity: 1.6 });
   const beaconRedMat = new THREE.MeshStandardMaterial({ color: "#f87171", emissive: "#ef4444", emissiveIntensity: 1.7 });
 
-  // ---- Decorative Zone Arches & Speed-Cue Ribs every 14 meters ----
+  // ---- Decorative Zone Arches & Speed-Cue Ribs every 14 meters (distance-culled per frame!) ----
+  const cullableProps: { dist: number; group: THREE.Group }[] = [];
   for (let d = 14; d <= TUNNEL_LENGTH; d += 14) {
     const rib = new THREE.Group();
     placeOnTunnel(rib, d);
@@ -274,7 +277,9 @@ export function buildTunnelWorld(): TunnelWorldBuild {
       redLight.position.set(0, 4.72, 0.22);
       rib.add(redLight);
     }
+    rib.visible = isTunnelSegmentVisible(d, 0);
     root.add(rib);
+    cullableProps.push({ dist: d, group: rib });
   }
 
   // Checkpoint Arches (sleek glowing cyan ring gates at CP2, CP3, CP4!)
@@ -286,7 +291,9 @@ export function buildTunnelWorld(): TunnelWorldBuild {
     gate.position.y = 0.15;
     markNoInk(gate);
     cpArch.add(gate);
+    cpArch.visible = isTunnelSegmentVisible(cpDist, 0);
     root.add(cpArch);
+    cullableProps.push({ dist: cpDist, group: cpArch });
   }
 
   // ---- Build All 24 PRD Obstacle Encounters ----
@@ -556,10 +563,20 @@ export function buildTunnelWorld(): TunnelWorldBuild {
     animated.push({ cfg, group: g, parts });
   }
 
-  // ---- Per-frame Obstacle Animations ----
+  // ---- Per-frame Distance Culling & Obstacle Animations ----
   const update: TunnelWorldBuild["update"] = (timeSec, playerDist, shatteredIds) => {
+    for (let i = 0; i < cullableProps.length; i++) {
+      const p = cullableProps[i];
+      p.group.visible = isTunnelSegmentVisible(p.dist, playerDist);
+    }
+
     for (const item of animated) {
-      const { cfg, parts } = item;
+      const { cfg, group, parts } = item;
+      const isShattered = shatteredIds.has(cfg.id);
+      const visible = !isShattered && isTunnelSegmentVisible(cfg.distance, playerDist);
+      group.visible = visible;
+      if (!visible) continue;
+
       const distAhead = cfg.distance - playerDist;
 
       if (cfg.type === "crawling_beetle" && parts.mover) {
@@ -599,5 +616,9 @@ export function buildTunnelWorld(): TunnelWorldBuild {
     }
   };
 
-  return { root, update };
+  const dispose = () => {
+    disposeObject3D(root);
+  };
+
+  return { root, update, dispose };
 }

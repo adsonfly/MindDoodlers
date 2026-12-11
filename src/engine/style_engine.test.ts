@@ -5,9 +5,15 @@ import {
   STYLE_PRESETS,
   blendStylePresets,
   computeSunDir2D,
+  disposeObject3D,
+  mergeStaticMeshesByMaterial,
+  raycastCameraColliders,
+  resolveGraphicsProfile,
   sampleBlinkLid,
   selectQualityTier,
 } from "./style_core";
+import { loadGraphicsQuality, saveGraphicsQuality, type StorageLike } from "../game/progressStorage";
+import { isTunnelSegmentVisible } from "../game/level2/obstacles";
 
 test("sampleBlinkLid produces exact 4-frame half-lid blink envelope", () => {
   const seed = 7;
@@ -55,4 +61,109 @@ test("selectQualityTier picks appropriate post-processing tier", () => {
   assert.equal(selectQualityTier({ isSoftwareGl: true, isMobile: false }), "software");
   assert.equal(selectQualityTier({ isSoftwareGl: false, isMobile: true }), "medium");
   assert.equal(selectQualityTier({ isSoftwareGl: false, isMobile: false }), "high");
+});
+
+test("resolveGraphicsProfile enforces thermal-safe low, direct-pass medium, and bounded high tiers", () => {
+  const mobileLow = resolveGraphicsProfile({
+    quality: "low",
+    isMobile: true,
+    isSoftwareGl: false,
+    devicePixelRatio: 3,
+  });
+  assert.equal(mobileLow.tier, "mobile_fast");
+  assert.equal(mobileLow.directRender, true);
+  assert.equal(mobileLow.shadows, false);
+  assert.equal(mobileLow.actorSingleCanvas, false);
+  assert.ok(mobileLow.actorMaxCache <= 12, "low cache should stay tiny (<= 12) for zero-redraw mobile play");
+  assert.equal(mobileLow.actorMipmaps, false);
+  assert.ok(mobileLow.pixelRatio <= 0.9, `expected mobile DPR cap <= 0.9, got ${mobileLow.pixelRatio}`);
+  assert.ok(mobileLow.actorCanvasScale <= 0.5, "mobile actor scale should be <= 0.5 (~4x less VRAM)");
+
+  const desktopMed = resolveGraphicsProfile({
+    quality: "medium",
+    isMobile: false,
+    isSoftwareGl: false,
+    devicePixelRatio: 2,
+  });
+  assert.equal(desktopMed.tier, "mobile_fast");
+  assert.equal(desktopMed.directRender, true);
+  assert.equal(desktopMed.shadows, true);
+  assert.equal(desktopMed.shadowMapSize, 512);
+  assert.ok(desktopMed.pixelRatio <= 1.25);
+
+  const desktopHigh = resolveGraphicsProfile({
+    quality: "high",
+    isMobile: false,
+    isSoftwareGl: false,
+    devicePixelRatio: 2,
+  });
+  assert.equal(desktopHigh.tier, "high");
+  assert.equal(desktopHigh.directRender, false);
+  assert.equal(desktopHigh.shadows, true);
+  assert.equal(desktopHigh.actorSingleCanvas, false);
+  assert.ok(desktopHigh.actorMaxCache <= 40, "desktop cache should stay bounded <= 40");
+});
+
+test("graphics quality storage defaults phones to low and desktop/preview to medium, and persists overrides", () => {
+  const map = new Map<string, string>();
+  const store: StorageLike = {
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => {
+      map.set(k, v);
+    },
+  };
+  assert.equal(loadGraphicsQuality(true, store), "low");
+  assert.equal(loadGraphicsQuality(false, store), "medium");
+  saveGraphicsQuality("high", store);
+  assert.equal(loadGraphicsQuality(true, store), "high");
+});
+
+test("raycastCameraColliders computes exact Ray-AABB hit distances and ignores crates/inactive boxes", () => {
+  const colliders = [
+    { minX: -2, maxX: 2, minY: 0, maxY: 4, minZ: 4, maxZ: 6, kind: "wall" },
+    { minX: -1, maxX: 1, minY: 0, maxY: 1, minZ: 1.5, maxZ: 2.5, kind: "crate" },
+    { minX: -2, maxX: 2, minY: 0, maxY: 4, minZ: 2, maxZ: 3, kind: "wall", active: false },
+  ];
+  const hit = raycastCameraColliders({ x: 0, y: 1.5, z: 0 }, { x: 0, y: 0, z: 1 }, 10, colliders);
+  assert.ok(hit !== null && Math.abs(hit - 4) < 1e-5, `expected wall hit at 4, got ${hit}`);
+
+  const miss = raycastCameraColliders({ x: 0, y: 1.5, z: 0 }, { x: 0, y: 0, z: -1 }, 10, colliders);
+  assert.equal(miss, null);
+});
+
+test("mergeStaticMeshesByMaterial collapses shared-material meshes while skipping dynamic subtrees", () => {
+  const root = new THREE.Group();
+  const sharedMat = new THREE.MeshStandardMaterial({ color: "#ffffff" });
+  for (let i = 0; i < 6; i++) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), sharedMat);
+    m.position.set(i * 2, 0, 0);
+    root.add(m);
+  }
+  const dynamicMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), sharedMat);
+  dynamicMesh.position.set(0, 5, 0);
+  root.add(dynamicMesh);
+
+  const merged = mergeStaticMeshesByMaterial(root, [dynamicMesh]);
+  assert.equal(merged, 6);
+  let meshCount = 0;
+  root.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh) meshCount++;
+  });
+  assert.equal(meshCount, 2, "6 static meshes should merge into 1 + 1 skipped dynamic mesh = 2");
+  disposeObject3D(root);
+});
+
+test("isTunnelSegmentVisible culls far ribs and obstacles outside active camera window", () => {
+  assert.equal(isTunnelSegmentVisible(10, 100), false, "far behind player should be culled");
+  assert.equal(isTunnelSegmentVisible(90, 100), true, "recently passed segment stays visible");
+  assert.equal(isTunnelSegmentVisible(180, 100), true, "upcoming obstacle within 112m stays visible");
+  assert.equal(isTunnelSegmentVisible(260, 100), false, "far ahead segment beyond 112m should be culled");
+});
+
+test("disposeObject3D safely disposes geometries and materials without throwing", () => {
+  const g = new THREE.Group();
+  const m1 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  const m2 = new THREE.Mesh(new THREE.SphereGeometry(0.5), [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial()]);
+  g.add(m1, m2);
+  assert.doesNotThrow(() => disposeObject3D(g));
 });

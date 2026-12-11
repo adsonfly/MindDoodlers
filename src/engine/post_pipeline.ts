@@ -8,7 +8,7 @@
  *   5. Optional Thin-Lens Bokeh DOF (high GPU tier) + ACES Filmic ToneMapping + Stylized Color Grade + Vignette
  */
 import * as THREE from "three";
-import type { QualityTier, StylePreset } from "./style_core";
+import { STYLE_UNIFORMS, type QualityTier, type StylePreset } from "./style_core";
 
 export interface PostRenderParams {
   preset: StylePreset;
@@ -223,38 +223,71 @@ void main() {
 export class StylePostPipeline {
   private renderer: THREE.WebGLRenderer;
   private tier: QualityTier;
+  private postScale = 1.0;
+  private cssWidth = 1;
+  private cssHeight = 1;
   private width = 1;
   private height = 1;
-  private rtType: THREE.TextureDataType;
+  private rtType: THREE.TextureDataType = THREE.UnsignedByteType;
+  private hasTargets = false;
 
-  private sceneRT: THREE.WebGLRenderTarget;
-  private worldNormalRT: THREE.WebGLRenderTarget;
-  private inkedRT: THREE.WebGLRenderTarget;
-  private bloomRT1: THREE.WebGLRenderTarget;
-  private bloomRT2: THREE.WebGLRenderTarget;
+  private sceneRT: THREE.WebGLRenderTarget | null = null;
+  private worldNormalRT: THREE.WebGLRenderTarget | null = null;
+  private inkedRT: THREE.WebGLRenderTarget | null = null;
+  private bloomRT1: THREE.WebGLRenderTarget | null = null;
+  private bloomRT2: THREE.WebGLRenderTarget | null = null;
 
-  private normalOverrideMat: THREE.MeshNormalMaterial;
-  private quadScene: THREE.Scene;
-  private quadCam: THREE.OrthographicCamera;
-  private quadMesh: THREE.Mesh;
+  private normalOverrideMat: THREE.MeshNormalMaterial | null = null;
+  private quadScene: THREE.Scene | null = null;
+  private quadCam: THREE.OrthographicCamera | null = null;
+  private quadMesh: THREE.Mesh | null = null;
 
-  private inkMat: THREE.ShaderMaterial;
-  private bloomExtractMat: THREE.ShaderMaterial;
-  private blurMat: THREE.ShaderMaterial;
-  private compositeMat: THREE.ShaderMaterial;
+  private inkMat: THREE.ShaderMaterial | null = null;
+  private bloomExtractMat: THREE.ShaderMaterial | null = null;
+  private blurMat: THREE.ShaderMaterial | null = null;
+  private compositeMat: THREE.ShaderMaterial | null = null;
 
   private hiddenNoInk: THREE.Object3D[] = [];
   private tempClearColor = new THREE.Color();
 
-  constructor(renderer: THREE.WebGLRenderer, width: number, height: number, tier: QualityTier) {
+  constructor(renderer: THREE.WebGLRenderer, width: number, height: number, tier: QualityTier, postScale = 1.0) {
     this.renderer = renderer;
     this.tier = tier;
-    const isWebGL2 = renderer.capabilities.isWebGL2;
-    const hasHalfFloat = isWebGL2 && (renderer.extensions.has("EXT_color_buffer_float") || renderer.extensions.has("EXT_color_buffer_half_float"));
-    this.rtType = hasHalfFloat && tier !== "software" ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    this.postScale = postScale;
+    this.cssWidth = Math.max(2, Math.floor(width));
+    this.cssHeight = Math.max(2, Math.floor(height));
 
-    this.width = Math.max(2, Math.floor(width));
-    this.height = Math.max(2, Math.floor(height));
+    if (!this.isDirectTier(tier)) {
+      this.allocateTargets();
+    }
+  }
+
+  private isDirectTier(tier: QualityTier): boolean {
+    return tier === "mobile_fast" || tier === "software";
+  }
+
+  private computeTargetDims(): { pw: number; ph: number } {
+    const dpr = this.renderer.getPixelRatio();
+    const scale = this.tier === "medium" ? Math.min(1, this.postScale) : 1;
+    return {
+      pw: Math.max(2, Math.floor(this.cssWidth * dpr * scale)),
+      ph: Math.max(2, Math.floor(this.cssHeight * dpr * scale)),
+    };
+  }
+
+  private allocateTargets(): void {
+    this.disposeTargets();
+    const isWebGL2 = this.renderer.capabilities.isWebGL2;
+    const hasHalfFloat =
+      isWebGL2 &&
+      (this.renderer.extensions.has("EXT_color_buffer_float") ||
+        this.renderer.extensions.has("EXT_color_buffer_half_float"));
+    // Use HalfFloatType ONLY on high tier; medium uses UnsignedByteType (50% less GPU memory & bandwidth!)
+    this.rtType = hasHalfFloat && this.tier === "high" ? THREE.HalfFloatType : THREE.UnsignedByteType;
+
+    const { pw, ph } = this.computeTargetDims();
+    this.width = pw;
+    this.height = ph;
 
     const makeDepthRT = (w: number, h: number, type: THREE.TextureDataType) => {
       const rt = new THREE.WebGLRenderTarget(w, h, {
@@ -277,12 +310,12 @@ export class StylePostPipeline {
         stencilBuffer: false,
       });
 
-    this.sceneRT = makeDepthRT(this.width, this.height, this.rtType);
-    this.worldNormalRT = makeDepthRT(this.width, this.height, THREE.UnsignedByteType);
-    this.inkedRT = makeColorRT(this.width, this.height, this.rtType);
+    this.sceneRT = makeDepthRT(pw, ph, this.rtType);
+    this.worldNormalRT = makeDepthRT(pw, ph, THREE.UnsignedByteType);
+    this.inkedRT = makeColorRT(pw, ph, this.rtType);
 
-    const bw = Math.max(2, Math.floor(this.width / 2));
-    const bh = Math.max(2, Math.floor(this.height / 2));
+    const bw = Math.max(2, Math.floor(pw / 2));
+    const bh = Math.max(2, Math.floor(ph / 2));
     this.bloomRT1 = makeColorRT(bw, bh, this.rtType);
     this.bloomRT2 = makeColorRT(bw, bh, this.rtType);
 
@@ -298,7 +331,7 @@ export class StylePostPipeline {
         tSceneDepth: { value: this.sceneRT.depthTexture },
         tWorldNormal: { value: this.worldNormalRT.texture },
         tWorldDepth: { value: this.worldNormalRT.depthTexture },
-        uTexel: { value: new THREE.Vector2(1 / this.width, 1 / this.height) },
+        uTexel: { value: new THREE.Vector2(1 / pw, 1 / ph) },
         uNear: { value: 0.2 },
         uFar: { value: 400 },
         uInkColor: { value: new THREE.Color("#0e0c14") },
@@ -341,7 +374,7 @@ export class StylePostPipeline {
         tColor: { value: this.inkedRT.texture },
         tBloom: { value: this.bloomRT1.texture },
         tDepth: { value: this.sceneRT.depthTexture },
-        uTexel: { value: new THREE.Vector2(1 / this.width, 1 / this.height) },
+        uTexel: { value: new THREE.Vector2(1 / pw, 1 / ph) },
         uNear: { value: 0.2 },
         uFar: { value: 400 },
         uFocusDist: { value: 6.5 },
@@ -360,12 +393,68 @@ export class StylePostPipeline {
     this.quadMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.compositeMat);
     this.quadMesh.frustumCulled = false;
     this.quadScene.add(this.quadMesh);
+    this.hasTargets = true;
+  }
+
+  private disposeTargets(): void {
+    this.sceneRT?.dispose();
+    this.worldNormalRT?.dispose();
+    this.inkedRT?.dispose();
+    this.bloomRT1?.dispose();
+    this.bloomRT2?.dispose();
+    this.normalOverrideMat?.dispose();
+    this.inkMat?.dispose();
+    this.bloomExtractMat?.dispose();
+    this.blurMat?.dispose();
+    this.compositeMat?.dispose();
+    if (this.quadMesh) {
+      (this.quadMesh.geometry as THREE.BufferGeometry).dispose();
+    }
+    this.sceneRT = null;
+    this.worldNormalRT = null;
+    this.inkedRT = null;
+    this.bloomRT1 = null;
+    this.bloomRT2 = null;
+    this.normalOverrideMat = null;
+    this.inkMat = null;
+    this.bloomExtractMat = null;
+    this.blurMat = null;
+    this.compositeMat = null;
+    this.quadScene = null;
+    this.quadCam = null;
+    this.quadMesh = null;
+    this.hasTargets = false;
+  }
+
+  /** Switch post-processing tier live (immediately freeing all 5 offscreen GPU targets when entering mobile_fast/software). */
+  setTier(nextTier: QualityTier, width: number, height: number, postScale = 1.0): void {
+    const prevDirect = this.isDirectTier(this.tier);
+    const nextDirect = this.isDirectTier(nextTier);
+    const tierChanged = this.tier !== nextTier || this.postScale !== postScale;
+    this.tier = nextTier;
+    this.postScale = postScale;
+    this.cssWidth = Math.max(2, Math.floor(width));
+    this.cssHeight = Math.max(2, Math.floor(height));
+
+    if (nextDirect) {
+      if (this.hasTargets) this.disposeTargets();
+      return;
+    }
+
+    if (prevDirect || !this.hasTargets || tierChanged) {
+      this.allocateTargets();
+    } else {
+      this.resize(this.cssWidth, this.cssHeight);
+    }
   }
 
   resize(width: number, height: number): void {
-    const dpr = this.renderer.getPixelRatio();
-    const pw = Math.max(2, Math.floor(width * dpr));
-    const ph = Math.max(2, Math.floor(height * dpr));
+    this.cssWidth = Math.max(2, Math.floor(width));
+    this.cssHeight = Math.max(2, Math.floor(height));
+    if (!this.hasTargets || !this.sceneRT || !this.worldNormalRT || !this.inkedRT || !this.bloomRT1 || !this.bloomRT2) {
+      return;
+    }
+    const { pw, ph } = this.computeTargetDims();
     if (pw === this.width && ph === this.height) return;
     this.width = pw;
     this.height = ph;
@@ -379,23 +468,48 @@ export class StylePostPipeline {
     this.bloomRT1.setSize(bw, bh);
     this.bloomRT2.setSize(bw, bh);
 
-    this.inkMat.uniforms.uTexel.value.set(1 / pw, 1 / ph);
-    this.compositeMat.uniforms.uTexel.value.set(1 / pw, 1 / ph);
+    this.inkMat?.uniforms.uTexel.value.set(1 / pw, 1 / ph);
+    this.compositeMat?.uniforms.uTexel.value.set(1 / pw, 1 / ph);
   }
 
   render(scene: THREE.Scene, camera: THREE.PerspectiveCamera, params: PostRenderParams): void {
+    // ---- FAST SINGLE-PASS DIRECT PATH (Mobile Thermal-Safe & Software WebGL) ----
+    // Zero offscreen render targets, zero 2nd scene draw, zero 14-tap ink pass, zero bloom passes!
+    if (this.isDirectTier(this.tier) || !this.hasTargets) {
+      STYLE_UNIFORMS.uDirectOutput.value = 1.0;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.12;
+      this.renderer.setRenderTarget(null);
+      this.renderer.render(scene, camera);
+      return;
+    }
+
+    STYLE_UNIFORMS.uDirectOutput.value = 0.0;
     const { preset, focusDist, dofScale } = params;
     const prevToneMapping = this.renderer.toneMapping;
     const prevAutoClear = this.renderer.autoClear;
     const prevOverride = scene.overrideMaterial;
     const prevBg = scene.background;
 
+    const sceneRT = this.sceneRT!;
+    const worldNormalRT = this.worldNormalRT!;
+    const inkedRT = this.inkedRT!;
+    const bloomRT1 = this.bloomRT1!;
+    const bloomRT2 = this.bloomRT2!;
+    const inkMat = this.inkMat!;
+    const bloomExtractMat = this.bloomExtractMat!;
+    const blurMat = this.blurMat!;
+    const compositeMat = this.compositeMat!;
+    const quadMesh = this.quadMesh!;
+    const quadScene = this.quadScene!;
+    const quadCam = this.quadCam!;
+
     // Keep linear HDR values inside render targets; composite pass applies ACES + sRGB once
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.autoClear = true;
 
     // 1. Render full scene into sceneRT (color + sceneDepth)
-    this.renderer.setRenderTarget(this.sceneRT);
+    this.renderer.setRenderTarget(sceneRT);
     this.renderer.render(scene, camera);
 
     // 2. Render world-only geometry normals + depth (hide NOINK objects so characters/sky/clouds aren't boxed)
@@ -411,7 +525,7 @@ export class StylePostPipeline {
     const prevClearAlpha = this.renderer.getClearAlpha();
     this.renderer.getClearColor(this.tempClearColor);
     this.renderer.setClearColor(0x8080ff, 1);
-    this.renderer.setRenderTarget(this.worldNormalRT);
+    this.renderer.setRenderTarget(worldNormalRT);
     this.renderer.render(scene, camera);
 
     // Restore scene visibility & state
@@ -424,7 +538,7 @@ export class StylePostPipeline {
     this.hiddenNoInk.length = 0;
 
     // 3. World-Only InkPass -> inkedRT
-    const inkU = this.inkMat.uniforms;
+    const inkU = inkMat.uniforms;
     inkU.uNear.value = camera.near;
     inkU.uFar.value = camera.far;
     (inkU.uInkColor.value as THREE.Color).set(preset.inkCol);
@@ -432,46 +546,42 @@ export class StylePostPipeline {
     inkU.uFogNear.value = preset.fogNear;
     inkU.uFogFar.value = preset.fogFar;
     inkU.uInkStrength.value = preset.inkStrength;
-    // Scale ink width slightly with resolution so lines read crisply (~2.4px on desktop, ~1.8px on mobile)
     const dpr = this.renderer.getPixelRatio();
     inkU.uLineWidth.value = Math.max(1.1, Math.min(2.1, 1.32 * dpr));
 
-    this.quadMesh.material = this.inkMat;
-    this.renderer.setRenderTarget(this.inkedRT);
-    this.renderer.render(this.quadScene, this.quadCam);
+    quadMesh.material = inkMat;
+    this.renderer.setRenderTarget(inkedRT);
+    this.renderer.render(quadScene, quadCam);
 
-    // 4. Selective HDR Bloom (extract + separable H/V blur on half-res targets)
-    const doBloom = preset.bloomStrength > 0.02;
+    // 4. Selective HDR Bloom (extract + separable H/V blur on half-res targets; skipped on medium for extra speed if subtle)
+    const doBloom = preset.bloomStrength > 0.02 && this.tier === "high";
     if (doBloom) {
-      this.quadMesh.material = this.bloomExtractMat;
-      this.renderer.setRenderTarget(this.bloomRT1);
-      this.renderer.render(this.quadScene, this.quadCam);
+      quadMesh.material = bloomExtractMat;
+      this.renderer.setRenderTarget(bloomRT1);
+      this.renderer.render(quadScene, quadCam);
 
-      const bw = this.bloomRT1.width;
-      const bh = this.bloomRT1.height;
-      const blurPasses = this.tier === "high" ? 2 : 1;
-      for (let p = 0; p < blurPasses; p++) {
-        const step = 1.15 + p * 0.85;
-        this.blurMat.uniforms.tInput.value = this.bloomRT1.texture;
-        this.blurMat.uniforms.uDir.value.set(step / bw, 0);
-        this.quadMesh.material = this.blurMat;
-        this.renderer.setRenderTarget(this.bloomRT2);
-        this.renderer.render(this.quadScene, this.quadCam);
+      const bw = bloomRT1.width;
+      const bh = bloomRT1.height;
+      // Single clean separable H+V blur pass (halves bloom GPU fill cost with smooth glow!)
+      const step = 1.45;
+      blurMat.uniforms.tInput.value = bloomRT1.texture;
+      blurMat.uniforms.uDir.value.set(step / bw, 0);
+      quadMesh.material = blurMat;
+      this.renderer.setRenderTarget(bloomRT2);
+      this.renderer.render(quadScene, quadCam);
 
-        this.blurMat.uniforms.tInput.value = this.bloomRT2.texture;
-        this.blurMat.uniforms.uDir.value.set(0, step / bh);
-        this.renderer.setRenderTarget(this.bloomRT1);
-        this.renderer.render(this.quadScene, this.quadCam);
-      }
+      blurMat.uniforms.tInput.value = bloomRT2.texture;
+      blurMat.uniforms.uDir.value.set(0, step / bh);
+      this.renderer.setRenderTarget(bloomRT1);
+      this.renderer.render(quadScene, quadCam);
     }
 
-    // 5. Final Composite (Optional Thin-Lens Bokeh DOF + Bloom + ACES ToneMapping + Stylized Grade) -> Screen
-    const compU = this.compositeMat.uniforms;
+    // 5. Final Composite (Cinematic Bokeh DOF only when dofScale >= 0.7 + Bloom + ACES + Grade) -> Screen
+    const compU = compositeMat.uniforms;
     compU.uNear.value = camera.near;
     compU.uFar.value = camera.far;
     compU.uFocusDist.value = Math.max(1.5, focusDist);
-    // Keep software WebGL super responsive by skipping multi-tap DOF on CPU renderer while preserving crisp Ink + Bloom + Grade
-    compU.uDofStrength.value = this.tier === "high" ? preset.dofBlur * dofScale : 0.0;
+    compU.uDofStrength.value = this.tier === "high" && dofScale >= 0.7 ? preset.dofBlur * dofScale : 0.0;
     compU.uBloomStrength.value = doBloom ? preset.bloomStrength * (this.rtType === THREE.HalfFloatType ? 1.0 : 0.45) : 0.0;
     (compU.uShadowLift.value as THREE.Vector3).set(...preset.gradeShadowLift);
     (compU.uGain.value as THREE.Vector3).set(...preset.gradeGain);
@@ -479,25 +589,15 @@ export class StylePostPipeline {
     compU.uContrast.value = preset.gradeContrast;
     compU.uVignette.value = preset.gradeVignette;
 
-    this.quadMesh.material = this.compositeMat;
+    quadMesh.material = compositeMat;
     this.renderer.setRenderTarget(null);
-    this.renderer.render(this.quadScene, this.quadCam);
+    this.renderer.render(quadScene, quadCam);
 
     this.renderer.toneMapping = prevToneMapping;
     this.renderer.autoClear = prevAutoClear;
   }
 
   dispose(): void {
-    this.sceneRT.dispose();
-    this.worldNormalRT.dispose();
-    this.inkedRT.dispose();
-    this.bloomRT1.dispose();
-    this.bloomRT2.dispose();
-    this.normalOverrideMat.dispose();
-    this.inkMat.dispose();
-    this.bloomExtractMat.dispose();
-    this.blurMat.dispose();
-    this.compositeMat.dispose();
-    (this.quadMesh.geometry as THREE.BufferGeometry).dispose();
+    this.disposeTargets();
   }
 }

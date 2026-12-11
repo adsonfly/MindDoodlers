@@ -13,7 +13,7 @@
  */
 import * as THREE from "three";
 import { pbrBox, pbrBrass, pbrCyl, pbrStd } from "../../engine/pbr_kit";
-import { markNoInk } from "../../engine/style_core";
+import { disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../../engine/style_core";
 import { makePaintedMetalMat, texAshlarStone } from "../../engine/stylized_kit";
 import type { BoxCollider } from "../types";
 import type { BossState } from "./combatLogic";
@@ -52,6 +52,7 @@ export interface BunkerWorldBuild {
       elevatorLiftY: number;
     },
   ) => void;
+  dispose: () => void;
 }
 
 export function buildBunkerWorld(): BunkerWorldBuild {
@@ -408,6 +409,20 @@ export function buildBunkerWorld(): BunkerWorldBuild {
     slot.warnRing.visible = true;
   };
 
+  // Batch static bunker pillars, wall ribs, alarm lamps, generators, conduits & gate frame by material
+  mergeStaticMeshesByMaterial(root, [
+    bossDoorL,
+    bossDoorR,
+    ...devRings,
+    gravityBeam,
+    elevCabin,
+    socketOrb,
+    droppedCore,
+    bossGroup,
+    burrowWarnGroup,
+    ...fallingStones.flatMap((s) => [s.mesh, s.warnRing]),
+  ]);
+
   // ---- Per-frame Bunker & Boss Animation ----
   const update: BunkerWorldBuild["update"] = (timeSec, dt, opts) => {
     // Red emergency alarm pulse
@@ -521,6 +536,10 @@ export function buildBunkerWorld(): BunkerWorldBuild {
     }
   };
 
+  const dispose = () => {
+    disposeObject3D(root);
+  };
+
   return {
     root,
     colliders,
@@ -532,5 +551,6 @@ export function buildBunkerWorld(): BunkerWorldBuild {
     fallingStones,
     spawnFallingStone,
     update,
+    dispose,
   };
 }

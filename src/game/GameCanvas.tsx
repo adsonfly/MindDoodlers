@@ -11,18 +11,20 @@ import {
   applyStylePresetToUniforms,
   blendStylePresets,
   markNoInk,
-  selectQualityTier,
+  raycastCameraColliders,
+  resolveGraphicsProfile,
+  type GraphicsQuality,
   type StylePreset,
 } from "../engine/style_core";
 import type { BodyMode } from "../engine/toon";
 import { sound } from "./audio";
-import { GameDoodleActor, HERO_OUTFIT, SHADOW_OUTFIT } from "./character";
-import { buildLevel1 } from "./level1";
+import { GameDoodleActor, HERO_OUTFIT, SHADOW_OUTFIT, applyGraphicsProfileToActors } from "./character";
+import { buildLevel1, type Level1SceneRefs } from "./level1";
 import { Level02Controller } from "./level2/Level02Controller";
 import type { Level2State } from "./level2/types";
-import { buildOpeningStoryWorld } from "./openingStoryWorld";
+import { buildOpeningStoryWorld, type OpeningStoryRefs } from "./openingStoryWorld";
 import { PHYS, respawnAtCheckpoint, stepPlayerPhysics } from "./physics";
-import { setPersistedCurrentLevel } from "./progressStorage";
+import { detectRealMobile, setPersistedCurrentLevel } from "./progressStorage";
 import type { ActiveLevel, GamePhase, HudSnapshot, InputState, PlayerState } from "./types";
 
 interface GameCanvasProps {
@@ -30,6 +32,7 @@ interface GameCanvasProps {
   phase: GamePhase;
   paused: boolean;
   fpsCap: 30 | 60;
+  graphicsQuality: GraphicsQuality;
   touchInputRef: React.MutableRefObject<InputState>;
   resetSignal: number;
   startOpeningSignal: number;
@@ -61,11 +64,69 @@ const OPENING_SUBTITLES: [number, number, string][] = [
   [65.5, 70.0, "The Broken World. Your journey begins now."],
 ];
 
+/** Skip React HUD re-renders when no visible HUD field changed (eliminates 15Hz reconciliation jitter). */
+function hasHudChanged(prev: HudSnapshot | null, next: HudSnapshot): boolean {
+  if (!prev) return true;
+  if (
+    prev.activeLevel !== next.activeLevel ||
+    prev.phase !== next.phase ||
+    prev.objective !== next.objective ||
+    prev.hint !== next.hint ||
+    prev.nearbyInteractable?.id !== next.nearbyInteractable?.id ||
+    prev.nearbyInteractable?.label !== next.nearbyInteractable?.label ||
+    prev.gravDir !== next.gravDir ||
+    prev.orbsCollected !== next.orbsCollected ||
+    prev.checkpointToast !== next.checkpointToast ||
+    prev.cutsceneSubtitle !== next.cutsceneSubtitle ||
+    Math.round((prev.openingTitleAlpha ?? 0) * 20) !== Math.round((next.openingTitleAlpha ?? 0) * 20) ||
+    prev.gravityFlips !== next.gravityFlips
+  ) {
+    return true;
+  }
+  if (next.phase === "complete" && Math.floor(prev.elapsedSec) !== Math.floor(next.elapsedSec)) {
+    return true;
+  }
+  const a = prev.level2;
+  const b = next.level2;
+  if (Boolean(a) !== Boolean(b)) return true;
+  if (a && b) {
+    return (
+      a.state !== b.state ||
+      a.hudMode !== b.hudMode ||
+      a.playerHp !== b.playerHp ||
+      a.playerMaxHp !== b.playerMaxHp ||
+      a.chaseObstacleIndex !== b.chaseObstacleIndex ||
+      Math.round(a.chaseProgress * 100) !== Math.round(b.chaseProgress * 100) ||
+      a.chaseSpeed !== b.chaseSpeed ||
+      a.checkpoint !== b.checkpoint ||
+      a.isDucking !== b.isDucking ||
+      a.enemyName !== b.enemyName ||
+      Math.round(a.enemyHp) !== Math.round(b.enemyHp) ||
+      a.enemyMaxHp !== b.enemyMaxHp ||
+      a.enemyPhase !== b.enemyPhase ||
+      a.enemyStaggered !== b.enemyStaggered ||
+      a.gravityPulseActive !== b.gravityPulseActive ||
+      Math.round(a.gravityPulseCooldownSec * 10) !== Math.round(b.gravityPulseCooldownSec * 10) ||
+      a.gravityPulseRecommended !== b.gravityPulseRecommended ||
+      Math.round(a.dodgeCooldown * 10) !== Math.round(b.dodgeCooldown * 10) ||
+      a.hasCore !== b.hasCore ||
+      a.dialogueSpeaker !== b.dialogueSpeaker ||
+      a.dialogueText !== b.dialogueText ||
+      a.alertPrompt !== b.alertPrompt ||
+      a.outOfHearts !== b.outOfHearts ||
+      a.outReason !== b.outReason ||
+      a.outLocationLabel !== b.outLocationLabel
+    );
+  }
+  return false;
+}
+
 export const GameCanvas: React.FC<GameCanvasProps> = ({
   activeLevel,
   phase,
   paused,
   fpsCap,
+  graphicsQuality,
   touchInputRef,
   resetSignal,
   startOpeningSignal,
@@ -85,6 +146,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const phaseRef = useRef<GamePhase>(phase);
   const pausedRef = useRef<boolean>(paused);
   const fpsCapRef = useRef<30 | 60>(fpsCap);
+  const graphicsQualityRef = useRef<GraphicsQuality>(graphicsQuality);
   const onPhaseChangeRef = useRef(onPhaseChange);
   const onActiveLevelChangeRef = useRef(onActiveLevelChange);
   const onTogglePauseRef = useRef(onTogglePause);
@@ -93,6 +155,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   phaseRef.current = phase;
   pausedRef.current = paused;
   fpsCapRef.current = fpsCap;
+  graphicsQualityRef.current = graphicsQuality;
   onPhaseChangeRef.current = onPhaseChange;
   onActiveLevelChangeRef.current = onActiveLevelChange;
   onTogglePauseRef.current = onTogglePause;
@@ -107,7 +170,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     respawn: () => void;
     reviveWithAd: () => void;
     declineAdRestart: () => void;
+    applyGraphicsQuality: (q: GraphicsQuality) => void;
   } | null>(null);
+
+  useEffect(() => {
+    actionsRef.current?.applyGraphicsQuality(graphicsQuality);
+  }, [graphicsQuality]);
 
   useEffect(() => {
     if (resetSignal > 0) actionsRef.current?.resetGame();
@@ -147,8 +215,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const container = containerRef.current;
     if (!container) return;
 
-    // ---- 1. WebGLRenderer (mobile-thermal + software-WebGL tuned) ----
-    const isMobile = window.innerWidth < 1024 || "ontouchstart" in window || navigator.maxTouchPoints > 0;
+    // ---- 1. WebGLRenderer (mobile-thermal + preview-smooth tuned) ----
+    const isMobile = detectRealMobile();
     const isSoftwareGl = (() => {
       const probeCanvas = document.createElement("canvas");
       const gl = probeCanvas.getContext("webgl2");
@@ -159,28 +227,41 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       gl.getExtension("WEBGL_lose_context")?.loseContext();
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
+    const initialProfile = resolveGraphicsProfile({
+      quality: graphicsQualityRef.current,
+      isMobile,
+      isSoftwareGl,
+      devicePixelRatio: window.devicePixelRatio || 1,
+    });
+    applyGraphicsProfileToActors(initialProfile);
+
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isMobile && !isSoftwareGl,
-      powerPreference: isMobile ? "default" : "high-performance",
+      antialias: !isMobile && !isSoftwareGl && initialProfile.quality === "high",
+      powerPreference: isMobile ? "low-power" : "high-performance",
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isMobile ? 1.15 : 1.5));
+    renderer.setPixelRatio(initialProfile.pixelRatio);
     renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.enabled = initialProfile.shadows;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = initialProfile.directRender ? 1.12 : 1.05;
     renderer.domElement.dataset.testid = "game-canvas";
     container.appendChild(renderer.domElement);
 
-    const qualityTier = selectQualityTier({ isSoftwareGl, isMobile });
-    const postPipeline = new StylePostPipeline(renderer, container.clientWidth, Math.max(1, container.clientHeight), qualityTier);
+    const postPipeline = new StylePostPipeline(
+      renderer,
+      container.clientWidth,
+      Math.max(1, container.clientHeight),
+      initialProfile.tier,
+      initialProfile.postScale,
+    );
 
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = isMobile ? 0.22 : 0.34;
+    scene.environmentIntensity = initialProfile.envIntensity;
     pmrem.dispose();
 
     const dayPreset = STYLE_PRESETS.day;
@@ -208,19 +289,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           c = mix(c, c3, smoothstep(0.22, 0.48, el));
           c = mix(c, c4, smoothstep(0.48, 0.88, el));
           gl_FragColor = vec4(c, 1.0);
+          #include <colorspace_fragment>
         }`,
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
     });
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(280, 24, 16), skyMat);
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(280, 20, 12), skyMat);
     markNoInk(sky);
     scene.add(sky);
 
     const hemi = new THREE.HemisphereLight(dayPreset.hemiSky, dayPreset.hemiGround, dayPreset.hemiIntensity);
     const sun = new THREE.DirectionalLight(dayPreset.sunCol, dayPreset.sunIntensity);
-    sun.castShadow = !isSoftwareGl;
-    sun.shadow.mapSize.set(1024, 1024);
+    sun.castShadow = initialProfile.shadows;
+    sun.shadow.mapSize.set(initialProfile.shadowMapSize, initialProfile.shadowMapSize);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 75;
     sun.shadow.camera.left = -22;
@@ -233,13 +315,62 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const camera = new THREE.PerspectiveCamera(48, container.clientWidth / Math.max(1, container.clientHeight), 0.2, 400);
 
-    // ---- 2. Level 1, Level 2, Dedicated Story World & Actors ----
-    const level = buildLevel1();
-    scene.add(level.root);
+    // Live Graphics Quality switcher (reconfigures pixelRatio, shadows, post targets, and character VRAM on the fly!)
+    const applyGraphicsQuality = (q: GraphicsQuality) => {
+      const p = resolveGraphicsProfile({
+        quality: q,
+        isMobile,
+        isSoftwareGl,
+        devicePixelRatio: window.devicePixelRatio || 1,
+      });
+      applyGraphicsProfileToActors(p);
+      renderer.setPixelRatio(p.pixelRatio);
+      renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight));
+      renderer.shadowMap.enabled = p.shadows;
+      sun.castShadow = p.shadows;
+      if (sun.shadow.mapSize.width !== p.shadowMapSize) {
+        sun.shadow.mapSize.set(p.shadowMapSize, p.shadowMapSize);
+        sun.shadow.map?.dispose();
+        sun.shadow.map = null;
+      }
+      renderer.toneMappingExposure = p.directRender ? 1.12 : 1.05;
+      scene.environmentIntensity = p.envIntensity;
+      postPipeline.setTier(p.tier, container.clientWidth, Math.max(1, container.clientHeight), p.postScale);
+    };
 
-    const storyWorld = buildOpeningStoryWorld();
-    storyWorld.root.visible = false;
-    scene.add(storyWorld.root);
+    // ---- 2. Lazy Level 1, Level 2 & Opening Story World (only active chapter stays resident in VRAM!) ----
+    let level: Level1SceneRefs | null = null;
+    const ensureLevel1 = (): Level1SceneRefs => {
+      if (!level) {
+        level = buildLevel1();
+        scene.add(level.root);
+      }
+      return level;
+    };
+    const releaseLevel1 = () => {
+      if (level) {
+        scene.remove(level.root);
+        level.dispose();
+        level = null;
+      }
+    };
+
+    let storyWorld: OpeningStoryRefs | null = null;
+    const ensureStoryWorld = (): OpeningStoryRefs => {
+      if (!storyWorld) {
+        storyWorld = buildOpeningStoryWorld();
+        storyWorld.root.visible = false;
+        scene.add(storyWorld.root);
+      }
+      return storyWorld;
+    };
+    const releaseStoryWorld = () => {
+      if (storyWorld) {
+        scene.remove(storyWorld.root);
+        storyWorld.dispose();
+        storyWorld = null;
+      }
+    };
 
     let level2Ctrl: Level02Controller | null = null;
     const ensureLevel2 = (): Level02Controller => {
@@ -250,11 +381,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
       return level2Ctrl;
     };
+    const releaseLevel2 = () => {
+      if (level2Ctrl) {
+        scene.remove(level2Ctrl.root);
+        level2Ctrl.dispose();
+        level2Ctrl = null;
+      }
+    };
 
     const hero = new GameDoodleActor(HERO_OUTFIT, { scale: 1.0, seed: 7 });
     scene.add(hero.group);
 
-    const shadowWatcher = new GameDoodleActor(SHADOW_OUTFIT, { scale: 1.02, seed: 19 });
+    const shadowWatcher = new GameDoodleActor(SHADOW_OUTFIT, { scale: 1.02, seed: 19, isNpc: true });
     shadowWatcher.group.visible = false;
     scene.add(shadowWatcher.group);
 
@@ -269,7 +407,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     if (bootLevel2) {
       const l2 = ensureLevel2();
       l2.root.visible = true;
-      level.root.visible = false;
       hero.group.visible = false;
       if (level2AtParam) {
         l2.enterState(level2AtParam, {
@@ -281,6 +418,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       } else {
         l2.startFresh();
       }
+    } else {
+      ensureLevel1();
     }
 
     // Opening Voiceover Audio Player
@@ -358,8 +497,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       cutsceneT = 0;
       toastText = null;
       shadowWatcher.group.visible = false;
-      level.orbs.forEach((o) => (o.collected = false));
-      level.interactables.forEach((it) => (it.activated = false));
+      if (level) {
+        level.orbs.forEach((o) => (o.collected = false));
+        level.interactables.forEach((it) => (it.activated = false));
+      }
     };
 
     let invertedMoodBlend = 0;
@@ -420,9 +561,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const resetGame = () => {
       stopVo();
-      if (level2Ctrl) level2Ctrl.root.visible = false;
-      storyWorld.root.visible = false;
-      level.root.visible = true;
+      releaseLevel2();
+      releaseStoryWorld();
+      const lv = ensureLevel1();
+      lv.root.visible = true;
       hero.group.visible = true;
       restoreGameplayAtmosphere();
       setDayMood(0);
@@ -433,7 +575,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const startOpening = () => {
-      if (level2Ctrl) level2Ctrl.root.visible = false;
+      releaseLevel2();
+      ensureStoryWorld();
+      ensureLevel1();
       resetWorldEntities();
       activeLevelRef.current = 1;
       onActiveLevelChangeRef.current(1);
@@ -446,8 +590,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const startLevel2 = () => {
       stopVo();
-      storyWorld.root.visible = false;
-      level.root.visible = false;
+      releaseStoryWorld();
+      releaseLevel1();
       hero.group.visible = false;
       shadowWatcher.group.visible = false;
       restoreGameplayAtmosphere();
@@ -461,8 +605,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const jumpLevel2 = (st: Level2State, zone?: number) => {
       stopVo();
-      storyWorld.root.visible = false;
-      level.root.visible = false;
+      releaseStoryWorld();
+      releaseLevel1();
       hero.group.visible = false;
       shadowWatcher.group.visible = false;
       restoreGameplayAtmosphere();
@@ -480,7 +624,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         sound.playCheckpoint();
         return;
       }
-      const cp = level.checkpoints.find((c) => c.id === player.checkpointId) ?? level.checkpoints[0];
+      const lv = ensureLevel1();
+      const cp = lv.checkpoints.find((c) => c.id === player.checkpointId) ?? lv.checkpoints[0];
       respawnAtCheckpoint(player, cp);
       sound.playCheckpoint();
       showToast(`Checkpoint: ${cp.label}`, 1.6);
@@ -493,8 +638,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
       if (phaseRef.current === "opening") {
         stopVo();
-        storyWorld.root.visible = false;
-        level.root.visible = true;
+        releaseStoryWorld();
+        const lv = ensureLevel1();
+        lv.root.visible = true;
         restoreGameplayAtmosphere();
         setDayMood(0);
         openingT = 0;
@@ -536,6 +682,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       respawn: triggerRespawn,
       reviveWithAd,
       declineAdRestart,
+      applyGraphicsQuality,
     };
 
     // ---- 4. Desktop Keyboard & Mouse Drag Input ----
@@ -564,6 +711,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
       if (e.code === "KeyK" || e.code === "ShiftLeft" || e.code === "ShiftRight") {
         if (activeLevelRef.current === 2) touchInputRef.current.dodgePressed = true;
+      }
+      if (e.code === "KeyS" || e.code === "ArrowDown" || e.code === "KeyC") {
+        touchInputRef.current.duckPressed = true;
       }
       if (e.code === "Space") {
         touchInputRef.current.jumpPressed = true;
@@ -623,12 +773,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let disposed = false;
     let lastTime = performance.now();
     let hudTimer = 0;
+    let lastHudSent: HudSnapshot | null = null;
     let fpsCounter = 0;
     let fpsAcc = 0;
     let measuredFps = 60;
     let totalTime = 0;
 
-    const raycaster = new THREE.Raycaster();
     const rayDir = new THREE.Vector3();
     const desiredCamPos = new THREE.Vector3();
     const desiredCamLook = new THREE.Vector3();
@@ -689,14 +839,41 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       };
     };
 
-    const tick = (now: number) => {
-      if (disposed) return;
-      if (document.hidden) {
+    let contextLost = false;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      applyGraphicsQuality(graphicsQualityRef.current);
+      if (!document.hidden && !disposed) {
+        lastTime = performance.now();
         scheduleNext();
+      }
+    };
+    dom.addEventListener("webglcontextlost", onContextLost);
+    dom.addEventListener("webglcontextrestored", onContextRestored);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && !disposed && !contextLost) {
+        lastTime = performance.now();
+        cancelAnimationFrame(rafId);
+        clearTimeout(timeoutId);
+        scheduleNext();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    const tick = (now: number) => {
+      if (disposed || contextLost) return;
+      if (document.hidden) {
+        // Truly sleep when app is backgrounded on phone (0% GPU/CPU thermal draw!)
         return;
       }
 
-      const minStepMs = !isSoftwareGl && fpsCapRef.current === 30 ? 32 : 0;
+      // 28ms threshold cleanly locks 30 FPS on 60Hz displays without jitter-dropping to 20 FPS
+      const minStepMs = !isSoftwareGl && fpsCapRef.current === 30 ? 28 : 0;
       const rawDtMs = Math.max(0, now - lastTime);
       if (rawDtMs < minStepMs) {
         scheduleNext();
@@ -747,6 +924,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         sprint: ti.sprint || keys.has("ShiftLeft") || keys.has("ShiftRight"),
         jumpPressed: ti.jumpPressed || keys.has("Space"),
         interactPressed: ti.interactPressed,
+        duckPressed: Boolean(ti.duckPressed),
         duckHeld: Boolean(ti.duckHeld) || keys.has("KeyS") || keys.has("ArrowDown") || keys.has("KeyC"),
         attackPressed: Boolean(ti.attackPressed),
         dodgePressed: Boolean(ti.dodgePressed),
@@ -758,6 +936,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       ti.camDeltaPitch = 0;
       ti.interactPressed = false;
       ti.jumpPressed = false;
+      ti.duckPressed = false;
       ti.attackPressed = false;
       ti.dodgePressed = false;
       ti.gravityPulsePressed = false;
@@ -766,8 +945,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (activeLevelRef.current === 2 && curPhase !== "title") {
         const l2 = ensureLevel2();
         l2.root.visible = true;
-        level.root.visible = false;
-        storyWorld.root.visible = false;
+        releaseLevel1();
+        releaseStoryWorld();
         hero.group.visible = false;
         shadowWatcher.group.visible = false;
         sky.visible = true;
@@ -793,15 +972,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         });
 
         hudTimer += dt;
-        if (hudTimer >= 0.066 || isSoftwareGl) {
+        const urgentActionFlip =
+          lastHudSent?.level2?.isDucking !== out.hud.level2?.isDucking ||
+          lastHudSent?.level2?.gravityPulseActive !== out.hud.level2?.gravityPulseActive ||
+          lastHudSent?.level2?.outOfHearts !== out.hud.level2?.outOfHearts;
+        if (hudTimer >= 0.08 || urgentActionFlip || isSoftwareGl) {
           hudTimer = 0;
-          onHudUpdateRef.current(out.hud);
+          if (hasHudChanged(lastHudSent, out.hud)) {
+            lastHudSent = out.hud;
+            onHudUpdateRef.current(out.hud);
+          }
         }
         scheduleNext();
         return;
       }
 
-      if (level2Ctrl) level2Ctrl.root.visible = false;
+      releaseLevel2();
+      const lv = ensureLevel1();
 
       let nearbyInter: HudSnapshot["nearbyInteractable"] = null;
       let subtitle: string | null = null;
@@ -811,8 +998,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       let heroExpr = player.expr;
 
       if (curPhase === "title") {
-        storyWorld.root.visible = false;
-        level.root.visible = true;
+        releaseStoryWorld();
+        lv.root.visible = true;
         restoreGameplayAtmosphere();
         setDayMood(0);
         const ang = totalTime * 0.2;
@@ -841,15 +1028,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Acts 1..6 (0..66s) use upgraded openingStoryWorld's own sky/lights/fog/cameraShot
         const showDedicatedStory = openingT < 66.0;
-        storyWorld.root.visible = showDedicatedStory;
-        level.root.visible = !showDedicatedStory;
+        const activeStory = showDedicatedStory ? ensureStoryWorld() : null;
+        if (activeStory) activeStory.root.visible = true;
+        else releaseStoryWorld();
+        lv.root.visible = !showDedicatedStory;
 
-        if (showDedicatedStory) {
+        if (showDedicatedStory && activeStory) {
           sky.visible = false;
           hemi.visible = false;
           sun.visible = false;
 
-          const atmo = storyWorld.atmosphere(openingT);
+          const atmo = activeStory.atmosphere(openingT);
           activePreset = atmo.preset;
           applyStylePresetToUniforms(activePreset);
           storyFog.color.copy(atmo.fogColor);
@@ -857,7 +1046,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           scene.fog = storyFog;
           scene.background = atmo.fogColor;
 
-          const shot = storyWorld.cameraShot(openingT);
+          const shot = activeStory.cameraShot(openingT);
           camPos.copy(shot.position);
           camLook.copy(shot.target);
           if (Math.abs(camera.fov - shot.fov) > 0.05) {
@@ -865,7 +1054,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             camera.updateProjectionMatrix();
           }
 
-          storyWorld.update(openingT, camPos);
+          activeStory.update(openingT, camPos);
           camera.position.copy(camPos);
           camera.lookAt(camLook);
         } else {
@@ -898,16 +1087,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         if (openingT >= OPENING_DURATION) {
           stopVo();
-          storyWorld.root.visible = false;
-          level.root.visible = true;
+          releaseStoryWorld();
+          lv.root.visible = true;
           restoreGameplayAtmosphere();
           setDayMood(0);
           resetWorldEntities();
           onPhaseChangeRef.current("playing");
         }
       } else if (curPhase === "playing") {
-        storyWorld.root.visible = false;
-        level.root.visible = true;
+        releaseStoryWorld();
+        lv.root.visible = true;
         restoreGameplayAtmosphere();
         const targetInv = player.gravDir > 0 ? 1 : 0;
         invertedMoodBlend += (targetInv - invertedMoodBlend) * Math.min(1, dt * 4.0);
@@ -934,7 +1123,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           player,
           mergedInput,
           camYaw,
-          level.colliders,
+          lv.colliders,
           dt,
           () => sound.playLand(),
           () => sound.playJump(),
@@ -960,7 +1149,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         // Memory Orbs
-        for (const orb of level.orbs) {
+        for (const orb of lv.orbs) {
           if (orb.collected) continue;
           const dist = Math.hypot(
             player.pos.x - orb.pos[0],
@@ -978,7 +1167,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Interactable lookup
         let bestDist = Infinity;
-        for (const it of level.interactables) {
+        for (const it of lv.interactables) {
           if (it.requiredGrav && it.requiredGrav !== "any" && it.requiredGrav !== player.gravDir) continue;
           const charMidY = player.pos.y + (player.gravDir < 0 ? 0.8 : -0.8);
           const d = Math.hypot(player.pos.x - it.pos[0], charMidY - it.pos[1], player.pos.z - it.pos[2]);
@@ -1036,14 +1225,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           desiredCamLook.z + Math.cos(camYaw) * horiz,
         );
 
-        // Raycast ONLY against solid terrain/stone slabs (never foliage or flowers!)
+        // O(N) Ray-AABB collision against solid terrain colliders (zero triangle raycast overhead!)
         rayDir.copy(desiredCamPos).sub(desiredCamLook);
         const fullDist = rayDir.length() || 1;
         rayDir.divideScalar(fullDist);
-        raycaster.set(desiredCamLook, rayDir);
-        const hits = raycaster.intersectObjects(level.camBlockers, false);
-        if (hits.length > 0 && hits[0].distance < fullDist - 0.35 && hits[0].distance > 1.5) {
-          desiredCamPos.copy(desiredCamLook).addScaledVector(rayDir, hits[0].distance - 0.35);
+        const hitDist = raycastCameraColliders(desiredCamLook, rayDir, fullDist, lv.colliders);
+        if (hitDist !== null && hitDist < fullDist - 0.35 && hitDist > 1.5) {
+          desiredCamPos.copy(desiredCamLook).addScaledVector(rayDir, hitDist - 0.35);
         }
 
         camPos.lerp(desiredCamPos, Math.min(1, 9.5 * dt));
@@ -1118,7 +1306,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       );
       sky.position.copy(camera.position);
 
-      level.update(totalTime, player.gravDir, pulseAge, curPhase === "cutscene" ? cutsceneT : 0, openingAnomaly);
+      lv.update(totalTime, player.gravDir, pulseAge, curPhase === "cutscene" ? cutsceneT : 0, openingAnomaly);
 
       // Practical accent glow on Hero when close to the Glowing Blue Flower or Ancient Tower!
       if (curPhase !== "opening" || openingT >= 66.0) {
@@ -1167,18 +1355,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       postPipeline.render(scene, camera, { preset: activePreset, focusDist, dofScale });
 
       hudTimer += dt;
-      if (hudTimer >= 0.066 || isSoftwareGl) {
+      if (hudTimer >= 0.1 || isSoftwareGl) {
         hudTimer = 0;
         const { objective, hint } = getObjective();
-        onHudUpdateRef.current({
+        const nextHud: HudSnapshot = {
           activeLevel: 1,
           phase: curPhase,
           objective,
           hint,
           nearbyInteractable: nearbyInter,
           gravDir: player.gravDir,
-          orbsCollected: level.orbs.filter((o) => o.collected).length,
-          orbsTotal: level.orbs.length,
+          orbsCollected: lv.orbs.filter((o) => o.collected).length,
+          orbsTotal: lv.orbs.length,
           checkpointToast: toastText,
           cutsceneSubtitle: subtitle,
           cutsceneProgress:
@@ -1192,7 +1380,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           gravityFlips,
           fps: measuredFps,
           level2: null,
-        });
+        };
+        if (hasHudChanged(lastHudSent, nextHud)) {
+          lastHudSent = nextHud;
+          onHudUpdateRef.current(nextHud);
+        }
       }
 
       scheduleNext();
@@ -1210,12 +1402,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onWindowBlur);
       dom.removeEventListener("mousedown", onMouseDown);
+      dom.removeEventListener("webglcontextlost", onContextLost);
+      dom.removeEventListener("webglcontextrestored", onContextRestored);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
       hero.dispose();
       shadowWatcher.dispose();
-      storyWorld.dispose();
-      level2Ctrl?.dispose();
+      releaseStoryWorld();
+      releaseLevel1();
+      releaseLevel2();
       postPipeline.dispose();
       envRT.dispose();
       renderer.dispose();

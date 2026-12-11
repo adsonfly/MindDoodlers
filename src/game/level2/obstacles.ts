@@ -508,6 +508,26 @@ export interface ObstacleCheckResult {
   mudSlow: boolean;
 }
 
+export const SLIDE_DUCK_TAP_DURATION = 0.85;
+export const SLIDE_DUCK_HOLD_REFRESH = 0.35;
+export const GRAVITY_PULSE_COOLDOWN = 1.8;
+export const GRAVITY_PULSE_DURATION = 0.65;
+
+const PULSE_BREAKABLE_TYPES = new Set<ObstacleConfig["type"]>([
+  "crystal_barrier",
+  "central_rock",
+  "staggered_stones",
+  "hanging_web",
+  "falling_soil",
+  "crystal_cluster",
+  "rolling_boulder",
+  "collapsing_ceiling",
+]);
+
+export function isObstaclePulseBreakable(type: ObstacleConfig["type"]): boolean {
+  return PULSE_BREAKABLE_TYPES.has(type);
+}
+
 /**
  * Evaluate fair collision between sliding player and a single obstacle encounter.
  * Returns { hit, shatteredBarrier, mudSlow }.
@@ -518,17 +538,26 @@ export function evaluateObstacleInteraction(
   timeSec: number,
   alreadyShattered: boolean,
 ): ObstacleCheckResult {
+  if (alreadyShattered) {
+    return { hit: false, shatteredBarrier: false, mudSlow: false };
+  }
+
   const dz = player.distance - obs.distance;
-  // Special crystal barrier check: Gravity Pulse shatters it up to 9m before impact!
+
+  // Crystal barrier check: Gravity Pulse shatters it cleanly anywhere up to 26m ahead (matches warning prompt!)
   if (obs.type === "crystal_barrier") {
-    if (alreadyShattered) return { hit: false, shatteredBarrier: false, mudSlow: false };
-    if (player.pulseActive && dz > -10.5 && dz < 2.0) {
+    if (player.pulseActive && dz > -26.0 && dz < 2.5) {
       return { hit: false, shatteredBarrier: true, mudSlow: false };
     }
     if (Math.abs(dz) < 1.15) {
       return { hit: true, shatteredBarrier: false, mudSlow: false };
     }
     return { hit: false, shatteredBarrier: false, mudSlow: false };
+  }
+
+  // Forward-surging Gravity Pulse wave can also shatter breakable debris/rocks/webs up to 15m ahead!
+  if (player.pulseActive && PULSE_BREAKABLE_TYPES.has(obs.type) && dz > -15.0 && dz < 2.0) {
+    return { hit: false, shatteredBarrier: true, mudSlow: false };
   }
 
   // Trigger window along tunnel axis
@@ -711,3 +740,10 @@ export function evaluateThiefOnTunnel(thiefDist: number, timeSec: number): Thief
 
   return { lateralX: targetLaneX, jumpY, ducking, anim };
 }
+
+/** Distance-culling window along the 560m tunnel so mobile GPUs only render & animate nearby ribs and obstacles. */
+export function isTunnelSegmentVisible(segmentDist: number, playerDist: number): boolean {
+  const rel = segmentDist - playerDist;
+  return rel >= -18 && rel <= 112;
+}
+

@@ -13,7 +13,9 @@ import {
   STYLE_PRESETS,
   STYLE_UNIFORMS,
   blendStylePresets,
+  disposeObject3D,
   markNoInk,
+  raycastCameraColliders,
   type StylePreset,
 } from "../../engine/style_core";
 import type { BodyMode } from "../../engine/toon";
@@ -28,9 +30,10 @@ import {
   restartSameLevelWithoutAd,
   setPersistedCurrentLevel,
 } from "../progressStorage";
-import type { HudSnapshot, InputState, PlayerState } from "../types";
+import type { BoxCollider, HudSnapshot, InputState, PlayerState } from "../types";
 import { buildBunkerWorld, type BunkerWorldBuild } from "./bunkerWorld";
 import {
+  applyGravityPulseToThief,
   applyPlayerHitToBoss,
   applyPlayerHitToThief,
   createBossState,
@@ -47,8 +50,12 @@ import {
 } from "./combatLogic";
 import {
   CHASE_CHECKPOINT_DISTANCES,
+  GRAVITY_PULSE_COOLDOWN,
+  GRAVITY_PULSE_DURATION,
   LANE_WIDTH,
   LEVEL2_OBSTACLES,
+  SLIDE_DUCK_HOLD_REFRESH,
+  SLIDE_DUCK_TAP_DURATION,
   TUNNEL_HALF_WIDTH,
   TUNNEL_LENGTH,
   ZONE_LABELS,
@@ -72,15 +79,45 @@ export interface Level2FrameOutput {
 
 export class Level02Controller {
   readonly root = new THREE.Group();
-  private town: TownWorldBuild;
-  private tunnel: TunnelWorldBuild;
-  private bunker: BunkerWorldBuild;
+  private _town: TownWorldBuild | null = null;
+  private _tunnel: TunnelWorldBuild | null = null;
+  private _bunker: BunkerWorldBuild | null = null;
   private hero: GameDoodleActor;
   private thief: GameDoodleActor;
 
+  private get town(): TownWorldBuild {
+    if (!this._town) {
+      this._town = buildTownWorld();
+      this._town.root.visible = false;
+      this.root.add(this._town.root);
+    }
+    return this._town;
+  }
+
+  private get tunnel(): TunnelWorldBuild {
+    if (!this._tunnel) {
+      this._tunnel = buildTunnelWorld();
+      this._tunnel.root.visible = false;
+      this.root.add(this._tunnel.root);
+    }
+    return this._tunnel;
+  }
+
+  private get bunker(): BunkerWorldBuild {
+    if (!this._bunker) {
+      this._bunker = buildBunkerWorld();
+      this._bunker.root.visible = false;
+      this.root.add(this._bunker.root);
+    }
+    return this._bunker;
+  }
+
   // Player carry core & gravity pulse visual VFX
   private heldCoreMesh: THREE.Group;
-  private pulseRingMesh: THREE.Mesh;
+  private pulseWaveGroup: THREE.Group;
+  private pulseOuterMat: THREE.MeshBasicMaterial;
+  private pulseInnerMat: THREE.MeshBasicMaterial;
+  private pulseDiscMat: THREE.MeshBasicMaterial;
   private attackArcMesh: THREE.Mesh;
 
   private state: Level2State = "LEVEL2_INTRO";
@@ -121,7 +158,6 @@ export class Level02Controller {
   private camBank = 0;
   private desiredCamPos = new THREE.Vector3();
   private desiredCamLook = new THREE.Vector3();
-  private raycaster = new THREE.Raycaster();
   private rayDir = new THREE.Vector3();
 
   // Town Chase state
@@ -144,6 +180,8 @@ export class Level02Controller {
   private slideJumpY = 0;
   private slideJumpVel = 0;
   private slideDuckTimer = 0;
+  private heroDuckVisual = 0;
+  private pulseStartDist = 0;
   private slideMudTimer = 0;
   private slideThiefDist = 11.5;
   private shatteredObsIds = new Set<string>();
@@ -168,13 +206,8 @@ export class Level02Controller {
 
   constructor() {
     this.save = loadLevel2Save();
-    this.town = buildTownWorld();
-    this.tunnel = buildTunnelWorld();
-    this.bunker = buildBunkerWorld();
-
-    this.tunnel.root.visible = false;
-    this.bunker.root.visible = false;
-    this.root.add(this.town.root, this.tunnel.root, this.bunker.root);
+    // Sub-worlds (Town, Tunnel, Bunker) are built lazily on demand via setActiveWorld()
+    // so mobile devices never hold all 3 heavy 3D worlds in GPU memory at once!
 
     this.hero = new GameDoodleActor(HERO_OUTFIT, { scale: 1.0, seed: 7 });
     this.thief = new GameDoodleActor(THIEF_OUTFIT, { scale: 1.02, seed: 23 });
@@ -207,15 +240,36 @@ export class Level02Controller {
     markNoInk(this.heldCoreMesh);
     this.root.add(this.heldCoreMesh);
 
-    // Gravity Pulse Expanding Cyan Shockwave Ring
-    this.pulseRingMesh = new THREE.Mesh(
-      new THREE.TorusGeometry(1.0, 0.1, 8, 28),
-      new THREE.MeshBasicMaterial({ color: "#38bdf8", transparent: true, opacity: 0.85, depthWrite: false }),
-    );
-    this.pulseRingMesh.rotation.x = Math.PI / 2;
-    this.pulseRingMesh.visible = false;
-    markNoInk(this.pulseRingMesh);
-    this.root.add(this.pulseRingMesh);
+    // Gravity Pulse Multi-Layer Expanding Cyan Shockwave VFX (unmistakable in Tunnel & Bunker!)
+    this.pulseWaveGroup = new THREE.Group();
+    this.pulseOuterMat = new THREE.MeshBasicMaterial({
+      color: "#22d3ee",
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.pulseInnerMat = new THREE.MeshBasicMaterial({
+      color: "#e0f2fe",
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.pulseDiscMat = new THREE.MeshBasicMaterial({
+      color: "#38bdf8",
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.14, 10, 32), this.pulseOuterMat);
+    const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.075, 8, 28), this.pulseInnerMat);
+    const energyDisc = new THREE.Mesh(new THREE.CircleGeometry(0.96, 28), this.pulseDiscMat);
+    this.pulseWaveGroup.add(outerRing, innerRing, energyDisc);
+    this.pulseWaveGroup.visible = false;
+    markNoInk(this.pulseWaveGroup);
+    this.root.add(this.pulseWaveGroup);
 
     // Melee Attack Slash Arc
     this.attackArcMesh = new THREE.Mesh(
@@ -266,10 +320,35 @@ export class Level02Controller {
     persistLevel2Save(this.save);
   }
 
+  private releaseWorld(world: "town" | "tunnel" | "bunker"): void {
+    if (world === "town" && this._town) {
+      this.root.remove(this._town.root);
+      this._town.dispose();
+      this._town = null;
+    } else if (world === "tunnel" && this._tunnel) {
+      this.root.remove(this._tunnel.root);
+      this._tunnel.dispose();
+      this._tunnel = null;
+    } else if (world === "bunker" && this._bunker) {
+      this.root.remove(this._bunker.root);
+      this._bunker.dispose();
+      this._bunker = null;
+    }
+  }
+
   private setActiveWorld(world: "town" | "tunnel" | "bunker"): void {
-    this.town.root.visible = world === "town";
-    this.tunnel.root.visible = world === "tunnel";
-    this.bunker.root.visible = world === "bunker";
+    // Free inactive sub-worlds so only ONE heavy Level 2 world stays resident in mobile VRAM
+    if (world !== "town") this.releaseWorld("town");
+    if (world !== "tunnel") this.releaseWorld("tunnel");
+    if (world !== "bunker") this.releaseWorld("bunker");
+
+    if (world === "town") {
+      this.town.root.visible = true;
+    } else if (world === "tunnel") {
+      this.tunnel.root.visible = true;
+    } else {
+      this.bunker.root.visible = true;
+    }
   }
 
   /** Start fresh from Level 2 Opening Intro (exiting the Ancient Tower into Town). */
@@ -319,6 +398,8 @@ export class Level02Controller {
     this.shakeTrauma = 0;
     this.attackVisualTimer = 0;
     this.gravityPulseActiveTimer = 0;
+    this.slideDuckTimer = 0;
+    this.heroDuckVisual = 0;
     this.heldCoreOverride = null;
     this.outOfHearts = false;
     this.outReason = null;
@@ -591,15 +672,25 @@ export class Level02Controller {
 
   private triggerGravityPulse(): void {
     if (this.gravityPulseCooldown > 0) return;
-    this.gravityPulseCooldown = 2.6;
-    this.gravityPulseActiveTimer = 0.55;
+    this.gravityPulseCooldown = GRAVITY_PULSE_COOLDOWN;
+    this.gravityPulseActiveTimer = GRAVITY_PULSE_DURATION;
+    this.pulseStartDist = this.slideDist;
     sound.playGravityPulse();
-    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.32);
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.36);
 
     if (this.state === "BOSS_COMBAT") {
+      // Clear any falling ceiling stones near the player!
+      let clearedStones = 0;
+      for (const st of this.bunker.fallingStones) {
+        if (st.active && Math.hypot(this.player.pos.x - st.x, this.player.pos.z - st.z) < 7.5) {
+          st.active = false;
+          clearedStones++;
+        }
+      }
+
       // Check if near either Gravity Device OR trigger contextual counterattack when Boss is central!
       const nearDevice = this.bunker.gravityDevicePositions.some(
-        (p) => Math.hypot(this.player.pos.x - p.x, this.player.pos.z - p.z) < 4.8,
+        (p) => Math.hypot(this.player.pos.x - p.x, this.player.pos.z - p.z) < 5.2,
       );
       if ((nearDevice || isBossInCentralArena(this.boss)) && triggerGravityDeviceOnBoss(this.boss)) {
         this.gravityBeamAge = 0;
@@ -607,25 +698,43 @@ export class Level02Controller {
         this.shakeTrauma = 0.55;
         this.showToast("Gravity Device Activated! Strike the Core!", 2.2);
       } else {
-        // Still deals a short-range kinetic burst if near the Boss
+        // Wide 7.2m kinetic shockwave hit against the Boss!
         const hit = applyPlayerHitToBoss(this.boss, this.player.pos, true);
         if (hit.dealt > 0) {
-          this.hitstopTimer = 0.045;
+          this.hitstopTimer = 0.05;
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
+          this.showToast(
+            hit.weakPoint ? `Gravity Pulse Weak Point! -${hit.dealt}` : `Gravity Pulse Shockwave! -${hit.dealt}`,
+            1.4,
+          );
           if (hit.defeated) {
             sound.playVictory();
+            this.showToast("The Burrow Guardian Defeated!", 2.5);
             this.enterState("CORE_RECOVERY");
           }
+        } else if (clearedStones > 0) {
+          this.showToast("Gravity Pulse Shattered Falling Stones!", 1.4);
+        } else {
+          this.showToast("Gravity Pulse! Lure Guardian to Center!", 1.5);
         }
       }
     } else if (this.state === "THIEF_COMBAT") {
-      const landed = applyPlayerHitToThief(this.thiefCombat, this.player.pos);
-      if (landed) {
-        this.hitstopTimer = 0.05;
+      const res = applyGravityPulseToThief(this.thiefCombat, this.player.pos);
+      if (res.hit) {
+        this.hitstopTimer = 0.055;
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
         sound.playAttack();
-        if (this.thiefCombat.action === "defeated") {
+        if (res.defeated) {
+          this.showToast("Thief Defeated!", 1.8);
           this.enterState("BOSS_INTRO");
+        } else {
+          this.showToast("Gravity Pulse! Thief Staggered!", 1.5);
         }
+      } else {
+        this.showToast("Gravity Pulse! Move closer to stagger Thief!", 1.4);
       }
+    } else if (this.state === "SLIDE_CHASE") {
+      this.showToast("Gravity Pulse Wave!", 0.9);
     }
   }
 
@@ -855,7 +964,7 @@ export class Level02Controller {
       }
       heroMode = !this.player.grounded ? "shock" : this.player.speedRatio > 0.12 ? "walk" : "stand";
       heroTilt = this.player.speedRatio * 6;
-      this.updateThirdPersonCam(simDt, this.town.camBlockers, 5.8, 1.35);
+      this.updateThirdPersonCam(simDt, this.town.colliders, 5.8, 1.35);
 
       const dCore = Math.hypot(
         this.player.pos.x - this.town.coreMachinePos.x,
@@ -1013,7 +1122,7 @@ export class Level02Controller {
       }
       heroMode = !this.player.grounded ? "shock" : this.player.speedRatio > 0.12 ? "walk" : "stand";
       heroTilt = this.player.speedRatio * 6.5;
-      this.updateThirdPersonCam(simDt, this.town.camBlockers, 5.8, 1.35);
+      this.updateThirdPersonCam(simDt, this.town.colliders, 5.8, 1.35);
 
       // Scripted Thief Pursuit AI: runs to well -> waits on rim -> JUMPS INTO HOLE when player closes within 11.5m!
       const waypoints = this.town.chaseWaypoints;
@@ -1234,14 +1343,28 @@ export class Level02Controller {
         }
       }
 
-      // Duck (hold S/Down/Duck button or tap for 0.7s slide crouch)
+      // Duck: tap DUCK / S / Down / C for a full 0.85s slide-crouch, or hold to stay crouched!
+      const wasDucking = this.slideDuckTimer > 0.05;
+      if (input.duckPressed) {
+        this.slideDuckTimer = Math.max(this.slideDuckTimer, SLIDE_DUCK_TAP_DURATION);
+        if (this.slideJumpY > 0.05) {
+          this.slideJumpVel = Math.min(this.slideJumpVel, -22.0);
+        }
+        if (!wasDucking) {
+          sound.playDodge();
+        }
+      }
       if (input.duckHeld || input.moveY < -0.5) {
-        this.slideDuckTimer = Math.max(this.slideDuckTimer, 0.22);
+        this.slideDuckTimer = Math.max(this.slideDuckTimer, SLIDE_DUCK_HOLD_REFRESH);
+        if (this.slideJumpY > 0.05) {
+          this.slideJumpVel = Math.min(this.slideJumpVel, -20.0);
+        }
       }
       if (this.slideDuckTimer > 0) {
         this.slideDuckTimer = Math.max(0, this.slideDuckTimer - simDt);
       }
-      const isDucking = this.slideDuckTimer > 0 && this.slideJumpY <= 0.05;
+      const isDucking = this.slideDuckTimer > 0 && this.slideJumpY <= 0.12;
+      this.heroDuckVisual += ((isDucking ? 1 : 0) - this.heroDuckVisual) * Math.min(1, simDt * 18.0 + (isDucking && this.heroDuckVisual < 0.2 ? 0.45 : 0));
 
       // Checkpoint advancement (CP2 after Obs 6, CP3 after Obs 12, CP4 after Obs 18)
       const newCp = getCheckpointForDistance(this.slideDist);
@@ -1262,8 +1385,8 @@ export class Level02Controller {
 
       for (const obs of LEVEL2_OBSTACLES) {
         const ahead = obs.distance - this.slideDist;
-        if (ahead > 0 && ahead < obs.warningSeconds * this.slideSpeed) {
-          if (obs.type === "crystal_barrier" && !this.shatteredObsIds.has(obs.id)) {
+        if (!this.shatteredObsIds.has(obs.id) && ahead > 0 && ahead < obs.warningSeconds * this.slideSpeed) {
+          if (obs.type === "crystal_barrier") {
             this.alertPrompt = "CRYSTAL BARRIER — USE GRAVITY PULSE!";
             gravityPulseRecommended = true;
           } else if (obs.avoidance.includes("duck") && !obs.avoidance.includes("left") && !obs.avoidance.includes("right")) {
@@ -1275,9 +1398,13 @@ export class Level02Controller {
         const res = evaluateObstacleInteraction(obs, playerSlidePose, totalTime, this.shatteredObsIds.has(obs.id));
         if (res.shatteredBarrier) {
           this.shatteredObsIds.add(obs.id);
-          this.hitstopTimer = 0.06;
-          this.shakeTrauma = 0.45;
-          this.showToast("Crystal Barrier Shattered!", 1.5);
+          this.hitstopTimer = obs.type === "crystal_barrier" ? 0.06 : 0.035;
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + (obs.type === "crystal_barrier" ? 0.45 : 0.25));
+          sound.playAttack();
+          this.showToast(
+            obs.type === "crystal_barrier" ? "Crystal Barrier Shattered!" : `Gravity Pulse Cleared ${obs.name}!`,
+            1.5,
+          );
         }
         if (res.mudSlow) {
           this.slideMudTimer = 0.45;
@@ -1298,10 +1425,11 @@ export class Level02Controller {
       );
       this.player.yaw = Math.atan2(pFrame.forward[0], pFrame.forward[2]);
       this.player.grounded = this.slideJumpY <= 0.05;
-      heroMode = this.slideJumpY > 0.15 ? "shock" : "walk";
-      heroSquash = isDucking ? -0.42 : 0;
+      heroMode = this.slideJumpY > 0.15 ? "shock" : isDucking ? "crouch" : "walk";
+      heroSquash = isDucking ? 0.16 : 0;
       heroTilt = steer * 11;
       heroExpr = isDucking ? "scowl" : "determined";
+      this.hero.group.scale.set(1 + this.heroDuckVisual * 0.16, 1 - this.heroDuckVisual * 0.34, 1);
 
       // Deterministic Thief ahead on the spline (closes gap near Obs 23 stumble!)
       const targetLead = this.slideDist > 518 ? 7.5 : 13.5;
@@ -1314,9 +1442,10 @@ export class Level02Controller {
         tFrame.pos[2] + tFrame.right[2] * tPose.lateralX + tFrame.up[2] * tPose.jumpY,
       );
       this.thiefYaw = Math.atan2(tFrame.forward[0], tFrame.forward[2]);
-      thiefMode = tPose.anim === "jumping_obstacle" ? "shock" : tPose.anim === "looking_backward" ? "point" : "walk";
-      thiefSquash = tPose.ducking ? -0.42 : 0;
+      thiefMode = tPose.anim === "jumping_obstacle" ? "shock" : tPose.ducking ? "crouch" : tPose.anim === "looking_backward" ? "point" : "walk";
+      thiefSquash = tPose.ducking ? 0.16 : 0;
       thiefTilt = tPose.anim === "sliding_left" ? -10 : tPose.anim === "sliding_right" ? 10 : 0;
+      this.thief.group.scale.set(tPose.ducking ? 1.12 : 1.0, tPose.ducking ? 0.72 : 1.0, 1.0);
 
       // Predictive Chase Camera: elevated, follows tunnel curvature with smooth banking & high-speed FOV!
       const lookFrame = sampleTunnelFrame(this.slideDist + 12.5);
@@ -1544,7 +1673,7 @@ export class Level02Controller {
 
       this.stepArenaPlayer(simDt, input);
       heroMode = this.player.speedRatio > 0.1 ? "walk" : "stand";
-      this.updateThirdPersonCam(simDt, this.bunker.camBlockers, 6.2, 1.4);
+      this.updateThirdPersonCam(simDt, this.bunker.colliders, 6.2, 1.4);
 
       if (!this.hasCore) {
         const dCore = Math.hypot(
@@ -1649,8 +1778,8 @@ export class Level02Controller {
     }
 
     // ---- Update Active World Animations ----
-    if (this.town.root.visible) {
-      this.town.update(totalTime, camera.position, {
+    if (this._town?.root.visible) {
+      this._town.update(totalTime, camera.position, {
         corePresent: this.coreInMachine,
         wellOpen: this.wellOpen,
         wellHatchSnap: this.state === "HOLE_JUMP",
@@ -1661,8 +1790,8 @@ export class Level02Controller {
           this.state === "TOWN_CHASE" && (this.thiefWellStage === "diving" || this.thiefWellStage === "gone"),
       });
     }
-    if (this.bunker.root.visible) {
-      this.bunker.update(totalTime, simDt, {
+    if (this._bunker?.root.visible) {
+      this._bunker.update(totalTime, simDt, {
         alarmRed: bunkerAlarm,
         bossGateOpen,
         bossVisible,
@@ -1761,15 +1890,37 @@ export class Level02Controller {
       this.heldCoreMesh.visible = false;
     }
 
-    // Gravity Pulse Shockwave Ring VFX
+    // Gravity Pulse Shockwave VFX (Forward Tunnel Blast in SLIDE_CHASE, Wide Radial Ring in Combat!)
     if (this.gravityPulseActiveTimer > 0) {
-      this.pulseRingMesh.visible = true;
-      const k = 1 - this.gravityPulseActiveTimer / 0.55;
-      this.pulseRingMesh.position.set(this.player.pos.x, this.player.pos.y + 0.8, this.player.pos.z);
-      this.pulseRingMesh.scale.setScalar(0.8 + k * 4.5);
-      (this.pulseRingMesh.material as THREE.MeshBasicMaterial).opacity = (1 - k) * 0.9;
+      this.pulseWaveGroup.visible = true;
+      const k = 1 - this.gravityPulseActiveTimer / GRAVITY_PULSE_DURATION;
+      const fade = Math.max(0, 1 - k * 0.88);
+      this.pulseOuterMat.opacity = fade * 0.96;
+      this.pulseInnerMat.opacity = fade * 0.96;
+      this.pulseDiscMat.opacity = fade * 0.34;
+      if (this.state === "SLIDE_CHASE") {
+        // Surge boldly down the curved tunnel bore perpendicular to the track!
+        const waveDist = Math.min(TUNNEL_LENGTH - 1, Math.max(this.slideDist + 1.2, this.pulseStartDist + 1.5 + k * 25.0));
+        const wFrame = sampleTunnelFrame(waveDist);
+        const wAhead = sampleTunnelFrame(Math.min(TUNNEL_LENGTH, waveDist + 1.5));
+        this.pulseWaveGroup.position.set(
+          wFrame.pos[0] + wFrame.up[0] * 1.45,
+          wFrame.pos[1] + wFrame.up[1] * 1.45,
+          wFrame.pos[2] + wFrame.up[2] * 1.45,
+        );
+        this.pulseWaveGroup.lookAt(
+          wAhead.pos[0] + wAhead.up[0] * 1.45,
+          wAhead.pos[1] + wAhead.up[1] * 1.45,
+          wAhead.pos[2] + wAhead.up[2] * 1.45,
+        );
+        this.pulseWaveGroup.scale.setScalar(1.0 + k * 2.5);
+      } else {
+        this.pulseWaveGroup.position.set(this.player.pos.x, this.player.pos.y + 0.9, this.player.pos.z);
+        this.pulseWaveGroup.rotation.set(Math.PI / 2, 0, 0);
+        this.pulseWaveGroup.scale.setScalar(0.95 + k * 6.0);
+      }
     } else {
-      this.pulseRingMesh.visible = false;
+      this.pulseWaveGroup.visible = false;
     }
 
     // Melee Attack Arc VFX
@@ -1800,7 +1951,9 @@ export class Level02Controller {
       enemyMaxHp,
       enemyPhase,
       enemyStaggered,
-      gravityPulseCooldown: Math.min(1, this.gravityPulseCooldown / 2.6),
+      gravityPulseCooldown: Math.min(1, this.gravityPulseCooldown / GRAVITY_PULSE_COOLDOWN),
+      gravityPulseCooldownSec: Math.max(0, this.gravityPulseCooldown),
+      gravityPulseActive: this.gravityPulseActiveTimer > 0,
       gravityPulseRecommended,
       dodgeCooldown: Math.min(1, this.dodgeCooldown / 0.85),
       attackCooldown: Math.min(1, this.attackCooldown / 0.42),
@@ -1895,7 +2048,7 @@ export class Level02Controller {
     }
   }
 
-  private updateThirdPersonCam(dt: number, blockers: THREE.Object3D[], dist: number, focusYOff: number): void {
+  private updateThirdPersonCam(dt: number, colliders: ReadonlyArray<BoxCollider>, dist: number, focusYOff: number): void {
     this.desiredCamLook.set(this.player.pos.x, this.player.pos.y + focusYOff, this.player.pos.z);
     const horiz = Math.cos(this.camPitch) * dist;
     this.desiredCamPos.set(
@@ -1906,10 +2059,9 @@ export class Level02Controller {
     this.rayDir.copy(this.desiredCamPos).sub(this.desiredCamLook);
     const fullDist = this.rayDir.length() || 1;
     this.rayDir.divideScalar(fullDist);
-    this.raycaster.set(this.desiredCamLook, this.rayDir);
-    const hits = this.raycaster.intersectObjects(blockers, true);
-    if (hits.length > 0 && hits[0].distance < fullDist - 0.35 && hits[0].distance > 1.8) {
-      this.desiredCamPos.copy(this.desiredCamLook).addScaledVector(this.rayDir, hits[0].distance - 0.35);
+    const hitDist = raycastCameraColliders(this.desiredCamLook, this.rayDir, fullDist, colliders);
+    if (hitDist !== null && hitDist < fullDist - 0.35 && hitDist > 1.8) {
+      this.desiredCamPos.copy(this.desiredCamLook).addScaledVector(this.rayDir, hitDist - 0.35);
     }
     this.camPos.lerp(this.desiredCamPos, Math.min(1, 9.5 * dt));
     this.camLook.lerp(this.desiredCamLook, Math.min(1, 12.0 * dt));
@@ -1942,8 +2094,11 @@ export class Level02Controller {
   }
 
   dispose(): void {
-    this.town.dispose();
+    this.releaseWorld("town");
+    this.releaseWorld("tunnel");
+    this.releaseWorld("bunker");
     this.hero.dispose();
     this.thief.dispose();
+    disposeObject3D(this.root);
   }
 }

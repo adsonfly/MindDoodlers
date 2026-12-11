@@ -151,3 +151,37 @@ export function restartSameLevelWithoutAd(activeLevel: ActiveLevel, storage?: St
     storage,
   );
 }
+
+export const GRAPHICS_QUALITY_KEY = "minddoodlers_graphics_quality_v1";
+
+export type StoredGraphicsQuality = "low" | "medium" | "high";
+
+/** Detect actual touch/mobile devices rather than narrow desktop preview panes. */
+export function detectRealMobile(): boolean {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) return true;
+  const coarse = Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+  return coarse && navigator.maxTouchPoints > 0;
+}
+
+/** Load preferred graphics quality; defaults phones to "low" (thermal-safe) and desktop/preview to "medium" (smooth direct-pass). */
+export function loadGraphicsQuality(isMobile: boolean, storage?: StorageLike): StoredGraphicsQuality {
+  try {
+    const store = resolveStorage(storage);
+    const raw = store?.getItem(GRAPHICS_QUALITY_KEY);
+    if (raw === "low" || raw === "medium" || raw === "high") return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  return isMobile ? "low" : "medium";
+}
+
+export function saveGraphicsQuality(quality: StoredGraphicsQuality, storage?: StorageLike): void {
+  try {
+    const store = resolveStorage(storage);
+    store?.setItem(GRAPHICS_QUALITY_KEY, quality);
+  } catch {
+    // Ignore storage errors
+  }
+}
+

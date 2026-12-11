@@ -3,11 +3,18 @@
  * Connects Level 1 and Level 2 — The Underground Pursuit with unified state & URL test hooks.
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import type { GraphicsQuality } from "../engine/style_core";
 import { initializeAdMob } from "./admob";
 import { AdMobReviveModal } from "./AdMobReviveModal";
 import { GameCanvas } from "./GameCanvas";
 import type { Level2State } from "./level2/types";
-import { loadPlayerProgress, setPersistedCurrentLevel } from "./progressStorage";
+import {
+  detectRealMobile,
+  loadGraphicsQuality,
+  loadPlayerProgress,
+  saveGraphicsQuality,
+  setPersistedCurrentLevel,
+} from "./progressStorage";
 import { TouchHud } from "./TouchHud";
 import type { ActiveLevel, GamePhase, HudSnapshot, InputState } from "./types";
 
@@ -45,9 +52,7 @@ export const App: React.FC = () => {
   const explicitLevel1Query = Boolean(initialStoryAt !== null || initialPlayAt || qs.get("level") === "1");
   const initialActiveLevel: ActiveLevel = bootLevel2 ? 2 : explicitLevel1Query ? 1 : savedProgress.currentLevel;
 
-  const isMobile =
-    typeof window !== "undefined" &&
-    (window.innerWidth < 1024 || "ontouchstart" in window || navigator.maxTouchPoints > 0);
+  const isMobile = detectRealMobile();
 
   const [activeLevel, setActiveLevel] = useState<ActiveLevel>(initialActiveLevel);
   const [savedLevel, setSavedLevel] = useState<ActiveLevel>(savedProgress.currentLevel);
@@ -63,7 +68,12 @@ export const App: React.FC = () => {
           : "title",
   );
   const [paused, setPaused] = useState(false);
-  const [fpsCap, setFpsCap] = useState<30 | 60>(isMobile ? 30 : 60);
+  const [fpsCap, setFpsCap] = useState<30 | 60>(60);
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() => {
+    const qParam = qs.get("quality");
+    if (qParam === "low" || qParam === "medium" || qParam === "high") return qParam;
+    return loadGraphicsQuality(isMobile);
+  });
   const [hud, setHud] = useState<HudSnapshot>({
     ...INITIAL_HUD,
     activeLevel: initialActiveLevel,
@@ -109,7 +119,8 @@ export const App: React.FC = () => {
             : "playing";
     document.body.dataset.state = bodyState;
     document.body.dataset.level = String(activeLevel);
-  }, [phase, paused, activeLevel, hud.level2?.outOfHearts]);
+    document.body.dataset.quality = graphicsQuality;
+  }, [phase, paused, activeLevel, hud.level2?.outOfHearts, graphicsQuality]);
 
   const handlePhaseChange = useCallback((next: GamePhase) => {
     setPhase(next);
@@ -133,7 +144,7 @@ export const App: React.FC = () => {
 
   const requestLandscape = () => {
     const docEl = document.documentElement;
-    if (docEl.requestFullscreen && window.innerWidth < 1024) {
+    if (docEl.requestFullscreen && isMobile) {
       docEl.requestFullscreen().catch(() => undefined);
     }
     const scr = window.screen as Screen & { orientation?: { lock?: (o: string) => Promise<void> } };
@@ -153,6 +164,7 @@ export const App: React.FC = () => {
         phase={phase}
         paused={paused}
         fpsCap={fpsCap}
+        graphicsQuality={graphicsQuality}
         touchInputRef={touchInputRef}
         resetSignal={resetSignal}
         startOpeningSignal={startOpeningSignal}
@@ -172,6 +184,7 @@ export const App: React.FC = () => {
         savedLevel={savedLevel}
         paused={paused}
         fpsCap={fpsCap}
+        graphicsQuality={graphicsQuality}
         touchInputRef={touchInputRef}
         onStartStory={() => {
           requestLandscape();
@@ -205,6 +218,13 @@ export const App: React.FC = () => {
         onRespawn={() => setRespawnSignal((s) => s + 1)}
         onTogglePause={() => setPaused((p) => !p)}
         onToggleFps={() => setFpsCap((c) => (c === 60 ? 30 : 60))}
+        onCycleGraphicsQuality={() =>
+          setGraphicsQuality((cur) => {
+            const next: GraphicsQuality = cur === "low" ? "medium" : cur === "medium" ? "high" : "low";
+            saveGraphicsQuality(next);
+            return next;
+          })
+        }
         onReturnTitle={() => {
           setPaused(false);
           setPhase("title");

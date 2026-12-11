@@ -376,6 +376,34 @@ export function texPuffyCloud(): THREE.CanvasTexture {
 }
 
 // =========================================================================
+// PER-WORLD SHARED MATERIAL POOL (prevents duplicate CanvasTextures & enables mesh batching)
+// =========================================================================
+
+export interface StylizedPool {
+  cottageWall?: THREE.MeshStandardMaterial;
+  roofTerracotta?: THREE.MeshStandardMaterial;
+  roofSlate?: THREE.MeshStandardMaterial;
+  cottageStone?: THREE.MeshStandardMaterial;
+  cottageDoor?: THREE.MeshStandardMaterial;
+  cottageBrass?: THREE.MeshStandardMaterial;
+  shutterSlate?: THREE.MeshStandardMaterial;
+  shutterGreen?: THREE.MeshStandardMaterial;
+  awningMats: Map<string, THREE.MeshStandardMaterial>;
+  treeBark?: THREE.MeshStandardMaterial;
+  leafMats: Map<string, THREE.MeshStandardMaterial>;
+  chestWood?: THREE.MeshStandardMaterial;
+  chestIron?: THREE.MeshStandardMaterial;
+  chestGold?: THREE.MeshStandardMaterial;
+}
+
+export function createStylizedPool(): StylizedPool {
+  return {
+    awningMats: new Map(),
+    leafMats: new Map(),
+  };
+}
+
+// =========================================================================
 // DETAILED REFERENCE 3D ARCHITECTURE & PROPS (`short12`, `short13`, `short19`)
 // =========================================================================
 
@@ -395,21 +423,73 @@ export function addReferenceCottage(
     awningColor?: string;
     winMat: THREE.Material;
     woodMat?: THREE.Material;
+    pool?: StylizedPool;
   },
 ): THREE.Group {
   const g = new THREE.Group();
   g.position.set(x, y, z);
   g.rotation.y = ry;
+  const pool = opts.pool;
 
-  const wallMat = pbrStd("#ffffff", { map: texTimberPlaster(), roughness: 0.85 });
-  const roofTex =
-    opts.roofColor === "slate"
-      ? texTerracottaRoof("#4272a3", "#325b85", "#192536", [3, 2])
-      : texTerracottaRoof("#cf5c40", "#b24730", "#2c1816", [3, 2]);
-  const roofMat = pbrStd("#ffffff", { map: roofTex, roughness: 0.78 });
+  const wallMat =
+    pool?.cottageWall ??
+    (() => {
+      const m = pbrStd("#ffffff", { map: texTimberPlaster(), roughness: 0.85 });
+      if (pool) pool.cottageWall = m;
+      return m;
+    })();
+
+  const isSlate = opts.roofColor === "slate";
+  const roofMat =
+    (isSlate ? pool?.roofSlate : pool?.roofTerracotta) ??
+    (() => {
+      const roofTex = isSlate
+        ? texTerracottaRoof("#4272a3", "#325b85", "#192536", [3, 2])
+        : texTerracottaRoof("#cf5c40", "#b24730", "#2c1816", [3, 2]);
+      const m = pbrStd("#ffffff", { map: roofTex, roughness: 0.78 });
+      if (pool) {
+        if (isSlate) pool.roofSlate = m;
+        else pool.roofTerracotta = m;
+      }
+      return m;
+    })();
+
   const trimMat = opts.woodMat ?? pbrStd("#6e4326", { roughness: 0.8 });
-  const stoneMat = pbrStd("#ffffff", { map: texAshlarStone("#dcd0be", "#c8baa6", "#584f48", 51, [2, 1]), roughness: 0.85 });
-  const shutterMat = pbrStd(opts.roofColor === "slate" ? "#3b6e8c" : "#3f7d58", { roughness: 0.8 });
+
+  const stoneMat =
+    pool?.cottageStone ??
+    (() => {
+      const m = pbrStd("#ffffff", { map: texAshlarStone("#dcd0be", "#c8baa6", "#584f48", 51, [2, 1]), roughness: 0.85 });
+      if (pool) pool.cottageStone = m;
+      return m;
+    })();
+
+  const shutterMat =
+    (isSlate ? pool?.shutterSlate : pool?.shutterGreen) ??
+    (() => {
+      const m = pbrStd(isSlate ? "#3b6e8c" : "#3f7d58", { roughness: 0.8 });
+      if (pool) {
+        if (isSlate) pool.shutterSlate = m;
+        else pool.shutterGreen = m;
+      }
+      return m;
+    })();
+
+  const doorMat =
+    pool?.cottageDoor ??
+    (() => {
+      const m = pbrStd("#8c5630", { roughness: 0.78 });
+      if (pool) pool.cottageDoor = m;
+      return m;
+    })();
+
+  const knobMat =
+    pool?.cottageBrass ??
+    (() => {
+      const m = pbrBrass("#f0c448", 0.28);
+      if (pool) pool.cottageBrass = m;
+      return m;
+    })();
 
   // Stone foundation plinth
   pbrBox(g, 3.6, 0.42, 3.2, stoneMat, 0, 0.21, 0, { radius: 0.04 });
@@ -444,20 +524,24 @@ export function addReferenceCottage(
 
   // Timber Door + Frame + Brass Knob
   pbrBox(g, 0.88, 1.52, 0.14, trimMat, 0, 1.15, 1.48, { radius: 0.03 });
-  pbrBox(g, 0.7, 1.38, 0.16, pbrStd("#8c5630", { roughness: 0.78 }), 0, 1.1, 1.49, { radius: 0.02 });
-  pbrBox(g, 0.09, 0.09, 0.09, pbrBrass("#f0c448", 0.28), 0.22, 1.08, 1.6, { radius: 0.02 });
+  pbrBox(g, 0.7, 1.38, 0.16, doorMat, 0, 1.1, 1.49, { radius: 0.02 });
+  pbrBox(g, 0.09, 0.09, 0.09, knobMat, 0.22, 1.08, 1.6, { radius: 0.02 });
 
   // Striped cloth awning above the door (`short13` street storefront charm)
-  const awningCol = opts.awningColor ?? (opts.roofColor === "slate" ? "#3b82f6" : "#d94f3d");
-  const awningTex = makeCanvasTex(256, 128, (ctx, aw, ah) => {
-    for (let i = 0; i < 8; i++) {
-      ctx.fillStyle = i % 2 === 0 ? awningCol : "#fbf5e8";
-      ctx.fillRect((i * aw) / 8, 0, aw / 8 + 1, ah);
-    }
-    ctx.fillStyle = "#241726";
-    ctx.fillRect(0, ah - 8, aw, 8);
-  });
-  const awningMat = pbrStd("#ffffff", { map: awningTex, roughness: 0.85 });
+  const awningCol = opts.awningColor ?? (isSlate ? "#3b82f6" : "#d94f3d");
+  let awningMat = pool?.awningMats.get(awningCol);
+  if (!awningMat) {
+    const awningTex = makeCanvasTex(256, 128, (ctx, aw, ah) => {
+      for (let i = 0; i < 8; i++) {
+        ctx.fillStyle = i % 2 === 0 ? awningCol : "#fbf5e8";
+        ctx.fillRect((i * aw) / 8, 0, aw / 8 + 1, ah);
+      }
+      ctx.fillStyle = "#241726";
+      ctx.fillRect(0, ah - 8, aw, 8);
+    });
+    awningMat = pbrStd("#ffffff", { map: awningTex, roughness: 0.85 });
+    pool?.awningMats.set(awningCol, awningMat);
+  }
   pbrBox(g, 1.38, 0.08, 0.76, awningMat, 0, 2.02, 1.78, { rx: 0.34, radius: 0.02 });
 
   // Two recessed framed windows with shutters & diagonal cross mullions
@@ -481,7 +565,7 @@ export function addStylizedTree(
   parent: THREE.Object3D,
   x: number,
   z: number,
-  opts: { height?: number; crownScale?: number; leafTop?: string; leafBot?: string; seed?: number } = {},
+  opts: { height?: number; crownScale?: number; leafTop?: string; leafBot?: string; seed?: number; pool?: StylizedPool } = {},
 ): THREE.Group {
   const {
     height = 4.8,
@@ -489,18 +573,35 @@ export function addStylizedTree(
     leafTop = "#64b338",
     leafBot = "#3e7d2b",
     seed = 11,
+    pool,
   } = opts;
   const g = new THREE.Group();
   g.position.set(x, 0, z);
 
-  const barkMat = pbrStd("#6e472b", { roughness: 0.9 });
-  const topLeafMat = pbrStd(leafTop, { roughness: 0.78 });
-  const botLeafMat = pbrStd(leafBot, { roughness: 0.84 });
+  const barkMat =
+    pool?.treeBark ??
+    (() => {
+      const m = pbrStd("#6e472b", { roughness: 0.9 });
+      if (pool) pool.treeBark = m;
+      return m;
+    })();
+
+  const getLeafMat = (hex: string, roughness: number) => {
+    const key = `${hex}_${roughness}`;
+    let m = pool?.leafMats.get(key);
+    if (!m) {
+      m = pbrStd(hex, { roughness });
+      pool?.leafMats.set(key, m);
+    }
+    return m;
+  };
+  const topLeafMat = getLeafMat(leafTop, 0.78);
+  const botLeafMat = getLeafMat(leafBot, 0.84);
 
   // Tapered trunk + flared base roots + forks
-  pbrCyl(g, 0.16, 0.3, height * 0.58, barkMat, 0, height * 0.29, 0, { seg: 9 });
-  pbrCyl(g, 0.08, 0.14, height * 0.34, barkMat, -0.42 * crownScale, height * 0.58, 0.12, { seg: 7, rz: 0.52 });
-  pbrCyl(g, 0.08, 0.14, height * 0.34, barkMat, 0.44 * crownScale, height * 0.6, -0.1, { seg: 7, rz: -0.48 });
+  pbrCyl(g, 0.16, 0.3, height * 0.58, barkMat, 0, height * 0.29, 0, { seg: 8 });
+  pbrCyl(g, 0.08, 0.14, height * 0.34, barkMat, -0.42 * crownScale, height * 0.58, 0.12, { seg: 6, rz: 0.52 });
+  pbrCyl(g, 0.08, 0.14, height * 0.34, barkMat, 0.44 * crownScale, height * 0.6, -0.1, { seg: 6, rz: -0.48 });
 
   // Layered lush stylized canopy lobes (flatter crisp icosahedra that pick up clean 3D ink silhouettes)
   const lobes: [number, number, number, number, boolean][] = [
@@ -534,15 +635,34 @@ export function addIronChest(
   z: number,
   ry = 0,
   scale = 1.0,
+  pool?: StylizedPool,
 ): THREE.Group {
   const g = new THREE.Group();
   g.position.set(x, y, z);
   g.rotation.y = ry;
   g.scale.setScalar(scale);
 
-  const wood = pbrStd("#ffffff", { map: texPaintedPlanks("#b8753c", "#a3632e", "#2b1710", 88, [1, 1]), roughness: 0.78 });
-  const iron = makePaintedMetalMat("#3e4656", 0.38);
-  const gold = makePaintedMetalMat("#f0c248", 0.25);
+  const wood =
+    pool?.chestWood ??
+    (() => {
+      const m = pbrStd("#ffffff", { map: texPaintedPlanks("#b8753c", "#a3632e", "#2b1710", 88, [1, 1]), roughness: 0.78 });
+      if (pool) pool.chestWood = m;
+      return m;
+    })();
+  const iron =
+    pool?.chestIron ??
+    (() => {
+      const m = makePaintedMetalMat("#3e4656", 0.38);
+      if (pool) pool.chestIron = m;
+      return m;
+    })();
+  const gold =
+    pool?.chestGold ??
+    (() => {
+      const m = makePaintedMetalMat("#f0c248", 0.25);
+      if (pool) pool.chestGold = m;
+      return m;
+    })();
 
   pbrBox(g, 0.98, 0.52, 0.62, wood, 0, 0.26, 0, { radius: 0.03 });
   // Clean beveled trunk lid (solid closed geometry for razor-sharp 3D InkPass silhouette)

@@ -13,12 +13,13 @@
  */
 import * as THREE from "three";
 import { makeCanvasTex, pbrBox, pbrBrass, pbrCyl, pbrStd } from "../../engine/pbr_kit";
-import { markNoInk } from "../../engine/style_core";
+import { disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../../engine/style_core";
 import {
   addIronChest,
   addPuffyCloudCluster,
   addReferenceCottage,
   addStylizedTree,
+  createStylizedPool,
   makePaintedMetalMat,
   texAshlarStone,
   texPaintedGrass,
@@ -26,7 +27,7 @@ import {
   texStylizedWater,
 } from "../../engine/stylized_kit";
 import { VILLAGER_BAKER, VILLAGER_MERCHANT, WORKER_BUCKET, WORKER_PIPE, type Outfit } from "../../engine/toon";
-import { GameDoodleActor } from "../character";
+import { GameDoodleActor, getActorNpcBudget } from "../character";
 import type { BoxCollider } from "../types";
 
 export interface TownWorldBuild {
@@ -130,6 +131,7 @@ export function buildTownWorld(): TownWorldBuild {
   const root = new THREE.Group();
   const colliders: BoxCollider[] = [];
   const camBlockers: THREE.Object3D[] = [];
+  const pool = createStylizedPool();
 
   const addBoxCol = (
     id: string,
@@ -365,6 +367,7 @@ export function buildTownWorld(): TownWorldBuild {
       awningColor: b.awning,
       winMat,
       woodMat: woodTrimMat,
+      pool,
     });
     cot.scale.setScalar(1.38);
     camBlockers.push(cot);
@@ -385,6 +388,9 @@ export function buildTownWorld(): TownWorldBuild {
 
   // ---- 7. Wooden Market Stalls, Fallen Market Cart (Chase Obstacle!), Barrels, Crates & Chests ----
   const plankMat = pbrStd("#ffffff", { map: texPaintedPlanks("#c9884a", "#b47439", "#2a1912", 42, [2, 2]), roughness: 0.8 });
+  const crateRedMat = pbrStd("#ef4444", { roughness: 0.72 });
+  const crateAmberMat = pbrStd("#f59e0b", { roughness: 0.72 });
+  const crateLimeMat = pbrStd("#84cc16", { roughness: 0.72 });
   const addMarketStall = (x: number, z: number, ry: number, stripeHex: string) => {
     const st = new THREE.Group();
     st.position.set(x, 0, z);
@@ -394,17 +400,22 @@ export function buildTownWorld(): TownWorldBuild {
       pbrBox(st, 0.14, 2.35, 0.14, woodTrimMat, px, 1.18, -0.52);
       pbrBox(st, 0.14, 2.15, 0.14, woodTrimMat, px, 1.08, 0.52);
     }
-    const canopyTex = makeCanvasTex(256, 128, (g, w, h) => {
-      for (let i = 0; i < 8; i++) {
-        g.fillStyle = i % 2 === 0 ? stripeHex : "#fff8eb";
-        g.fillRect((i * w) / 8, 0, w / 8 + 1, h);
-      }
-    });
-    pbrBox(st, 3.1, 0.12, 1.65, pbrStd("#ffffff", { map: canopyTex, roughness: 0.85 }), 0, 2.28, 0, { rx: 0.18, radius: 0.02 });
+    let canopyMat = pool.awningMats.get(`stall_${stripeHex}`);
+    if (!canopyMat) {
+      const canopyTex = makeCanvasTex(256, 128, (g, w, h) => {
+        for (let i = 0; i < 8; i++) {
+          g.fillStyle = i % 2 === 0 ? stripeHex : "#fff8eb";
+          g.fillRect((i * w) / 8, 0, w / 8 + 1, h);
+        }
+      });
+      canopyMat = pbrStd("#ffffff", { map: canopyTex, roughness: 0.85 });
+      pool.awningMats.set(`stall_${stripeHex}`, canopyMat);
+    }
+    pbrBox(st, 3.1, 0.12, 1.65, canopyMat, 0, 2.28, 0, { rx: 0.18, radius: 0.02 });
     // Colorful produce crates on counter
-    pbrBox(st, 0.65, 0.34, 0.55, pbrStd("#ef4444", { roughness: 0.72 }), -0.7, 1.12, 0.1, { radius: 0.06 });
-    pbrBox(st, 0.65, 0.34, 0.55, pbrStd("#f59e0b", { roughness: 0.72 }), 0.05, 1.12, 0.05, { radius: 0.06 });
-    pbrBox(st, 0.65, 0.34, 0.55, pbrStd("#84cc16", { roughness: 0.72 }), 0.8, 1.12, 0.1, { radius: 0.06 });
+    pbrBox(st, 0.65, 0.34, 0.55, crateRedMat, -0.7, 1.12, 0.1, { radius: 0.06 });
+    pbrBox(st, 0.65, 0.34, 0.55, crateAmberMat, 0.05, 1.12, 0.05, { radius: 0.06 });
+    pbrBox(st, 0.65, 0.34, 0.55, crateLimeMat, 0.8, 1.12, 0.1, { radius: 0.06 });
     root.add(st);
     addBoxCol(`stall_${x}_${z}`, x, 1.1, z, 2.6, 2.4, 1.4);
   };
@@ -427,9 +438,9 @@ export function buildTownWorld(): TownWorldBuild {
   addBoxCol("fallen_cart", 22.8, 0.41, -5.5, 2.9, 0.82, 1.2, "crate");
 
   // Decorative iron chests & barrels around shops
-  addIronChest(root, -7.2, 0, 21.8, 0.45, 0.95);
-  addIronChest(root, 7.6, 0, 20.6, -0.5, 0.95);
-  addIronChest(root, 27.0, 0, -10.5, -1.2, 0.95);
+  addIronChest(root, -7.2, 0, 21.8, 0.45, 0.95, pool);
+  addIronChest(root, 7.6, 0, 20.6, -0.5, 0.95, pool);
+  addIronChest(root, 27.0, 0, -10.5, -1.2, 0.95, pool);
   const barrelSpots: [number, number][] = [
     [-6.6, 18.2],
     [6.8, 17.5],
@@ -641,6 +652,7 @@ export function buildTownWorld(): TownWorldBuild {
       leafTop: idx % 3 === 0 ? "#6ec23c" : "#5aad34",
       leafBot: "#3b7828",
       seed: 13 + idx * 7,
+      pool,
     });
   });
 
@@ -680,10 +692,29 @@ export function buildTownWorld(): TownWorldBuild {
     { outfit: VILLAGER_KID, home: [4.8, 15.2], walkRadius: 1.4, seed: 73, scale: 0.78 },
   ];
   const townspeople = townspeopleSpecs.map((sp) => {
-    const actor = new GameDoodleActor(sp.outfit, { scale: sp.scale, seed: sp.seed });
+    const actor = new GameDoodleActor(sp.outfit, { scale: sp.scale, seed: sp.seed, isNpc: true });
     root.add(actor.group);
-    return { ...sp, actor, pos: new THREE.Vector3(sp.home[0], 0, sp.home[1]) };
+    return { ...sp, actor, pos: new THREE.Vector3(sp.home[0], 0, sp.home[1]), lastDrawTime: -10 };
   });
+
+  // Batch all static cottages, trees, stalls, barrels, fences, hills & architecture by material (~550 -> ~30 draw calls!)
+  mergeStaticMeshesByMaterial(root, [
+    coreMesh,
+    glassCyl,
+    ...shatterShards.map((s) => s.mesh),
+    wellHatch,
+    wellGuideRing,
+    ...wellDepthRings,
+    wellDownArrow,
+    doorL,
+    doorR,
+    clockBeam,
+    beaconOrb,
+    fountainSpout,
+    poolDisc,
+    elevGlow,
+    ...townspeople.map((n) => n.actor.group),
+  ]);
 
   // Deterministic Thief Town Escape Route Waypoints (Core Machine -> Plaza East -> Jump Fallen Cart -> Abandoned Well)
   const chaseWaypoints = [
@@ -760,7 +791,8 @@ export function buildTownWorld(): TownWorldBuild {
       (clockBeam.material as THREE.MeshBasicMaterial).opacity = 0;
     }
 
-    // Animated townspeople strolling peacefully (or reacting in shock when Thief flees!)
+    // Animated townspeople strolling peacefully (throttled & distance-culled on mobile to cut canvas uploads!)
+    const npcBudget = getActorNpcBudget();
     for (let i = 0; i < townspeople.length; i++) {
       const npc = townspeople[i];
       const ang = timeSec * 0.45 + i * 1.7;
@@ -769,6 +801,18 @@ export function buildTownWorld(): TownWorldBuild {
       const dx = nx - npc.pos.x;
       const dz = nz - npc.pos.z;
       npc.pos.set(nx, 0, nz);
+
+      const camDist = Math.hypot(camPos.x - nx, camPos.z - nz);
+      const inRange = camDist <= npcBudget.cullDist;
+      npc.actor.group.visible = inRange;
+      if (!inRange) continue;
+
+      if (npc.lastDrawTime > -1 && timeSec - npc.lastDrawTime < npcBudget.updateIntervalSec) {
+        npc.actor.group.position.set(nx, 0, nz);
+        continue;
+      }
+      npc.lastDrawTime = timeSec;
+
       const yaw = opts.thiefFleeing
         ? Math.atan2(wellPos.x - nx, wellPos.z - nz)
         : Math.hypot(dx, dz) > 0.001
@@ -792,6 +836,7 @@ export function buildTownWorld(): TownWorldBuild {
 
   const dispose = () => {
     for (const npc of townspeople) npc.actor.dispose();
+    disposeObject3D(root);
   };
 
   return {

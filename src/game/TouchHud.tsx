@@ -10,6 +10,7 @@
  *  - Level 2 Complete Overlay (Mastery Metrics & Level 3 — The Sleeping Giant unlock)
  */
 import React, { useRef, useState } from "react";
+import type { GraphicsQuality } from "../engine/style_core";
 import { sound } from "./audio";
 import type { Level2State } from "./level2/types";
 import type { ActiveLevel, HudSnapshot, InputState } from "./types";
@@ -19,6 +20,7 @@ interface TouchHudProps {
   savedLevel?: ActiveLevel;
   paused: boolean;
   fpsCap: 30 | 60;
+  graphicsQuality: GraphicsQuality;
   touchInputRef: React.MutableRefObject<InputState>;
   onStartStory: () => void;
   onStartDirect: () => void;
@@ -29,6 +31,7 @@ interface TouchHudProps {
   onRespawn: () => void;
   onTogglePause: () => void;
   onToggleFps: () => void;
+  onCycleGraphicsQuality: () => void;
   onReturnTitle: () => void;
 }
 
@@ -46,11 +49,12 @@ const HeartPip: React.FC<{ filled: boolean }> = ({ filled }) => (
   </svg>
 );
 
-export const TouchHud: React.FC<TouchHudProps> = ({
+export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   hud,
   savedLevel = 1,
   paused,
   fpsCap,
+  graphicsQuality,
   touchInputRef,
   onStartStory,
   onStartDirect,
@@ -61,6 +65,7 @@ export const TouchHud: React.FC<TouchHudProps> = ({
   onRespawn,
   onTogglePause,
   onToggleFps,
+  onCycleGraphicsQuality,
   onReturnTitle,
 }) => {
   const [muted, setMuted] = useState(sound.isMuted());
@@ -699,7 +704,9 @@ export const TouchHud: React.FC<TouchHudProps> = ({
             {/* Contextual Interact Button */}
             {hud.nearbyInteractable && (
               <button
+                type="button"
                 onPointerDown={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
                   sound.unlock();
                   touchInputRef.current.interactPressed = true;
@@ -713,6 +720,8 @@ export const TouchHud: React.FC<TouchHudProps> = ({
                   fontSize: 14,
                   fontWeight: 900,
                   cursor: "pointer",
+                  touchAction: "none",
+                  userSelect: "none",
                   boxShadow: "0 6px 20px rgba(2, 132, 199, 0.65)",
                 }}
               >
@@ -723,39 +732,69 @@ export const TouchHud: React.FC<TouchHudProps> = ({
             {/* Gravity Pulse Button (Chase & Combat) */}
             {l2 && (l2.hudMode === "chase" || l2.hudMode === "combat") && (
               <button
+                type="button"
+                aria-label="Gravity Pulse"
+                data-active={l2.gravityPulseActive ? "true" : "false"}
                 onPointerDown={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
                   sound.unlock();
                   touchInputRef.current.gravityPulsePressed = true;
                 }}
                 style={{
                   ...circleBtnStyle,
-                  width: 68,
-                  height: 68,
-                  background:
-                    l2.gravityPulseCooldown > 0
-                      ? "rgba(30, 41, 59, 0.55)"
+                  width: 72,
+                  height: 72,
+                  touchAction: "none",
+                  userSelect: "none",
+                  background: l2.gravityPulseActive
+                    ? "#22d3ee"
+                    : l2.gravityPulseCooldown > 0
+                      ? "rgba(30, 41, 59, 0.62)"
                       : l2.gravityPulseRecommended
                         ? "#0284c7"
-                        : "rgba(14, 116, 144, 0.84)",
-                  borderColor: l2.gravityPulseRecommended ? "#7dd3fc" : "rgba(255,255,255,0.6)",
+                        : "rgba(14, 116, 144, 0.88)",
+                  color: l2.gravityPulseActive ? "#082f49" : "#ffffff",
+                  borderColor: l2.gravityPulseActive
+                    ? "#ffffff"
+                    : l2.gravityPulseRecommended
+                      ? "#7dd3fc"
+                      : "rgba(255,255,255,0.68)",
+                  boxShadow: l2.gravityPulseActive
+                    ? "0 0 22px rgba(34, 211, 238, 0.9)"
+                    : l2.gravityPulseRecommended
+                      ? "0 0 18px rgba(56, 189, 248, 0.7)"
+                      : "0 4px 12px rgba(0, 0, 0, 0.35)",
+                  transform: l2.gravityPulseActive ? "scale(0.94)" : "scale(1)",
                   fontSize: 11,
                 }}
               >
-                {l2.gravityPulseCooldown > 0 ? `${(l2.gravityPulseCooldown * 2.6).toFixed(1)}s` : "PULSE"}
+                {l2.gravityPulseActive
+                  ? "PULSE!"
+                  : l2.gravityPulseCooldown > 0
+                    ? `${l2.gravityPulseCooldownSec.toFixed(1)}s`
+                    : "PULSE"}
               </button>
             )}
 
-            {/* Duck Button (Chase mode) */}
+            {/* Duck Button (Chase mode) — tap triggers full 0.85s slide-crouch, hold stays crouched! */}
             {l2 && l2.hudMode === "chase" && (
               <button
+                type="button"
+                aria-label="Duck"
+                data-active={l2.isDucking ? "true" : "false"}
                 onPointerDown={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
                   sound.unlock();
+                  touchInputRef.current.duckPressed = true;
                   touchInputRef.current.duckHeld = true;
                 }}
                 onPointerUp={(e) => {
                   e.stopPropagation();
+                  touchInputRef.current.duckHeld = false;
+                }}
+                onPointerCancel={() => {
                   touchInputRef.current.duckHeld = false;
                 }}
                 onPointerLeave={() => {
@@ -763,12 +802,18 @@ export const TouchHud: React.FC<TouchHudProps> = ({
                 }}
                 style={{
                   ...circleBtnStyle,
-                  width: 72,
-                  height: 72,
-                  background: l2.isDucking ? "#d97706" : "rgba(18, 22, 36, 0.72)",
+                  width: 74,
+                  height: 74,
+                  touchAction: "none",
+                  userSelect: "none",
+                  background: l2.isDucking ? "#d97706" : "rgba(18, 22, 36, 0.78)",
+                  borderColor: l2.isDucking ? "#fef08a" : "rgba(255,255,255,0.58)",
+                  boxShadow: l2.isDucking ? "0 0 18px rgba(245, 158, 11, 0.85)" : "0 4px 12px rgba(0, 0, 0, 0.35)",
+                  transform: l2.isDucking ? "scale(0.93)" : "scale(1)",
+                  fontSize: l2.isDucking ? 11 : 12,
                 }}
               >
-                DUCK
+                {l2.isDucking ? "DUCKING" : "DUCK"}
               </button>
             )}
 
@@ -776,7 +821,9 @@ export const TouchHud: React.FC<TouchHudProps> = ({
             {l2 && l2.hudMode === "combat" && (
               <>
                 <button
+                  type="button"
                   onPointerDown={(e) => {
+                    e.preventDefault();
                     e.stopPropagation();
                     sound.unlock();
                     touchInputRef.current.dodgePressed = true;
@@ -785,6 +832,8 @@ export const TouchHud: React.FC<TouchHudProps> = ({
                     ...circleBtnStyle,
                     width: 68,
                     height: 68,
+                    touchAction: "none",
+                    userSelect: "none",
                     background: l2.dodgeCooldown > 0 ? "rgba(30, 41, 59, 0.52)" : "rgba(30, 64, 175, 0.82)",
                     fontSize: 12,
                   }}
@@ -792,7 +841,9 @@ export const TouchHud: React.FC<TouchHudProps> = ({
                   DODGE
                 </button>
                 <button
+                  type="button"
                   onPointerDown={(e) => {
+                    e.preventDefault();
                     e.stopPropagation();
                     sound.unlock();
                     touchInputRef.current.attackPressed = true;
@@ -801,6 +852,8 @@ export const TouchHud: React.FC<TouchHudProps> = ({
                     ...circleBtnStyle,
                     width: 82,
                     height: 82,
+                    touchAction: "none",
+                    userSelect: "none",
                     background: "#dc2626",
                     borderColor: "#fecaca",
                     fontSize: 14,
@@ -813,7 +866,9 @@ export const TouchHud: React.FC<TouchHudProps> = ({
 
             {/* Primary Jump Button */}
             <button
+              type="button"
               onPointerDown={(e) => {
+                e.preventDefault();
                 e.stopPropagation();
                 sound.unlock();
                 touchInputRef.current.jumpPressed = true;
@@ -822,6 +877,8 @@ export const TouchHud: React.FC<TouchHudProps> = ({
                 ...circleBtnStyle,
                 width: l2?.hudMode === "combat" ? 66 : 80,
                 height: l2?.hudMode === "combat" ? 66 : 80,
+                touchAction: "none",
+                userSelect: "none",
               }}
             >
               JUMP
@@ -923,6 +980,14 @@ export const TouchHud: React.FC<TouchHudProps> = ({
                 Switch to Level 2: Underground Pursuit
               </button>
             )}
+            <button onClick={onCycleGraphicsQuality} style={menuBtnStyle}>
+              Graphics:{" "}
+              {graphicsQuality === "low"
+                ? "Low (Ultra Fast)"
+                : graphicsQuality === "medium"
+                  ? "Medium (Smooth)"
+                  : "High (Ink & Bloom)"}
+            </button>
             <button onClick={onToggleFps} style={menuBtnStyle}>
               Frame Cap: {fpsCap} FPS
             </button>
@@ -1117,7 +1182,7 @@ export const TouchHud: React.FC<TouchHudProps> = ({
       )}
     </div>
   );
-};
+});
 
 const hudBtnStyle: React.CSSProperties = {
   background: "rgba(18, 22, 36, 0.84)",
