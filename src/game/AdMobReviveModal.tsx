@@ -8,7 +8,7 @@
  *  - If declined ("No Thanks · Restart Level 2"), keeps the player in the same level and
  *    restarts Level 2 from the beginning with 3 fresh hearts (persisted in localStorage).
  */
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { getAdMobConfig, requestRewardedHeartsAd } from "./admob";
 import { sound } from "./audio";
 import { AD_REWARD_HEARTS } from "./progressStorage";
@@ -45,7 +45,15 @@ export const AdMobReviveModal: React.FC<AdMobReviveModalProps> = ({
   const [stage, setStage] = useState<"prompt" | "loading_ad" | "watching_ad" | "reward_ready">("prompt");
   const [secondsLeft, setSecondsLeft] = useState(WEB_AD_SECONDS);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const claimedRef = useRef(false);
   const admobCfg = getAdMobConfig();
+
+  const triggerSafeClaim = () => {
+    if (claimedRef.current) return;
+    claimedRef.current = true;
+    sound.unlock();
+    onClaimRevive();
+  };
 
   useEffect(() => {
     if (stage !== "watching_ad") return;
@@ -66,7 +74,7 @@ export const AdMobReviveModal: React.FC<AdMobReviveModalProps> = ({
     const outcome = await requestRewardedHeartsAd();
 
     if (outcome.status === "rewarded") {
-      onClaimRevive();
+      triggerSafeClaim();
       return;
     }
     if (outcome.status === "web_preview") {
@@ -193,7 +201,8 @@ export const AdMobReviveModal: React.FC<AdMobReviveModalProps> = ({
 
           {stage === "reward_ready" ? (
             <button
-              onClick={onClaimRevive}
+              type="button"
+              onClick={triggerSafeClaim}
               style={{
                 background: "#16a34a",
                 color: "#ffffff",

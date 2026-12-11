@@ -23,6 +23,7 @@ import { sound } from "../audio";
 import { GameDoodleActor, HERO_OUTFIT, THIEF_OUTFIT } from "../character";
 import { PHYS, stepPlayerPhysics } from "../physics";
 import {
+  AD_REWARD_HEARTS,
   MAX_CHANCE_HEARTS,
   claimRewardedAdHearts,
   consumeChanceHeart,
@@ -76,6 +77,13 @@ export interface Level2FrameOutput {
   focusDist: number;
   dofScale: number;
 }
+
+// Pre-computed Level 2 blended presets (zero hex-string / object allocations per frame!)
+const PRESET_EARTH_TUNNEL = blendStylePresets(STYLE_PRESETS.golden, STYLE_PRESETS.chamber, 0.35);
+const PRESET_INSECT_NEST = blendStylePresets(STYLE_PRESETS.glade, STYLE_PRESETS.chamber, 0.5);
+const PRESET_BUNKER_APPROACH = blendStylePresets(STYLE_PRESETS.chamber, STYLE_PRESETS.cataclysm, 0.35);
+const PRESET_BOSS_INTRO_ALARM = blendStylePresets(STYLE_PRESETS.chamber, STYLE_PRESETS.cataclysm, 0.42);
+const PRESET_BOSS_COMBAT = blendStylePresets(STYLE_PRESETS.chamber, STYLE_PRESETS.cataclysm, 0.32);
 
 export class Level02Controller {
   readonly root = new THREE.Group();
@@ -135,6 +143,7 @@ export class Level02Controller {
   private reviveSpot: {
     state: Level2State;
     slideDist: number;
+    crashObsId?: string;
     playerPosX: number;
     playerPosZ: number;
   } | null = null;
@@ -159,6 +168,9 @@ export class Level02Controller {
   private desiredCamPos = new THREE.Vector3();
   private desiredCamLook = new THREE.Vector3();
   private rayDir = new THREE.Vector3();
+  private _tmpV1 = new THREE.Vector3();
+  private _tmpCorePos = new THREE.Vector3();
+  private _bossFocus = new THREE.Vector3();
 
   // Town Chase state
   private thiefPos = new THREE.Vector3(10.2, 5.1, 15.2);
@@ -407,7 +419,7 @@ export class Level02Controller {
     this.hero.group.scale.setScalar(1);
     this.thief.group.scale.setScalar(1);
     this.playerMaxHp = MAX_CHANCE_HEARTS;
-    if (!opts?.preserveHearts) {
+    if (!opts?.preserveHearts && this.playerHp <= 0) {
       const savedProg = loadPlayerProgress();
       this.playerHp = savedProg.level2Hearts > 0 ? savedProg.level2Hearts : MAX_CHANCE_HEARTS;
     }
@@ -742,13 +754,17 @@ export class Level02Controller {
   reviveWithAdHearts(): void {
     const prog = claimRewardedAdHearts();
     this.playerMaxHp = MAX_CHANCE_HEARTS;
-    this.playerHp = prog.level2Hearts;
+    this.playerHp = Math.max(AD_REWARD_HEARTS, prog.level2Hearts);
     this.outOfHearts = false;
     this.outReason = null;
     this.outLocationLabel = null;
-    this.invulnTimer = 1.8;
+    // Generous 3.0s revive shield so player NEVER loses hearts immediately after the ad closes!
+    this.invulnTimer = 3.0;
     this.hitstopTimer = 0;
     this.shakeTrauma = 0;
+    this.slideDuckTimer = 0;
+    this.heroDuckVisual = 0;
+    this.hero.group.scale.setScalar(1);
 
     if (this.reviveSpot) {
       const spot = this.reviveSpot;
@@ -765,16 +781,44 @@ export class Level02Controller {
         this.slideMudTimer = 0;
         this.slideThiefDist = spot.slideDist + 13.5;
         this.hitObsIds.clear();
+        if (spot.crashObsId) {
+          // Ensure the exact obstacle that caused the crash won't immediately clip the player on resume
+          this.hitObsIds.add(spot.crashObsId);
+        }
         this.thief.group.visible = true;
       } else {
-        // Combat revive: keep enemy HP and resume right inside the encounter!
+        // Combat revive: keep enemy HP, give safe spacing, and reset enemy mid-swing timers!
         this.state = spot.state;
         this.player.pos.set(spot.playerPosX, 0, spot.playerPosZ);
         this.player.vel.set(0, 0, 0);
+        if (spot.state === "THIEF_COMBAT" && this.thiefCombat.action !== "defeated") {
+          this.thiefCombat.action = "circle";
+          this.thiefCombat.timer = 1.4;
+          this.thiefCombat.attackHitApplied = true;
+          const dx = this.thiefCombat.x - this.player.pos.x;
+          const dz = this.thiefCombat.z - this.player.pos.z;
+          const d = Math.hypot(dx, dz) || 1;
+          if (d < 5.5) {
+            this.thiefCombat.x = this.player.pos.x + (dx / d) * 5.8;
+            this.thiefCombat.z = this.player.pos.z + (dz / d) * 5.8;
+          }
+        } else if (spot.state === "BOSS_COMBAT" && this.boss.action !== "defeated") {
+          this.boss.action = "idle";
+          this.boss.timer = 1.5;
+          this.boss.attackHitApplied = true;
+          const dx = this.boss.x - this.player.pos.x;
+          const dz = this.boss.z - this.player.pos.z;
+          const d = Math.hypot(dx, dz) || 1;
+          if (d < 6.0) {
+            this.boss.x = this.player.pos.x + (dx / d) * 6.5;
+            this.boss.z = this.player.pos.z + (dz / d) * 6.5;
+          }
+        }
       }
     }
+    this.saveProgress(this.save.checkpoint, this.state);
     sound.playCheckpoint();
-    this.showToast("+3 Hearts Claimed! Resuming where you left off!", 2.4);
+    this.showToast(`+${AD_REWARD_HEARTS} Hearts Claimed! Resuming where you left off!`, 2.6);
   }
 
   /** Decline the ad -> restart Level 2 from the very beginning with 3 fresh hearts, staying locked in Level 2. */
@@ -795,10 +839,11 @@ export class Level02Controller {
     const { heartsRemaining, outOfHearts } = consumeChanceHeart(this.playerHp);
     this.playerHp = heartsRemaining;
     const zoneLabel = ZONE_LABELS[getZoneForDistance(obs.distance)];
-    const resumeDist = Math.max(0, obs.distance - 14);
+    const resumeDist = Math.max(0, obs.distance - 18);
     this.reviveSpot = {
       state: "SLIDE_CHASE",
       slideDist: resumeDist,
+      crashObsId: obs.id,
       playerPosX: 0,
       playerPosZ: 0,
     };
@@ -997,13 +1042,14 @@ export class Level02Controller {
         // Beat 2 (2.0..3.6s): Thief vaults off rooftop & lands right beside the Core Machine!
         const t = (this.stateT - 2.0) / 1.6;
         this.coreInMachine = true;
-        this.thiefPos.lerpVectors(this.town.rooftopPerchPos, new THREE.Vector3(1.18, 0, 18.5), t);
+        this._tmpV1.set(1.18, 0, 18.5);
+        this.thiefPos.lerpVectors(this.town.rooftopPerchPos, this._tmpV1, t);
         this.thiefPos.y += Math.sin(t * Math.PI) * 2.5;
         this.thiefYaw = -Math.PI / 2; // facing directly toward the Core Machine!
         thiefMode = t < 0.88 ? "shock" : "crouch";
         subtitle = "A masked thief drops straight onto the Core Machine!";
         this.camPos.set(4.6, 3.2, 23.0);
-        this.camLook.copy(this.thiefPos).add(new THREE.Vector3(-0.3, 1.25, 0));
+        this.camLook.set(this.thiefPos.x - 0.3, this.thiefPos.y + 1.25, this.thiefPos.z);
       } else if (this.stateT < 5.6) {
         // Beat 3 (3.6..5.6s): CLOSE-UP GENUINE GEM GRAB — Thief steps onto plinth (y=0.26), reaches RIGHT ONTO gem (y=1.38) & yanks it out!
         const t = (this.stateT - 3.6) / 2.0;
@@ -1044,14 +1090,14 @@ export class Level02Controller {
           }
           if (sm < 0.5) {
             const p1 = sm / 0.5;
-            this.heldCoreOverride = new THREE.Vector3(
+            this.heldCoreOverride = this._tmpCorePos.set(
               0.0 + p1 * 0.56,
               1.38 - p1 * 0.04,
               18.5 + p1 * 0.15,
             );
           } else {
             const p2 = (sm - 0.5) / 0.5;
-            this.heldCoreOverride = new THREE.Vector3(
+            this.heldCoreOverride = this._tmpCorePos.set(
               0.56 + p2 * 0.34,
               1.34 - p2 * 0.1,
               18.65 + p2 * 0.14,
@@ -1067,7 +1113,7 @@ export class Level02Controller {
         thiefExpr = "smirk";
         heroMode = "shock";
         // Anchor gleaming gem right in the Thief's raised triumph hand!
-        this.heldCoreOverride = new THREE.Vector3(
+        this.heldCoreOverride = this._tmpCorePos.set(
           this.thiefPos.x + 0.46,
           this.thiefPos.y + 1.62 + Math.sin(totalTime * 6) * 0.04,
           this.thiefPos.z + 0.22,
@@ -1256,7 +1302,7 @@ export class Level02Controller {
       } else {
         // Seamless entry inside the Underground Earth Tunnel!
         this.setActiveWorld("tunnel");
-        activePreset = blendStylePresets(STYLE_PRESETS.golden, STYLE_PRESETS.chamber, 0.35);
+        activePreset = PRESET_EARTH_TUNNEL;
         this.hero.group.scale.setScalar(1);
         this.thief.group.visible = true;
         const k = Math.min(1, (this.stateT - 1.75) / 1.1);
@@ -1307,24 +1353,25 @@ export class Level02Controller {
       const zone = getZoneForDistance(this.slideDist);
       activePreset =
         zone === "earth_tunnel"
-          ? blendStylePresets(STYLE_PRESETS.golden, STYLE_PRESETS.chamber, 0.35)
+          ? PRESET_EARTH_TUNNEL
           : zone === "insect_nest"
-            ? blendStylePresets(STYLE_PRESETS.glade, STYLE_PRESETS.chamber, 0.5)
+            ? PRESET_INSECT_NEST
             : zone === "crystal_cavern"
               ? STYLE_PRESETS.chamber
-              : blendStylePresets(STYLE_PRESETS.chamber, STYLE_PRESETS.cataclysm, 0.35);
+              : PRESET_BUNKER_APPROACH;
 
       objective = `Pursue the Thief · ${ZONE_LABELS[zone]}`;
 
-      // Fast underground sliding speed (12.0 -> 20.5 m/s) with brief mud slow
-      const targetSpd = getTargetSlideSpeed(this.slideDist) * (this.slideMudTimer > 0 ? 0.72 : 1.0);
+      // Fast underground sliding speed (12.0 -> 20.5 m/s) with responsive joystick forward-boost / back-brake & mud slow!
+      const speedMod = input.moveY > 0.35 ? 1.18 : input.moveY < -0.45 ? 0.88 : 1.0;
+      const targetSpd = getTargetSlideSpeed(this.slideDist) * speedMod * (this.slideMudTimer > 0 ? 0.72 : 1.0);
       this.slideMudTimer = Math.max(0, this.slideMudTimer - simDt);
-      this.slideSpeed += (targetSpd - this.slideSpeed) * Math.min(1, simDt * 4.5);
+      this.slideSpeed += (targetSpd - this.slideSpeed) * Math.min(1, simDt * 5.0);
       this.slideDist += this.slideSpeed * simDt;
 
-      // Snappy lateral steering tuned for high-speed dodging (8.4 m/s)
+      // Snappy lateral steering tuned for responsive mobile touch & keyboard dodging (9.6 m/s)
       const steer = input.moveX;
-      this.slideLateralX += steer * 8.4 * simDt;
+      this.slideLateralX += steer * 9.6 * simDt;
       this.slideLateralX = Math.max(-TUNNEL_HALF_WIDTH + 0.55, Math.min(TUNNEL_HALF_WIDTH - 0.55, this.slideLateralX));
 
       // Crisp high-speed jump (~0.58s air arc clearing beams & rails cleanly)
@@ -1540,7 +1587,7 @@ export class Level02Controller {
       bunkerAlarm = this.stateT > 3.8;
       bossGateOpen = this.stateT > 4.6;
       bossVisible = this.stateT > 4.8;
-      activePreset = bunkerAlarm ? blendStylePresets(STYLE_PRESETS.chamber, STYLE_PRESETS.cataclysm, 0.42) : STYLE_PRESETS.chamber;
+      activePreset = bunkerAlarm ? PRESET_BOSS_INTRO_ALARM : STYLE_PRESETS.chamber;
       this.thiefPos.set(-3.4, 0, -1.5);
       thiefMode = "shock";
       thiefExpr = "gasp";
@@ -1579,7 +1626,7 @@ export class Level02Controller {
       bossVisible = true;
       bossGateOpen = true;
       bunkerAlarm = true;
-      activePreset = blendStylePresets(STYLE_PRESETS.chamber, STYLE_PRESETS.cataclysm, 0.32);
+      activePreset = PRESET_BOSS_COMBAT;
       enemyName = "The Burrow Guardian";
       enemyHp = this.boss.hp;
       enemyMaxHp = this.boss.maxHp;
@@ -1648,8 +1695,8 @@ export class Level02Controller {
       }
 
       heroMode = this.attackVisualTimer > 0 ? "point" : this.dodgeTimer > 0 ? "shock" : this.player.speedRatio > 0.1 ? "walk" : "stand";
-      const bossFocus = new THREE.Vector3(this.boss.x, Math.max(1.2, this.boss.y + 1.5), this.boss.z);
-      this.updateCombatCam(simDt, bossFocus);
+      this._bossFocus.set(this.boss.x, Math.max(1.2, this.boss.y + 1.5), this.boss.z);
+      this.updateCombatCam(simDt, this._bossFocus);
     } else if (this.state === "CORE_RECOVERY") {
       // =========================================================================
       // SCENE E (PART 1) — RECOVER CORE & ACTIVATE EMERGENCY ELEVATOR
@@ -1933,7 +1980,10 @@ export class Level02Controller {
     }
 
     // ---- Build Level 2 HUD Snapshot ----
-    const passedObs = LEVEL2_OBSTACLES.filter((o) => this.slideDist >= o.distance).length;
+    let passedObs = 0;
+    for (let i = 0; i < LEVEL2_OBSTACLES.length; i++) {
+      if (this.slideDist >= LEVEL2_OBSTACLES[i].distance) passedObs++;
+    }
     const l2Hud: Level2HudData = {
       state: this.state,
       hudMode,

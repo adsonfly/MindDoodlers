@@ -68,7 +68,7 @@ export const App: React.FC = () => {
           : "title",
   );
   const [paused, setPaused] = useState(false);
-  const [fpsCap, setFpsCap] = useState<30 | 60>(60);
+  const [fpsCap, setFpsCap] = useState<30 | 60>(() => (isMobile ? 30 : 60));
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() => {
     const qParam = qs.get("quality");
     if (qParam === "low" || qParam === "medium" || qParam === "high") return qParam;

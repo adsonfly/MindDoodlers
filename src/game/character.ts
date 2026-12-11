@@ -122,7 +122,14 @@ export const THIEF_OUTFIT: Outfit = {
 };
 
 type AngleView = "front" | "side" | "back";
-type TexEntry = { cv: HTMLCanvasElement; tex: THREE.CanvasTexture; w: number; h: number };
+type TexEntry = {
+  cv: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  pen: Pen;
+  tex: THREE.CanvasTexture;
+  w: number;
+  h: number;
+};
 
 const CARD_W = 600 * SU;
 const CARD_H = 1000 * SU;
@@ -294,7 +301,7 @@ export class GameDoodleActor {
   private blob: THREE.Mesh;
   private cache = new Map<string, TexEntry>();
   /** Persistent single-canvas texture used in mobile-fast/low mode (1 texture per actor instead of 260!) */
-  private reusableEntry: (TexEntry & { ctx: CanvasRenderingContext2D; pen: Pen; scaleK: number }) | null = null;
+  private reusableEntry: (TexEntry & { scaleK: number }) | null = null;
   private lastKey = "";
   private lastView: AngleView = "front";
   private outfit: Outfit;
@@ -444,22 +451,28 @@ export class GameDoodleActor {
     }
 
     const { view, face } = this.pickView(yaw, pos, camPos);
-    // Exact 4-frame half-lid blink (0, 0.5, 1, 1, 0.5)
-    const lid = sampleBlinkLid(timeSec, this.seed);
+    // Exact 4-frame half-lid blink (0, 0.5, 1, 1, 0.5) on idle/expressive poses only (zero blink cache churn while running!)
+    const canBlink = mode === "stand" || mode === "cheer" || mode === "point" || mode === "reach" || mode === "carry";
+    const lid = canBlink ? sampleBlinkLid(timeSec, this.seed) : 0;
     const breathe = Math.sin(timeSec * 2.6 + this.seed);
     const cyc = ((phase % 1) + 1) % 1;
 
-    // Live 2D screen-space sun angle synced to 3D sun (coarser buckets on mobile to cut redraws!)
-    const sun2D = computeSunDir2D(STYLE_UNIFORMS.uSunDir.value, camPos, pos);
+    // On low/medium (lightBuckets <= 1), lock crisp upper-left 2D key light and let live GLSL cardShade handle 3D sun direction!
     const lightBuckets = actorPerf.lightBuckets;
-    const lightBucket = Math.round((sun2D / (Math.PI * 2)) * lightBuckets);
-    const qLight = (lightBucket / lightBuckets) * Math.PI * 2;
+    let lightBucket = 0;
+    let qLight = -0.85;
+    if (lightBuckets > 1) {
+      const sun2D = computeSunDir2D(STYLE_UNIFORMS.uSunDir.value, camPos, pos);
+      lightBucket = Math.round((sun2D / (Math.PI * 2)) * lightBuckets);
+      qLight = (lightBucket / lightBuckets) * Math.PI * 2;
+    }
     const headTilt = actorPerf.enableHeadTilt && mode === "stand" ? Math.sin(timeSec * 1.4 + this.seed) * 2.2 : 0;
 
     const useSingle = this.isNpc || actorPerf.singleCanvas;
     const qPhase = Math.round(cyc * actorPerf.phaseSteps) % Math.max(1, actorPerf.phaseSteps);
     const qSq = Math.abs(squash) < 0.08 ? 0 : Math.round(squash * 4);
-    const qTilt = Math.abs(tilt) < 2.5 ? 0 : Math.sign(tilt);
+    // Keep 2D canvas tilt only for intentional "reach" pose; apply running/sliding lean via 0ms 3D mesh.rotation.z!
+    const qTilt = mode === "reach" && Math.abs(tilt) >= 2.5 ? Math.sign(tilt) : 0;
     const qHeadTilt = actorPerf.enableHeadTilt && mode === "stand" ? Math.round(headTilt) : 0;
     const qBreathe = mode === "walk" ? 0 : Math.round(breathe * actorPerf.breatheSteps);
     const qLid = Math.round(lid * 2);
@@ -548,7 +561,7 @@ export class GameDoodleActor {
         this.mat.uniforms.uMap.value = this.reusableEntry.tex;
       }
     } else {
-      // HERO / THIEF ZERO-REDRAW LRU POSE CACHE (strictly bounded maxCache: 12/16/36)
+      // HERO / THIEF POOLED LRU POSE CACHE (strictly bounded & recycles evicted canvases/WebGLTextures with 0 allocation churn!)
       let entry = this.cache.get(key);
       if (entry) {
         // Refresh recency so active walk-cycle poses never get evicted
@@ -558,27 +571,47 @@ export class GameDoodleActor {
         const k = actorPerf.canvasScale;
         const w = Math.round(600 * k);
         const h = Math.round(1000 * k);
-        const cv = document.createElement("canvas");
-        cv.width = w;
-        cv.height = h;
-        const g = cv.getContext("2d")!;
-        g.setTransform(k, 0, 0, k, 0, 0);
-        drawPose(new Pen(g));
 
-        const tex = new THREE.CanvasTexture(cv);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.generateMipmaps = actorPerf.mipmaps;
-        tex.minFilter = actorPerf.mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.anisotropy = actorPerf.anisotropy;
-        tex.needsUpdate = true;
-        entry = { cv, tex, w, h };
-
+        // Recycle oldest LRU canvas & GPU texture when full instead of creating/disposing new WebGLTextures
+        let recycled: TexEntry | undefined;
         while (this.cache.size >= actorPerf.maxCache) {
           const oldestKey = this.cache.keys().next().value;
           if (!oldestKey) break;
-          this.cache.get(oldestKey)?.tex.dispose();
+          const old = this.cache.get(oldestKey);
           this.cache.delete(oldestKey);
+          if (old) {
+            if (!recycled && old.w === w && old.h === h) {
+              recycled = old;
+            } else {
+              old.tex.dispose();
+            }
+          }
+        }
+
+        if (recycled) {
+          entry = recycled;
+          entry.ctx.setTransform(1, 0, 0, 1, 0, 0);
+          entry.ctx.clearRect(0, 0, entry.w, entry.h);
+          entry.ctx.setTransform(k, 0, 0, k, 0, 0);
+          drawPose(entry.pen);
+          entry.tex.needsUpdate = true;
+        } else {
+          const cv = document.createElement("canvas");
+          cv.width = w;
+          cv.height = h;
+          const ctx = cv.getContext("2d")!;
+          const pen = new Pen(ctx);
+          ctx.setTransform(k, 0, 0, k, 0, 0);
+          drawPose(pen);
+
+          const tex = new THREE.CanvasTexture(cv);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.generateMipmaps = actorPerf.mipmaps;
+          tex.minFilter = actorPerf.mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          tex.anisotropy = actorPerf.anisotropy;
+          tex.needsUpdate = true;
+          entry = { cv, ctx, pen, tex, w, h };
         }
         this.cache.set(key, entry);
       }
@@ -590,6 +623,9 @@ export class GameDoodleActor {
 
     const flipSign = view === "side" ? -face : 1;
     this.mesh.scale.set(flipSign * this.scale, this.scale, this.scale);
+    // Apply smooth zero-cost 3D tilt lean for running/sliding (avoids 3x 2D canvas redraws!)
+    const leanRad = mode !== "reach" ? Math.max(-0.14, Math.min(0.14, -tilt * 0.014)) : 0;
+    this.mesh.rotation.z = leanRad;
 
     // Sun-offset soft ground contact shadow blob (stays planted on floor even during walk bob!)
     if (grounded || surfaceY !== undefined) {

@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import {
   STYLE_PRESETS,
+  ThermalResolutionGovernor,
   blendStylePresets,
   computeSunDir2D,
   disposeObject3D,
   mergeStaticMeshesByMaterial,
   raycastCameraColliders,
+  resolveFrameIntervalMs,
   resolveGraphicsProfile,
   sampleBlinkLid,
   selectQualityTier,
@@ -74,10 +76,13 @@ test("resolveGraphicsProfile enforces thermal-safe low, direct-pass medium, and 
   assert.equal(mobileLow.directRender, true);
   assert.equal(mobileLow.shadows, false);
   assert.equal(mobileLow.actorSingleCanvas, false);
-  assert.ok(mobileLow.actorMaxCache <= 12, "low cache should stay tiny (<= 12) for zero-redraw mobile play");
+  assert.ok(mobileLow.actorMaxCache >= 16 && mobileLow.actorMaxCache <= 28, "pooled low cache prevents pose thrashing while staying VRAM-compact");
+  assert.equal(mobileLow.actorLightBuckets, 1, "low tier uses GLSL cardShade lighting instead of 4x 2D canvas buckets");
   assert.equal(mobileLow.actorMipmaps, false);
-  assert.ok(mobileLow.pixelRatio <= 0.9, `expected mobile DPR cap <= 0.9, got ${mobileLow.pixelRatio}`);
-  assert.ok(mobileLow.actorCanvasScale <= 0.5, "mobile actor scale should be <= 0.5 (~4x less VRAM)");
+  assert.equal(mobileLow.lowPolyGeometry, true, "mobile low tier skips beveled RoundedBoxGeometry");
+  assert.equal(mobileLow.textureScale, 0.5, "mobile low tier halves procedural texture resolution (4x less bandwidth)");
+  assert.ok(mobileLow.pixelRatio <= 0.85, `expected mobile DPR cap <= 0.85, got ${mobileLow.pixelRatio}`);
+  assert.ok(mobileLow.actorCanvasScale <= 0.45, "mobile actor scale should be <= 0.45 (~5x less VRAM)");
 
   const desktopMed = resolveGraphicsProfile({
     quality: "medium",
@@ -166,4 +171,47 @@ test("disposeObject3D safely disposes geometries and materials without throwing"
   const m2 = new THREE.Mesh(new THREE.SphereGeometry(0.5), [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial()]);
   g.add(m1, m2);
   assert.doesNotThrow(() => disposeObject3D(g));
+});
+
+test("resolveFrameIntervalMs prevents 90Hz/120Hz runaway on both 30 and 60 FPS caps", () => {
+  assert.equal(resolveFrameIntervalMs(30, false), 28);
+  assert.ok(resolveFrameIntervalMs(60, false) >= 15 && resolveFrameIntervalMs(60, false) < 16.5);
+  assert.equal(resolveFrameIntervalMs(30, true), 0);
+  assert.equal(resolveFrameIntervalMs(60, true), 0);
+});
+
+test("ThermalResolutionGovernor steps down under sustained thermal lag, clamps at floor, and recovers with headroom", () => {
+  const gov = new ThermalResolutionGovernor({ targetFps: 30, minScale: 0.65, maxScale: 1.0 });
+  assert.equal(gov.getScale(), 1.0);
+
+  // Single spike or tab-resume (>250ms) must not trigger premature downscale
+  assert.equal(gov.sampleFrame(320), null);
+  assert.equal(gov.sampleFrame(55), null);
+  assert.equal(gov.getScale(), 1.0);
+
+  // Sustained slow frames (~52ms vs 33.3ms budget) for >2.2s should step down smoothly
+  let stepped: number | null = null;
+  for (let i = 0; i < 80; i++) {
+    const r = gov.sampleFrame(52);
+    if (r !== null) {
+      stepped = r;
+      break;
+    }
+  }
+  assert.ok(stepped !== null && stepped < 1.0 && stepped >= 0.85, `expected first step-down ~0.88, got ${stepped}`);
+
+  // Extended heavy lag clamps cleanly at minScale (0.65)
+  for (let i = 0; i < 300; i++) gov.sampleFrame(65);
+  assert.equal(gov.getScale(), 0.65);
+
+  // Sustained fast cool frames (< 25ms) for >6s gently recover resolution
+  let recovered: number | null = null;
+  for (let i = 0; i < 400; i++) {
+    const r = gov.sampleFrame(20);
+    if (r !== null) {
+      recovered = r;
+      break;
+    }
+  }
+  assert.ok(recovered !== null && recovered > 0.65, `expected recovery above 0.65, got ${recovered}`);
 });

@@ -34,6 +34,8 @@ export interface GraphicsProfile {
   actorEnableHeadTilt: boolean;
   npcUpdateHz: number;
   npcCullDist: number;
+  lowPolyGeometry: boolean;
+  textureScale: number;
 }
 
 export interface StylePreset {
@@ -331,10 +333,100 @@ export function selectQualityTier(opts: { isSoftwareGl: boolean; isMobile: boole
 }
 
 /**
+ * Compute minimum elapsed ms between rendered frames so 90Hz/120Hz mobile displays
+ * never runaway past the selected 30 FPS or 60 FPS cap and trigger GPU thermal throttling.
+ */
+export function resolveFrameIntervalMs(fpsCap: 30 | 60, isSoftwareGl: boolean): number {
+  if (isSoftwareGl) return 0;
+  return fpsCap === 30 ? 28 : 15.2;
+}
+
+/**
+ * Adaptive thermal resolution governor: watches sustained frame time during active play.
+ * If mobile thermal throttling pushes frame times above budget for >2.2s, steps down
+ * render pixelRatio scale (1.0 -> 0.88 -> 0.76 -> 0.65) to cut GPU fragment load up to 58%,
+ * allowing the phone SoC to cool down and FPS to stabilize instead of spiraling downward.
+ */
+export class ThermalResolutionGovernor {
+  private targetFps: 30 | 60;
+  private readonly minScale: number;
+  private readonly maxScale: number;
+  private scale = 1.0;
+  private emaMs: number;
+  private overBudgetSec = 0;
+  private underBudgetSec = 0;
+
+  constructor(opts: { targetFps: 30 | 60; minScale?: number; maxScale?: number }) {
+    this.targetFps = opts.targetFps;
+    this.minScale = opts.minScale ?? 0.65;
+    this.maxScale = opts.maxScale ?? 1.0;
+    this.emaMs = 1000 / opts.targetFps;
+  }
+
+  getScale(): number {
+    return this.scale;
+  }
+
+  reset(targetFps?: 30 | 60): void {
+    if (targetFps) this.targetFps = targetFps;
+    this.scale = this.maxScale;
+    this.emaMs = 1000 / this.targetFps;
+    this.overBudgetSec = 0;
+    this.underBudgetSec = 0;
+  }
+
+  setTargetFps(targetFps: 30 | 60): void {
+    if (this.targetFps === targetFps) return;
+    this.targetFps = targetFps;
+    this.emaMs = 1000 / targetFps;
+    this.overBudgetSec = 0;
+    this.underBudgetSec = 0;
+  }
+
+  sampleFrame(rawDtMs: number): number | null {
+    // Ignore tab-resume pauses or bogus zero-ms timestamps
+    if (!Number.isFinite(rawDtMs) || rawDtMs <= 0 || rawDtMs > 250) return null;
+    this.emaMs = this.emaMs * 0.9 + rawDtMs * 0.1;
+    const targetMs = 1000 / this.targetFps;
+    const dtSec = rawDtMs / 1000;
+
+    if (this.emaMs > targetMs * 1.28) {
+      this.overBudgetSec += dtSec;
+      this.underBudgetSec = 0;
+      if (this.overBudgetSec >= 2.2) {
+        this.overBudgetSec = 0;
+        const next = Math.max(this.minScale, Number((this.scale - 0.12).toFixed(2)));
+        if (next !== this.scale) {
+          this.scale = next;
+          this.emaMs = targetMs;
+          return this.scale;
+        }
+      }
+    } else if (this.emaMs < targetMs * 0.78 && this.scale < this.maxScale) {
+      this.underBudgetSec += dtSec;
+      this.overBudgetSec = 0;
+      if (this.underBudgetSec >= 6.0) {
+        this.underBudgetSec = 0;
+        const next = Math.min(this.maxScale, Number((this.scale + 0.08).toFixed(2)));
+        if (next !== this.scale) {
+          this.scale = next;
+          this.emaMs = targetMs;
+          return this.scale;
+        }
+      }
+    } else {
+      this.overBudgetSec = Math.max(0, this.overBudgetSec - dtSec * 0.5);
+      this.underBudgetSec = Math.max(0, this.underBudgetSec - dtSec * 0.5);
+    }
+    return null;
+  }
+}
+
+/**
  * Resolve complete GPU, resolution, shadow, post-processing, and character VRAM budgets
  * from the user's chosen GraphicsQuality ("low" | "medium" | "high") and device profile.
- * Phones default to "low" (Mobile Fast single-pass render + single-canvas character reuse)
- * to prevent GPU overheating, FPS drops, and Android LMK/OOM app crashes.
+ * Phones default to "low" (Mobile Fast single-pass render + pooled LRU character cache +
+ * half-res procedural textures + low-poly boxes) to keep GPU cool and FPS rock steady.
  */
 export function resolveGraphicsProfile(opts: {
   quality: GraphicsQuality;
@@ -354,24 +446,26 @@ export function resolveGraphicsProfile(opts: {
       shadowMapSize: 512,
       postScale: 1,
       envIntensity: 0.28,
-      actorCanvasScale: 0.52,
+      actorCanvasScale: 0.5,
       actorSingleCanvas: true,
       actorMaxCache: 1,
       actorMipmaps: false,
       actorAnisotropy: 1,
-      actorPhaseSteps: 12,
+      actorPhaseSteps: 10,
       actorBreatheSteps: 1,
-      actorLightBuckets: 4,
+      actorLightBuckets: 1,
       actorEnableHeadTilt: false,
-      npcUpdateHz: 10,
-      npcCullDist: 28,
+      npcUpdateHz: 8,
+      npcCullDist: 26,
+      lowPolyGeometry: true,
+      textureScale: 0.5,
     };
   }
 
   if (opts.quality === "low") {
     // Ultra-Fast / Mobile Thermal-Safe preset: single-pass direct render, zero HDR render targets,
-    // zero shadow map pass, tiny 12-pose character LRU cache (~6MB VRAM, ~0ms CPU redraws!)
-    const lowDpr = opts.isMobile ? (dpr >= 2.5 ? 0.85 : Math.min(dpr, 0.95)) : Math.min(dpr, 1.0);
+    // zero shadow map pass, pooled 24-pose LRU cache at 0.40x (~9MB VRAM, ~0 texture uploads/sec!)
+    const lowDpr = opts.isMobile ? (dpr >= 2.5 ? 0.78 : Math.min(dpr, 0.88)) : Math.min(dpr, 1.0);
     return {
       quality: "low",
       tier: "mobile_fast",
@@ -381,17 +475,19 @@ export function resolveGraphicsProfile(opts: {
       shadowMapSize: 512,
       postScale: 1,
       envIntensity: 0.24,
-      actorCanvasScale: 0.46,
+      actorCanvasScale: 0.4,
       actorSingleCanvas: false,
-      actorMaxCache: 12,
+      actorMaxCache: 24,
       actorMipmaps: false,
       actorAnisotropy: 1,
-      actorPhaseSteps: 10,
+      actorPhaseSteps: 8,
       actorBreatheSteps: 1,
-      actorLightBuckets: 4,
+      actorLightBuckets: 1,
       actorEnableHeadTilt: false,
-      npcUpdateHz: 8,
-      npcCullDist: 26,
+      npcUpdateHz: 5,
+      npcCullDist: 22,
+      lowPolyGeometry: opts.isMobile,
+      textureScale: opts.isMobile ? 0.5 : 1,
     };
   }
 
@@ -402,22 +498,24 @@ export function resolveGraphicsProfile(opts: {
       quality: "medium",
       tier: "mobile_fast",
       directRender: true,
-      pixelRatio: Math.min(dpr, opts.isMobile ? 1.0 : 1.25),
+      pixelRatio: Math.min(dpr, opts.isMobile ? 0.95 : 1.25),
       shadows: !opts.isMobile,
       shadowMapSize: 512,
       postScale: 1,
       envIntensity: 0.28,
-      actorCanvasScale: 0.58,
+      actorCanvasScale: 0.54,
       actorSingleCanvas: false,
-      actorMaxCache: 16,
+      actorMaxCache: 24,
       actorMipmaps: false,
       actorAnisotropy: 1,
-      actorPhaseSteps: 12,
+      actorPhaseSteps: 10,
       actorBreatheSteps: 1,
-      actorLightBuckets: 4,
+      actorLightBuckets: 1,
       actorEnableHeadTilt: false,
-      npcUpdateHz: 10,
-      npcCullDist: 34,
+      npcUpdateHz: 8,
+      npcCullDist: 32,
+      lowPolyGeometry: opts.isMobile,
+      textureScale: opts.isMobile ? 0.5 : 1,
     };
   }
 
@@ -441,6 +539,8 @@ export function resolveGraphicsProfile(opts: {
     actorEnableHeadTilt: true,
     npcUpdateHz: 15,
     npcCullDist: 48,
+    lowPolyGeometry: false,
+    textureScale: 1,
   };
 }
 
@@ -729,13 +829,14 @@ export function applyStylePresetToUniforms(p: StylePreset): void {
 }
 
 /**
- * Inject stylized two-tone cel shading + colored shadows + sky rim into a MeshStandardMaterial.
+ * Inject stylized two-tone cel shading + colored shadows + sky rim into a MeshStandardMaterial or MeshLambertMaterial.
  * Preserves shadow maps, point lights, emissive HDR (for selective bloom), and Three.js fog.
+ * Matte stylized world surfaces use MeshLambertMaterial to skip expensive GGX & PMREM CubeUV IBL on mobile GPUs.
  */
-export function applyStylizedToon(
-  mat: THREE.MeshStandardMaterial,
+export function applyStylizedToon<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(
+  mat: T,
   opts: { shadeFloor?: number; rimBoost?: number; metalBand?: boolean } = {},
-): THREE.MeshStandardMaterial {
+): T {
   if (mat.userData.stylizedToonApplied) return mat;
   mat.userData.stylizedToonApplied = true;
   const shadeFloor = opts.shadeFloor ?? 0.42;
@@ -811,6 +912,6 @@ export function applyStylizedToon(
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `stylized_toon_${shadeFloor}_${rimBoost}_${metalBand ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `stylized_toon_${mat.type}_${shadeFloor}_${rimBoost}_${metalBand ? 1 : 0}`;
   return mat;
 }

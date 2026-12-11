@@ -338,3 +338,32 @@ test("Gravity Pulse shatters Crystal Barrier at warning distance, blasts breakab
   const bossPulse = applyPlayerHitToBoss(boss, { x: 0, z: 0 }, true);
   assert.ok(bossPulse.dealt > 0);
 });
+
+test("AdMob reward claim always restores full 3 hearts even after repeated depletion cycles", () => {
+  const mem = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+  };
+  setPersistedCurrentLevel(2, { level1Completed: true }, mockStorage);
+  // Deplete all 3 hearts -> 0 hearts
+  let h = 3;
+  for (let i = 0; i < 3; i++) {
+    const res = consumeChanceHeart(h, mockStorage);
+    h = res.heartsRemaining;
+  }
+  assert.equal(h, 0);
+  // Claim rewarded ad -> must restore ALL 3 hearts (not 1!)
+  const claimed1 = claimRewardedAdHearts(mockStorage);
+  assert.equal(claimed1.level2Hearts, 3);
+  assert.equal(AD_REWARD_HEARTS, 3);
+  assert.equal(loadPlayerProgress(mockStorage).level2Hearts, 3);
+
+  // Deplete again and claim a second ad -> still restores ALL 3 hearts
+  consumeChanceHeart(1, mockStorage);
+  const claimed2 = claimRewardedAdHearts(mockStorage);
+  assert.equal(claimed2.level2Hearts, 3);
+  assert.equal(claimed2.totalAdsClaimed, 2);
+});

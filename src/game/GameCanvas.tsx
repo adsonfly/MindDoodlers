@@ -4,14 +4,17 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { applyGraphicsProfileToKit } from "../engine/pbr_kit";
 import { StylePostPipeline } from "../engine/post_pipeline";
 import {
   STYLE_PRESETS,
   STYLE_UNIFORMS,
+  ThermalResolutionGovernor,
   applyStylePresetToUniforms,
   blendStylePresets,
   markNoInk,
   raycastCameraColliders,
+  resolveFrameIntervalMs,
   resolveGraphicsProfile,
   type GraphicsQuality,
   type StylePreset,
@@ -233,7 +236,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       isSoftwareGl,
       devicePixelRatio: window.devicePixelRatio || 1,
     });
+    applyGraphicsProfileToKit(initialProfile);
     applyGraphicsProfileToActors(initialProfile);
+    let basePixelRatio = initialProfile.pixelRatio;
+    const thermalGov = new ThermalResolutionGovernor({ targetFps: fpsCapRef.current });
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isMobile && !isSoftwareGl && initialProfile.quality === "high",
@@ -323,7 +329,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         isSoftwareGl,
         devicePixelRatio: window.devicePixelRatio || 1,
       });
+      applyGraphicsProfileToKit(p);
       applyGraphicsProfileToActors(p);
+      basePixelRatio = p.pixelRatio;
+      thermalGov.reset(fpsCapRef.current);
+      frozenRendered = false;
       renderer.setPixelRatio(p.pixelRatio);
       renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight));
       renderer.shadowMap.enabled = p.shadows;
@@ -422,9 +432,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       ensureLevel1();
     }
 
-    // Opening Voiceover Audio Player
+    // Opening Voiceover Audio Player (lazy-loaded so idle memory stays low on mobile)
     const voAudio = new Audio("/audio/opening_vo.mp3");
-    voAudio.preload = "auto";
+    voAudio.preload = "none";
 
     // ---- 3. Game State ----
     const player: PlayerState = {
@@ -505,11 +515,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     let invertedMoodBlend = 0;
     let activePreset: StylePreset = STYLE_PRESETS.day;
+    let lastAppliedPreset: StylePreset | null = STYLE_PRESETS.day;
+    let lastMoodBlend = 0;
+    let frozenRendered = false;
 
-    const applyGameplayMood = (invBlend: number) => {
-      const k = Math.max(0, Math.min(1, invBlend));
-      const p = k > 0.005 ? blendStylePresets(STYLE_PRESETS.day, STYLE_PRESETS.inverted, k) : STYLE_PRESETS.day;
+    const applyPresetToScene = (p: StylePreset) => {
       activePreset = p;
+      if (p === lastAppliedPreset) return;
+      lastAppliedPreset = p;
       applyStylePresetToUniforms(p);
       for (let i = 0; i < 5; i++) {
         (skyMat.uniforms[`c${i}`].value as THREE.Color).set(p.skyStops[i]);
@@ -522,6 +535,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       hemi.intensity = p.hemiIntensity;
       sun.color.set(p.sunCol);
       sun.intensity = p.sunIntensity;
+    };
+
+    const applyGameplayMood = (invBlend: number) => {
+      const k = Math.max(0, Math.min(1, invBlend));
+      if (lastAppliedPreset === activePreset && Math.abs(k - lastMoodBlend) < 0.004) return;
+      lastMoodBlend = k;
+      const p =
+        k <= 0.005
+          ? STYLE_PRESETS.day
+          : k >= 0.995
+            ? STYLE_PRESETS.inverted
+            : blendStylePresets(STYLE_PRESETS.day, STYLE_PRESETS.inverted, k);
+      applyPresetToScene(p);
     };
 
     const setDayMood = (blend: number) => applyGameplayMood(blend);
@@ -541,22 +567,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         camera.fov = 48;
         camera.updateProjectionMatrix();
       }
-    };
-
-    const applyPresetToScene = (p: StylePreset) => {
-      activePreset = p;
-      applyStylePresetToUniforms(p);
-      for (let i = 0; i < 5; i++) {
-        (skyMat.uniforms[`c${i}`].value as THREE.Color).set(p.skyStops[i]);
-      }
-      fog.color.set(p.fogCol);
-      fog.near = p.fogNear;
-      fog.far = p.fogFar;
-      hemi.color.set(p.hemiSky);
-      hemi.groundColor.set(p.hemiGround);
-      hemi.intensity = p.hemiIntensity;
-      sun.color.set(p.sunCol);
-      sun.intensity = p.sunIntensity;
     };
 
     const resetGame = () => {
@@ -660,13 +670,33 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     };
 
+    const clearAllTouchInput = () => {
+      const ti = touchInputRef.current;
+      ti.moveX = 0;
+      ti.moveY = 0;
+      ti.sprint = false;
+      ti.jumpPressed = false;
+      ti.interactPressed = false;
+      ti.duckPressed = false;
+      ti.duckHeld = false;
+      ti.attackPressed = false;
+      ti.dodgePressed = false;
+      ti.gravityPulsePressed = false;
+      ti.camDeltaYaw = 0;
+      ti.camDeltaPitch = 0;
+    };
+
     const reviveWithAd = () => {
+      clearAllTouchInput();
+      lastHudSent = null;
       if (activeLevelRef.current === 2 && level2Ctrl) {
         level2Ctrl.reviveWithAdHearts();
       }
     };
 
     const declineAdRestart = () => {
+      clearAllTouchInput();
+      lastHudSent = null;
       if (activeLevelRef.current === 2 && level2Ctrl) {
         level2Ctrl.declineAdAndRestartLevel();
         onPhaseChangeRef.current("playing");
@@ -763,6 +793,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       postPipeline.resize(w, h);
+      frozenRendered = false;
     };
     const ro = new ResizeObserver(onResize);
     ro.observe(container);
@@ -783,6 +814,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const desiredCamPos = new THREE.Vector3();
     const desiredCamLook = new THREE.Vector3();
     const shadowWatcherPos = new THREE.Vector3(3.4, 0, -17.6);
+    const mergedInput: InputState = {
+      moveX: 0,
+      moveY: 0,
+      sprint: false,
+      jumpPressed: false,
+      interactPressed: false,
+      duckPressed: false,
+      duckHeld: false,
+      attackPressed: false,
+      dodgePressed: false,
+      gravityPulsePressed: false,
+      camDeltaYaw: 0,
+      camDeltaPitch: 0,
+    };
 
     const afterDraw = (cb: () => void) => {
       if (disposed) return;
@@ -872,8 +917,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         return;
       }
 
-      // 28ms threshold cleanly locks 30 FPS on 60Hz displays without jitter-dropping to 20 FPS
-      const minStepMs = !isSoftwareGl && fpsCapRef.current === 30 ? 28 : 0;
+      // Enforce exact 30/60 FPS ceiling so 90Hz/120Hz phones never runaway and thermally throttle
+      const minStepMs = resolveFrameIntervalMs(fpsCapRef.current, isSoftwareGl);
       const rawDtMs = Math.max(0, now - lastTime);
       if (rawDtMs < minStepMs) {
         scheduleNext();
@@ -918,20 +963,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ky /= kLen;
       }
 
-      const mergedInput: InputState = {
-        moveX: Math.abs(ti.moveX) > 0.04 ? ti.moveX : kx,
-        moveY: Math.abs(ti.moveY) > 0.04 ? ti.moveY : ky,
-        sprint: ti.sprint || keys.has("ShiftLeft") || keys.has("ShiftRight"),
-        jumpPressed: ti.jumpPressed || keys.has("Space"),
-        interactPressed: ti.interactPressed,
-        duckPressed: Boolean(ti.duckPressed),
-        duckHeld: Boolean(ti.duckHeld) || keys.has("KeyS") || keys.has("ArrowDown") || keys.has("KeyC"),
-        attackPressed: Boolean(ti.attackPressed),
-        dodgePressed: Boolean(ti.dodgePressed),
-        gravityPulsePressed: Boolean(ti.gravityPulsePressed),
-        camDeltaYaw: ti.camDeltaYaw,
-        camDeltaPitch: ti.camDeltaPitch,
-      };
+      mergedInput.moveX = Math.abs(ti.moveX) > 0.04 ? ti.moveX : kx;
+      mergedInput.moveY = Math.abs(ti.moveY) > 0.04 ? ti.moveY : ky;
+      mergedInput.sprint = ti.sprint || keys.has("ShiftLeft") || keys.has("ShiftRight");
+      mergedInput.jumpPressed = ti.jumpPressed || keys.has("Space");
+      mergedInput.interactPressed = ti.interactPressed;
+      mergedInput.duckPressed = Boolean(ti.duckPressed);
+      mergedInput.duckHeld = Boolean(ti.duckHeld) || keys.has("KeyS") || keys.has("ArrowDown") || keys.has("KeyC");
+      mergedInput.attackPressed = Boolean(ti.attackPressed);
+      mergedInput.dodgePressed = Boolean(ti.dodgePressed);
+      mergedInput.gravityPulsePressed = Boolean(ti.gravityPulsePressed);
+      mergedInput.camDeltaYaw = ti.camDeltaYaw;
+      mergedInput.camDeltaPitch = ti.camDeltaPitch;
       ti.camDeltaYaw = 0;
       ti.camDeltaPitch = 0;
       ti.interactPressed = false;
@@ -965,17 +1008,30 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         );
         sky.position.copy(camera.position);
 
-        postPipeline.render(scene, camera, {
-          preset: out.preset,
-          focusDist: out.focusDist,
-          dofScale: out.dofScale,
-        });
+        const isFrozen = pausedRef.current || Boolean(out.hud.level2?.outOfHearts);
+        if (!isFrozen || !frozenRendered) {
+          postPipeline.render(scene, camera, {
+            preset: out.preset,
+            focusDist: out.focusDist,
+            dofScale: out.dofScale,
+          });
+          frozenRendered = isFrozen;
+        }
+        if (!isSoftwareGl && !isFrozen) {
+          thermalGov.setTargetFps(fpsCapRef.current);
+          const nextRes = thermalGov.sampleFrame(rawDtMs);
+          if (nextRes !== null) {
+            renderer.setPixelRatio(Math.max(0.5, basePixelRatio * nextRes));
+            renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight));
+          }
+        }
 
         hudTimer += dt;
         const urgentActionFlip =
           lastHudSent?.level2?.isDucking !== out.hud.level2?.isDucking ||
           lastHudSent?.level2?.gravityPulseActive !== out.hud.level2?.gravityPulseActive ||
-          lastHudSent?.level2?.outOfHearts !== out.hud.level2?.outOfHearts;
+          lastHudSent?.level2?.outOfHearts !== out.hud.level2?.outOfHearts ||
+          lastHudSent?.level2?.playerHp !== out.hud.level2?.playerHp;
         if (hudTimer >= 0.08 || urgentActionFlip || isSoftwareGl) {
           hudTimer = 0;
           if (hasHudChanged(lastHudSent, out.hud)) {
@@ -1352,7 +1408,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ? camera.position.distanceTo(camLook)
           : camera.position.distanceTo(player.pos);
       const dofScale = curPhase === "opening" || curPhase === "cutscene" ? 1.0 : curPhase === "title" ? 0.55 : 0.32;
-      postPipeline.render(scene, camera, { preset: activePreset, focusDist, dofScale });
+      const isFrozenL1 = pausedRef.current && curPhase === "playing";
+      if (!isFrozenL1 || !frozenRendered) {
+        postPipeline.render(scene, camera, { preset: activePreset, focusDist, dofScale });
+        frozenRendered = isFrozenL1;
+      }
+      if (!isSoftwareGl && !isFrozenL1) {
+        thermalGov.setTargetFps(fpsCapRef.current);
+        const nextRes = thermalGov.sampleFrame(rawDtMs);
+        if (nextRes !== null) {
+          renderer.setPixelRatio(Math.max(0.5, basePixelRatio * nextRes));
+          renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight));
+        }
+      }
 
       hudTimer += dt;
       if (hudTimer >= 0.1 || isSoftwareGl) {

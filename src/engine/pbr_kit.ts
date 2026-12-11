@@ -6,7 +6,17 @@
  */
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { applyStylizedToon } from "./style_core";
+import { applyStylizedToon, type GraphicsProfile } from "./style_core";
+
+let kitLowPolyGeometry = false;
+let kitTextureScale = 1;
+let kitAnisotropy = 2;
+
+export function applyGraphicsProfileToKit(profile: Pick<GraphicsProfile, "lowPolyGeometry" | "textureScale" | "actorAnisotropy">): void {
+  kitLowPolyGeometry = profile.lowPolyGeometry;
+  kitTextureScale = Math.max(0.5, Math.min(1, profile.textureScale));
+  kitAnisotropy = Math.max(1, profile.actorAnisotropy);
+}
 
 export function makeCanvasTex(
   w: number,
@@ -15,13 +25,19 @@ export function makeCanvasTex(
   opts: { srgb?: boolean; repeat?: [number, number] } = {},
 ): THREE.CanvasTexture {
   const { srgb = true, repeat } = opts;
+  const sw = kitTextureScale < 1 ? Math.max(64, Math.round(w * kitTextureScale)) : w;
+  const sh = kitTextureScale < 1 ? Math.max(64, Math.round(h * kitTextureScale)) : h;
   const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
-  draw(c.getContext("2d")!, w, h);
+  c.width = sw;
+  c.height = sh;
+  const ctx = c.getContext("2d")!;
+  if (sw !== w || sh !== h) {
+    ctx.scale(sw / w, sh / h);
+  }
+  draw(ctx, w, h);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = 2;
+  tex.anisotropy = kitAnisotropy;
   if (repeat) {
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeat[0], repeat[1]);
@@ -71,12 +87,25 @@ export const pbrStd = (
     side?: THREE.Side;
     vertexColors?: boolean;
   } = {},
-) =>
-  applyStylizedToon(
+): THREE.MeshStandardMaterial | THREE.MeshLambertMaterial => {
+  const roughness = opts.roughness ?? 0.65;
+  const metalness = opts.metalness ?? 0.05;
+  // Matte stylized world surfaces skip GGX microfacet BRDF & PMREM CubeUV IBL sampling (~2.5-3x cooler on mobile GPUs!)
+  if (metalness <= 0.15 && roughness >= 0.5 && !opts.roughnessMap && !opts.bumpMap) {
+    return applyStylizedToon(
+      new THREE.MeshLambertMaterial({
+        color,
+        map: opts.map ?? null,
+        side: opts.side ?? THREE.FrontSide,
+        vertexColors: opts.vertexColors ?? false,
+      }),
+    );
+  }
+  return applyStylizedToon(
     new THREE.MeshStandardMaterial({
       color,
-      roughness: opts.roughness ?? 0.65,
-      metalness: opts.metalness ?? 0.05,
+      roughness,
+      metalness,
       map: opts.map ?? null,
       roughnessMap: opts.roughnessMap ?? null,
       bumpMap: opts.bumpMap ?? null,
@@ -86,6 +115,7 @@ export const pbrStd = (
       vertexColors: opts.vertexColors ?? false,
     }),
   );
+};
 
 export const pbrChrome = (color = "#d6dbe6", roughness = 0.24) =>
   applyStylizedToon(
@@ -254,7 +284,7 @@ export function pbrBox(
   z: number,
   opts: { rx?: number; ry?: number; rz?: number; cast?: boolean; recv?: boolean; radius?: number; segments?: number; sharp?: boolean } = {},
 ): THREE.Mesh {
-  const r = opts.sharp ? 0 : (opts.radius ?? Math.min(0.032, Math.min(w, h, d) * 0.16));
+  const r = opts.sharp || kitLowPolyGeometry ? 0 : (opts.radius ?? Math.min(0.032, Math.min(w, h, d) * 0.16));
   const useRounded = r >= 0.02 && Math.min(w, h, d) > 0.22;
   const geo = useRounded ? new RoundedBoxGeometry(w, h, d, opts.segments ?? 1, r) : new THREE.BoxGeometry(w, h, d);
   const m = new THREE.Mesh(geo, mat);

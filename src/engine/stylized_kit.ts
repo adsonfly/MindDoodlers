@@ -380,20 +380,20 @@ export function texPuffyCloud(): THREE.CanvasTexture {
 // =========================================================================
 
 export interface StylizedPool {
-  cottageWall?: THREE.MeshStandardMaterial;
-  roofTerracotta?: THREE.MeshStandardMaterial;
-  roofSlate?: THREE.MeshStandardMaterial;
-  cottageStone?: THREE.MeshStandardMaterial;
-  cottageDoor?: THREE.MeshStandardMaterial;
-  cottageBrass?: THREE.MeshStandardMaterial;
-  shutterSlate?: THREE.MeshStandardMaterial;
-  shutterGreen?: THREE.MeshStandardMaterial;
-  awningMats: Map<string, THREE.MeshStandardMaterial>;
-  treeBark?: THREE.MeshStandardMaterial;
-  leafMats: Map<string, THREE.MeshStandardMaterial>;
-  chestWood?: THREE.MeshStandardMaterial;
-  chestIron?: THREE.MeshStandardMaterial;
-  chestGold?: THREE.MeshStandardMaterial;
+  cottageWall?: THREE.Material;
+  roofTerracotta?: THREE.Material;
+  roofSlate?: THREE.Material;
+  cottageStone?: THREE.Material;
+  cottageDoor?: THREE.Material;
+  cottageBrass?: THREE.Material;
+  shutterSlate?: THREE.Material;
+  shutterGreen?: THREE.Material;
+  awningMats: Map<string, THREE.Material>;
+  treeBark?: THREE.Material;
+  leafMats: Map<string, THREE.Material>;
+  chestWood?: THREE.Material;
+  chestIron?: THREE.Material;
+  chestGold?: THREE.Material;
 }
 
 export function createStylizedPool(): StylizedPool {

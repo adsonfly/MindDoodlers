@@ -9,7 +9,7 @@
  *  - Level 2 Cinematics (Letterbox, Dialogue Speaker/Subtitle, Skip)
  *  - Level 2 Complete Overlay (Mastery Metrics & Level 3 — The Sleeping Giant unlock)
  */
-import React, { useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { GraphicsQuality } from "../engine/style_core";
 import { sound } from "./audio";
 import type { Level2State } from "./level2/types";
@@ -81,6 +81,88 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   const camPointerId = useRef<number | null>(null);
   const camPrev = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
+  const l2 = hud.activeLevel === 2 ? hud.level2 : null;
+  const isCinematic = hud.phase === "opening" || hud.phase === "cutscene";
+  const controlsVisible = hud.phase === "playing" && !l2?.outOfHearts && !paused;
+
+  const resetJoy = useCallback(() => {
+    joyPointerId.current = null;
+    touchInputRef.current.moveX = 0;
+    touchInputRef.current.moveY = 0;
+    touchInputRef.current.sprint = false;
+    setJoyKnob((prev) => (prev.active || prev.x !== 0 || prev.y !== 0 ? { x: 0, y: 0, active: false, sprint: false } : prev));
+  }, [touchInputRef]);
+
+  const resetAllTouchControls = useCallback(() => {
+    resetJoy();
+    camPointerId.current = null;
+    touchInputRef.current.duckHeld = false;
+  }, [resetJoy, touchInputRef]);
+
+  // CRITICAL FOR MOBILE: Whenever HUD hides (cutscenes like HOLE_JUMP, pause, AdMob modal)
+  // or Level 2 state changes or browser loses focus, immediately release joystick & camera pointers
+  // so movement can NEVER stick in one direction!
+  useEffect(() => {
+    if (!controlsVisible) {
+      resetAllTouchControls();
+    }
+  }, [controlsVisible, l2?.state, resetAllTouchControls]);
+
+  const updateJoy = useCallback(
+    (px: number, py: number) => {
+      const dx = px - joyOrigin.current.x;
+      const dy = py - joyOrigin.current.y;
+      const dist = Math.hypot(dx, dy);
+      const clamped = Math.min(JOY_RADIUS, dist);
+      const ang = Math.atan2(dy, dx);
+      const kx = dist > 1 ? Math.cos(ang) * clamped : 0;
+      const ky = dist > 1 ? Math.sin(ang) * clamped : 0;
+      const normX = kx / JOY_RADIUS;
+      const normY = -ky / JOY_RADIUS;
+      const sprint = clamped / JOY_RADIUS > 0.78;
+      touchInputRef.current.moveX = normX;
+      touchInputRef.current.moveY = normY;
+      touchInputRef.current.sprint = sprint;
+      setJoyKnob({ x: kx, y: ky, active: true, sprint });
+    },
+    [touchInputRef],
+  );
+
+  useEffect(() => {
+    const onWinMove = (e: PointerEvent) => {
+      if (joyPointerId.current !== null && e.pointerId === joyPointerId.current) {
+        updateJoy(e.clientX, e.clientY);
+      }
+    };
+    const onWinUp = (e: PointerEvent) => {
+      if (joyPointerId.current !== null && e.pointerId === joyPointerId.current) {
+        resetJoy();
+      }
+      if (camPointerId.current !== null && e.pointerId === camPointerId.current) {
+        camPointerId.current = null;
+      }
+    };
+    const onBlurOrHide = () => {
+      resetAllTouchControls();
+    };
+    const onVisChange = () => {
+      if (document.hidden) resetAllTouchControls();
+    };
+    window.addEventListener("pointermove", onWinMove);
+    window.addEventListener("pointerup", onWinUp);
+    window.addEventListener("pointercancel", onWinUp);
+    window.addEventListener("blur", onBlurOrHide);
+    document.addEventListener("visibilitychange", onVisChange);
+    return () => {
+      window.removeEventListener("pointermove", onWinMove);
+      window.removeEventListener("pointerup", onWinUp);
+      window.removeEventListener("pointercancel", onWinUp);
+      window.removeEventListener("blur", onBlurOrHide);
+      document.removeEventListener("visibilitychange", onVisChange);
+      resetAllTouchControls();
+    };
+  }, [resetAllTouchControls, resetJoy, updateJoy]);
+
   const toggleMute = () => {
     const next = !muted;
     sound.setMuted(next);
@@ -88,57 +170,55 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   };
 
   const onJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (joyPointerId.current !== null) return;
+    e.preventDefault();
     e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    sound.unlock();
+    // Always allow fresh touch capture on mobile (never stay locked by a stale pointerId!)
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Some WebViews throw if pointer capture is unavailable; pointer move still works
+    }
     joyPointerId.current = e.pointerId;
     const rect = e.currentTarget.getBoundingClientRect();
     joyOrigin.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     updateJoy(e.clientX, e.clientY);
   };
 
-  const updateJoy = (px: number, py: number) => {
-    const dx = px - joyOrigin.current.x;
-    const dy = py - joyOrigin.current.y;
-    const dist = Math.hypot(dx, dy);
-    const clamped = Math.min(JOY_RADIUS, dist);
-    const ang = Math.atan2(dy, dx);
-    const kx = Math.cos(ang) * clamped;
-    const ky = Math.sin(ang) * clamped;
-    const normX = kx / JOY_RADIUS;
-    const normY = -ky / JOY_RADIUS;
-    const sprint = clamped / JOY_RADIUS > 0.78;
-    touchInputRef.current.moveX = normX;
-    touchInputRef.current.moveY = normY;
-    touchInputRef.current.sprint = sprint;
-    setJoyKnob({ x: kx, y: ky, active: true, sprint });
-  };
-
   const onJoyMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== joyPointerId.current) return;
+    e.preventDefault();
     e.stopPropagation();
     updateJoy(e.clientX, e.clientY);
   };
 
   const onJoyUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerId !== joyPointerId.current) return;
+    if (joyPointerId.current !== null && e.pointerId !== joyPointerId.current) return;
     e.stopPropagation();
-    joyPointerId.current = null;
-    touchInputRef.current.moveX = 0;
-    touchInputRef.current.moveY = 0;
-    touchInputRef.current.sprint = false;
-    setJoyKnob({ x: 0, y: 0, active: false, sprint: false });
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+    resetJoy();
   };
 
   const onCamDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (camPointerId.current !== null) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors
+    }
     camPointerId.current = e.pointerId;
     camPrev.current = { x: e.clientX, y: e.clientY };
   };
 
   const onCamMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== camPointerId.current) return;
+    e.preventDefault();
     const dx = e.clientX - camPrev.current.x;
     const dy = e.clientY - camPrev.current.y;
     camPrev.current = { x: e.clientX, y: e.clientY };
@@ -147,7 +227,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   };
 
   const onCamUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerId !== camPointerId.current) return;
+    if (camPointerId.current !== null && e.pointerId !== camPointerId.current) return;
     camPointerId.current = null;
   };
 
@@ -157,9 +237,6 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
     const rem = s % 60;
     return `${m}:${rem.toString().padStart(2, "0")}`;
   };
-
-  const l2 = hud.activeLevel === 2 ? hud.level2 : null;
-  const isCinematic = hud.phase === "opening" || hud.phase === "cutscene";
 
   return (
     <div style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "hidden" }}>
@@ -375,6 +452,9 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               onPointerMove={onCamMove}
               onPointerUp={onCamUp}
               onPointerCancel={onCamUp}
+              onLostPointerCapture={() => {
+                camPointerId.current = null;
+              }}
               style={{
                 position: "absolute",
                 top: 0,
@@ -406,14 +486,17 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 {l2 && (
                   <div
                     aria-label={`Health ${l2.playerHp} of ${l2.playerMaxHp}`}
+                    data-hearts={l2.playerHp}
                     style={{
                       display: "flex",
                       alignItems: "center",
-                      gap: 3,
-                      background: "rgba(18, 22, 36, 0.84)",
+                      gap: 4,
+                      flexShrink: 0,
+                      whiteSpace: "nowrap",
+                      background: "rgba(18, 22, 36, 0.88)",
                       border: "2px solid #241726",
                       borderRadius: 10,
-                      padding: "4px 8px",
+                      padding: "4px 9px",
                     }}
                   >
                     {Array.from({ length: l2.playerMaxHp }).map((_, i) => (
@@ -654,37 +737,45 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             </div>
           )}
 
-          {/* LEFT VIRTUAL JOYSTICK */}
+          {/* LEFT VIRTUAL JOYSTICK (360° Free-Move in Explore, Hole Chase & Combat) */}
           <div
             onPointerDown={onJoyDown}
             onPointerMove={onJoyMove}
             onPointerUp={onJoyUp}
             onPointerCancel={onJoyUp}
+            onLostPointerCapture={resetJoy}
             aria-label="Movement Joystick"
+            data-active={joyKnob.active ? "true" : "false"}
             style={{
               position: "absolute",
               left: "max(24px, env(safe-area-inset-left))",
               bottom: 22,
-              width: 124,
-              height: 124,
+              width: 128,
+              height: 128,
               borderRadius: "50%",
-              background: "rgba(18, 22, 36, 0.42)",
-              border: joyKnob.sprint ? "2.5px solid #38bdf8" : "2px solid rgba(255,255,255,0.32)",
+              background: "rgba(18, 22, 36, 0.48)",
+              border: joyKnob.sprint ? "2.5px solid #38bdf8" : "2px solid rgba(255,255,255,0.38)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               pointerEvents: "auto",
               touchAction: "none",
+              userSelect: "none",
             }}
           >
+            <span style={{ position: "absolute", top: 6, fontSize: 10, color: "rgba(255,255,255,0.42)", pointerEvents: "none" }}>▲</span>
+            <span style={{ position: "absolute", bottom: 6, fontSize: 10, color: "rgba(255,255,255,0.42)", pointerEvents: "none" }}>▼</span>
+            <span style={{ position: "absolute", left: 8, fontSize: 10, color: "rgba(255,255,255,0.42)", pointerEvents: "none" }}>◀</span>
+            <span style={{ position: "absolute", right: 8, fontSize: 10, color: "rgba(255,255,255,0.42)", pointerEvents: "none" }}>▶</span>
             <div
               style={{
                 width: 48,
                 height: 48,
                 borderRadius: "50%",
-                background: joyKnob.active ? "#38bdf8" : "rgba(255, 255, 255, 0.72)",
+                background: joyKnob.active ? "#38bdf8" : "rgba(255, 255, 255, 0.78)",
                 border: "2px solid #1e1424",
                 transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)`,
+                pointerEvents: "none",
               }}
             />
           </div>

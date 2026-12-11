@@ -12,7 +12,7 @@
  */
 import * as THREE from "three";
 import { makeCanvasTex, pbrBox, pbrCyl, pbrStd } from "../../engine/pbr_kit";
-import { disposeObject3D, markNoInk } from "../../engine/style_core";
+import { disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../../engine/style_core";
 import { makePaintedMetalMat, texAshlarStone, texPaintedPlanks } from "../../engine/stylized_kit";
 import {
   LANE_WIDTH,
@@ -277,6 +277,7 @@ export function buildTunnelWorld(): TunnelWorldBuild {
       redLight.position.set(0, 4.72, 0.22);
       rib.add(redLight);
     }
+    mergeStaticMeshesByMaterial(rib);
     rib.visible = isTunnelSegmentVisible(d, 0);
     root.add(rib);
     cullableProps.push({ dist: d, group: rib });
@@ -559,6 +560,9 @@ export function buildTunnelWorld(): TunnelWorldBuild {
       }
     }
 
+    if (Object.keys(parts).length === 0) {
+      mergeStaticMeshesByMaterial(g);
+    }
     root.add(g);
     animated.push({ cfg, group: g, parts });
   }
