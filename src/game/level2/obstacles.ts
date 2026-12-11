@@ -400,12 +400,12 @@ export function getCheckpointForDistance(dist: number): Level2CheckpointId {
 }
 
 export function getTargetSlideSpeed(dist: number): number {
-  // PRD: Initial 7 m/s -> Typical 9-11 m/s -> Max 13 m/s across 4 zones
-  if (dist < 20) return 7.4 + (dist / 20) * 1.4;
-  if (dist < 152) return 9.2 + ((dist - 20) / 132) * 1.0; // Zone 1: 9.2..10.2
-  if (dist < 288) return 10.2 + ((dist - 152) / 136) * 0.9; // Zone 2: 10.2..11.1
-  if (dist < 426) return 11.1 + ((dist - 288) / 138) * 1.1; // Zone 3: 11.1..12.2
-  return Math.min(13.0, 12.2 + ((dist - 426) / 134) * 0.8); // Zone 4: 12.2..13.0
+  // Fast, exhilarating underground pursuit: 12.0 m/s launch -> 14.0..20.5 m/s across 4 zones
+  if (dist < 20) return 12.0 + (dist / 20) * 2.0; // Launch: 12.0..14.0 m/s
+  if (dist < 152) return 14.0 + ((dist - 20) / 132) * 1.8; // Zone 1: 14.0..15.8 m/s
+  if (dist < 288) return 15.8 + ((dist - 152) / 136) * 1.6; // Zone 2: 15.8..17.4 m/s
+  if (dist < 426) return 17.4 + ((dist - 288) / 138) * 1.6; // Zone 3: 17.4..19.0 m/s
+  return Math.min(20.5, 19.0 + ((dist - 426) / 134) * 1.5); // Zone 4: 19.0..20.5 m/s
 }
 
 export interface TunnelFrame {

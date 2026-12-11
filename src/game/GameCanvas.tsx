@@ -22,6 +22,7 @@ import { Level02Controller } from "./level2/Level02Controller";
 import type { Level2State } from "./level2/types";
 import { buildOpeningStoryWorld } from "./openingStoryWorld";
 import { PHYS, respawnAtCheckpoint, stepPlayerPhysics } from "./physics";
+import { setPersistedCurrentLevel } from "./progressStorage";
 import type { ActiveLevel, GamePhase, HudSnapshot, InputState, PlayerState } from "./types";
 
 interface GameCanvasProps {
@@ -36,6 +37,8 @@ interface GameCanvasProps {
   level2JumpRequest: { state: Level2State; zone?: number; seq: number } | null;
   skipCutsceneSignal: number;
   respawnSignal: number;
+  reviveAdSignal: number;
+  declineAdRestartSignal: number;
   onPhaseChange: (p: GamePhase) => void;
   onActiveLevelChange: (lvl: ActiveLevel) => void;
   onTogglePause: () => void;
@@ -70,6 +73,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   level2JumpRequest,
   skipCutsceneSignal,
   respawnSignal,
+  reviveAdSignal,
+  declineAdRestartSignal,
   onPhaseChange,
   onActiveLevelChange,
   onTogglePause,
@@ -100,6 +105,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     jumpLevel2: (st: Level2State, zone?: number) => void;
     skipCutscene: () => void;
     respawn: () => void;
+    reviveWithAd: () => void;
+    declineAdRestart: () => void;
   } | null>(null);
 
   useEffect(() => {
@@ -127,6 +134,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   useEffect(() => {
     if (respawnSignal > 0) actionsRef.current?.respawn();
   }, [respawnSignal]);
+
+  useEffect(() => {
+    if (reviveAdSignal > 0) actionsRef.current?.reviveWithAd();
+  }, [reviveAdSignal]);
+
+  useEffect(() => {
+    if (declineAdRestartSignal > 0) actionsRef.current?.declineAdRestart();
+  }, [declineAdRestartSignal]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -247,6 +262,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const qs = new URLSearchParams(window.location.search);
     const level2AtParam = qs.get("level2At") as Level2State | null;
     const level2ZoneParam = qs.get("zone") ? Number(qs.get("zone")) : undefined;
+    const level2SeekT = qs.get("t") !== null ? Number(qs.get("t")) : undefined;
+    const level2NearWell = qs.get("nearWell") === "1";
+    const level2OutOfHearts = qs.get("outOfHearts") === "1";
     const bootLevel2 = qs.get("level") === "2" || Boolean(level2AtParam);
     if (bootLevel2) {
       const l2 = ensureLevel2();
@@ -254,7 +272,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       level.root.visible = false;
       hero.group.visible = false;
       if (level2AtParam) {
-        l2.enterState(level2AtParam, { zone: level2ZoneParam });
+        l2.enterState(level2AtParam, {
+          zone: level2ZoneParam,
+          seekT: Number.isFinite(level2SeekT) ? level2SeekT : undefined,
+          nearWell: level2NearWell,
+          outOfHearts: level2OutOfHearts,
+        });
       } else {
         l2.startFresh();
       }
@@ -486,11 +509,34 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       } else if (phaseRef.current === "cutscene") {
         cutsceneT = CUTSCENE_DURATION;
         shadowWatcher.group.visible = false;
+        setPersistedCurrentLevel(2, { level1Completed: true });
         onPhaseChangeRef.current("complete");
       }
     };
 
-    actionsRef.current = { resetGame, startOpening, startLevel2, jumpLevel2, skipCutscene, respawn: triggerRespawn };
+    const reviveWithAd = () => {
+      if (activeLevelRef.current === 2 && level2Ctrl) {
+        level2Ctrl.reviveWithAdHearts();
+      }
+    };
+
+    const declineAdRestart = () => {
+      if (activeLevelRef.current === 2 && level2Ctrl) {
+        level2Ctrl.declineAdAndRestartLevel();
+        onPhaseChangeRef.current("playing");
+      }
+    };
+
+    actionsRef.current = {
+      resetGame,
+      startOpening,
+      startLevel2,
+      jumpLevel2,
+      skipCutscene,
+      respawn: triggerRespawn,
+      reviveWithAd,
+      declineAdRestart,
+    };
 
     // ---- 4. Desktop Keyboard & Mouse Drag Input ----
     const keys = new Set<string>();
@@ -1057,6 +1103,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         if (cutsceneT >= CUTSCENE_DURATION) {
           shadowWatcher.group.visible = false;
+          setPersistedCurrentLevel(2, { level1Completed: true });
           onPhaseChangeRef.current("complete");
         }
       }

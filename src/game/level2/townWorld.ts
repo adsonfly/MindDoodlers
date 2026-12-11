@@ -43,7 +43,19 @@ export interface TownWorldBuild {
   elevatorPos: THREE.Vector3;
   rooftopPerchPos: THREE.Vector3;
   chaseWaypoints: THREE.Vector3[];
-  update: (timeSec: number, camPos: THREE.Vector3, opts: { corePresent: boolean; wellOpen: boolean; alarmRed: boolean; thiefFleeing: boolean }) => void;
+  update: (
+    timeSec: number,
+    camPos: THREE.Vector3,
+    opts: {
+      corePresent: boolean;
+      wellOpen: boolean;
+      wellHatchSnap?: boolean;
+      alarmRed: boolean;
+      thiefFleeing: boolean;
+      glassShatterAge?: number;
+      showWellArrow?: boolean;
+    },
+  ) => void;
   dispose: () => void;
 }
 
@@ -258,42 +270,67 @@ export function buildTownWorld(): TownWorldBuild {
   addBoxCol("town_fountain", 0, 1.2, 8.2, 5.2, 2.6, 5.2);
 
   // ---- 5. Central Public Machine housing the Gravity Stabilizer Core (0, 0, 18.5) ----
+  // Proportioned to MindDoodlers character reach height (gem sits at y = 1.38 right at hand/eye level!)
   const coreMachinePos = new THREE.Vector3(0, 0, 18.5);
   const ironMat = makePaintedMetalMat("#465266", 0.38);
   const machine = new THREE.Group();
   machine.position.copy(coreMachinePos);
-  pbrCyl(machine, 1.35, 1.55, 0.42, towerStoneMat, 0, 0.21, 0, { seg: 12 });
-  pbrBox(machine, 1.3, 1.15, 1.3, ironMat, 0, 0.96, 0, { radius: 0.06 });
-  // Brass protective housing ribs around the core
+  pbrCyl(machine, 1.45, 1.65, 0.26, towerStoneMat, 0, 0.13, 0, { seg: 14 });
+  pbrBox(machine, 1.18, 0.66, 1.18, ironMat, 0, 0.58, 0, { radius: 0.06 });
+  // Brass protective housing ribs around the core chamber (y = 0.91 .. 1.88)
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-    pbrBox(machine, 0.12, 1.15, 0.12, brassMat, Math.cos(a) * 0.54, 2.05, Math.sin(a) * 0.54, { radius: 0.02 });
+    pbrBox(machine, 0.1, 0.98, 0.1, brassMat, Math.cos(a) * 0.54, 1.4, Math.sin(a) * 0.54, { radius: 0.02 });
   }
-  pbrCyl(machine, 0.78, 0.85, 0.22, brassMat, 0, 2.65, 0, { seg: 10 });
+  pbrCyl(machine, 0.74, 0.82, 0.18, brassMat, 0, 1.94, 0, { seg: 10 });
   const glassCyl = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.55, 0.55, 1.05, 12, 1, true),
-    new THREE.MeshBasicMaterial({ color: "#a5f3fc", transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false }),
+    new THREE.CylinderGeometry(0.56, 0.56, 0.94, 14, 1, true),
+    new THREE.MeshBasicMaterial({ color: "#a5f3fc", transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false }),
   );
-  glassCyl.position.y = 2.05;
+  glassCyl.position.y = 1.38;
   markNoInk(glassCyl);
   machine.add(glassCyl);
 
-  // The Glowing Gravity Stabilizer Core inside the housing!
+  // Shatter glass shards & cyan burst sparks when the Thief rips open the Core housing!
+  const shatterShards: { mesh: THREE.Mesh; vx: number; vy: number; vz: number; rx: number; rz: number }[] = [];
+  const shardMat = new THREE.MeshBasicMaterial({ color: "#bae6fd", transparent: true, opacity: 0.92, side: THREE.DoubleSide });
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + 0.25;
+    const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.11 + (i % 3) * 0.03, 0), shardMat);
+    shard.visible = false;
+    markNoInk(shard);
+    machine.add(shard);
+    shatterShards.push({
+      mesh: shard,
+      vx: Math.cos(a) * (2.6 + (i % 3) * 0.8),
+      vy: 1.8 + (i % 4) * 0.7,
+      vz: Math.sin(a) * (2.6 + (i % 3) * 0.8),
+      rx: 6 + i,
+      rz: 5 + i * 0.7,
+    });
+  }
+
+  // The Glowing Gravity Stabilizer Core inside the housing! (Extra-clear faceted gem silhouette at y = 1.38)
   const coreMesh = new THREE.Group();
-  coreMesh.position.set(0, 2.05, 0);
+  coreMesh.position.set(0, 1.38, 0);
   const coreCrystalMat = new THREE.MeshStandardMaterial({
     color: "#38bdf8",
     emissive: "#22d3ee",
-    emissiveIntensity: 1.9,
-    roughness: 0.15,
-    metalness: 0.2,
+    emissiveIntensity: 2.1,
+    roughness: 0.12,
+    metalness: 0.18,
   });
-  const coreCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), coreCrystalMat);
-  const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.045, 8, 20), brassMat);
-  coreMesh.add(coreCrystal, coreRing);
+  const coreCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), coreCrystalMat);
+  coreCrystal.scale.set(0.88, 1.24, 0.88);
+  const coreInner = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.19, 0),
+    new THREE.MeshBasicMaterial({ color: "#ffffff" }),
+  );
+  const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.05, 8, 22), brassMat);
+  coreMesh.add(coreCrystal, coreInner, coreRing);
   machine.add(coreMesh);
   root.add(machine);
-  addBoxCol("core_machine", coreMachinePos.x, 1.3, coreMachinePos.z, 2.1, 2.8, 2.1);
+  addBoxCol("core_machine", coreMachinePos.x, 1.0, coreMachinePos.z, 2.0, 2.2, 2.0);
 
   // ---- 6. 10 Distinctive Town Buildings (Half-Timbered Cottages & Shops) ----
   const winMat = new THREE.MeshStandardMaterial({
@@ -410,43 +447,92 @@ export function buildTownWorld(): TownWorldBuild {
   const wellPos = new THREE.Vector3(24.0, 0, -23.5);
   const wellGroup = new THREE.Group();
   wellGroup.position.copy(wellPos);
-  // Cracked stone apron surrounding the well
+  // Wide cracked stone apron surrounding the well
   const crackedStoneMat = pbrStd("#ffffff", { map: texAshlarStone("#b8afa2", "#9e9487", "#362f2b", 123, [3, 3]), roughness: 0.9 });
-  pbrCyl(wellGroup, 3.6, 3.9, 0.14, crackedStoneMat, 0, 0.07, 0, { seg: 12, cast: false });
-  // Dark abyss hole inside the stone ring
+  pbrCyl(wellGroup, 4.1, 4.4, 0.14, crackedStoneMat, 0, 0.07, 0, { seg: 16, cast: false });
+
+  // Deep abyss dark opening + concentric glowing depth vortex rings so the open hole is unmistakably readable!
   const holePit = new THREE.Mesh(
-    new THREE.CircleGeometry(1.55, 16),
-    new THREE.MeshBasicMaterial({ color: "#08060f" }),
+    new THREE.CircleGeometry(1.92, 24),
+    new THREE.MeshBasicMaterial({ color: "#05040d" }),
   );
   holePit.rotation.x = -Math.PI / 2;
-  holePit.position.y = 0.18;
+  holePit.position.y = 0.22;
   markNoInk(holePit);
   wellGroup.add(holePit);
-  // Broken stone well wall segments around the pit
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    const segH = i === 2 ? 0.32 : 0.72 + (i % 2) * 0.16;
-    pbrBox(wellGroup, 1.25, segH, 0.42, crackedStoneMat, Math.cos(a) * 1.68, segH / 2 + 0.12, Math.sin(a) * 1.68, {
+
+  const wellDepthRings: THREE.Mesh[] = [];
+  for (let i = 0; i < 3; i++) {
+    const r = 1.65 - i * 0.45;
+    const dr = new THREE.Mesh(
+      new THREE.RingGeometry(r - 0.08, r, 24),
+      new THREE.MeshBasicMaterial({
+        color: i === 0 ? "#38bdf8" : i === 1 ? "#0284c7" : "#1d4ed8",
+        transparent: true,
+        opacity: 0.72 - i * 0.14,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    dr.rotation.x = -Math.PI / 2;
+    dr.position.y = 0.24 + i * 0.005;
+    markNoInk(dr);
+    wellGroup.add(dr);
+    wellDepthRings.push(dr);
+  }
+
+  // Thick circular stone well curb wall (lower gap on South-front for clean jump-in silhouette)
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    // South entry side (sin(a) > 0.7) is slightly broken down so players clearly see into the hole
+    const isFrontGap = Math.sin(a) > 0.72;
+    const segH = isFrontGap ? 0.42 : 0.92 + (i % 2) * 0.14;
+    pbrBox(wellGroup, 1.38, segH, 0.48, crackedStoneMat, Math.cos(a) * 2.08, segH / 2 + 0.12, Math.sin(a) * 2.08, {
       ry: -a + Math.PI / 2,
-      radius: 0.05,
+      radius: 0.06,
     });
   }
-  // Glowing cyan beacon ring showing chase destination clearly
+
+  // Iconic rustic wooden well crossbar posts on East & West rims (never blocks South approach view!)
+  pbrBox(wellGroup, 0.24, 2.8, 0.24, woodTrimMat, -2.18, 1.5, -0.35, { radius: 0.03 });
+  pbrBox(wellGroup, 0.24, 2.8, 0.24, woodTrimMat, 2.18, 1.5, -0.35, { radius: 0.03 });
+  pbrCyl(wellGroup, 0.14, 0.14, 4.65, woodTrimMat, 0, 2.85, -0.35, { rz: Math.PI / 2, seg: 10 });
+
+  // Glowing cyan beacon ring around outer stone curb
   const wellGuideRing = new THREE.Mesh(
-    new THREE.TorusGeometry(2.1, 0.09, 8, 28),
-    new THREE.MeshStandardMaterial({ color: "#38bdf8", emissive: "#38bdf8", emissiveIntensity: 1.5, roughness: 0.3 }),
+    new THREE.TorusGeometry(2.55, 0.1, 8, 32),
+    new THREE.MeshStandardMaterial({ color: "#38bdf8", emissive: "#38bdf8", emissiveIntensity: 1.65, roughness: 0.25 }),
   );
   wellGuideRing.rotation.x = Math.PI / 2;
-  wellGuideRing.position.y = 0.22;
+  wellGuideRing.position.y = 0.24;
   markNoInk(wellGuideRing);
   wellGroup.add(wellGuideRing);
 
-  // Hinged Concealed Iron-Timber Hatch Cover (flips open when Thief arrives!)
+  // Floating Pulsing Downward 3D Arrow Beacon above the open well mouth (crystal-clear jump target!)
+  const wellDownArrow = new THREE.Group();
+  wellDownArrow.position.set(0, 2.25, 0);
+  const wellArrowMat = new THREE.MeshStandardMaterial({
+    color: "#e0f2fe",
+    emissive: "#38bdf8",
+    emissiveIntensity: 1.9,
+    roughness: 0.2,
+  });
+  const waCone = new THREE.Mesh(new THREE.ConeGeometry(0.48, 0.72, 4), wellArrowMat);
+  waCone.rotation.x = Math.PI;
+  waCone.position.y = -0.36;
+  const waStem = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.65, 0.24), wellArrowMat);
+  waStem.position.y = 0.28;
+  wellDownArrow.add(waCone, waStem);
+  wellDownArrow.visible = false;
+  markNoInk(wellDownArrow);
+  wellGroup.add(wellDownArrow);
+
+  // Hinged Concealed Iron-Timber Hatch Cover (flips wide open when Thief arrives!)
   const wellHatch = new THREE.Group();
-  wellHatch.position.set(0, 0.85, -1.55);
-  pbrBox(wellHatch, 3.0, 0.16, 3.0, plankMat, 0, 0, 1.55, { radius: 0.04 });
-  pbrBox(wellHatch, 3.06, 0.18, 0.24, ironMat, 0, 0.02, 0.75);
-  pbrBox(wellHatch, 3.06, 0.18, 0.24, ironMat, 0, 0.02, 2.35);
+  wellHatch.position.set(0, 1.02, -1.95);
+  pbrBox(wellHatch, 3.85, 0.16, 3.85, plankMat, 0, 0, 1.95, { radius: 0.04 });
+  pbrBox(wellHatch, 3.92, 0.18, 0.26, ironMat, 0, 0.02, 1.0);
+  pbrBox(wellHatch, 3.92, 0.18, 0.26, ironMat, 0, 0.02, 2.9);
   wellGroup.add(wellHatch);
   root.add(wellGroup);
 
@@ -614,16 +700,50 @@ export function buildTownWorld(): TownWorldBuild {
     coreMesh.visible = opts.corePresent;
     if (opts.corePresent) {
       coreMesh.rotation.y = timeSec * 1.9;
-      coreMesh.position.y = 2.05 + Math.sin(timeSec * 3.2) * 0.08;
+      coreMesh.position.y = 1.38 + Math.sin(timeSec * 3.2) * 0.06;
     }
 
-    // Well hatch opens smoothly when Thief lifts cover
-    const targetHatchRot = opts.wellOpen ? -1.42 : 0;
-    wellHatch.rotation.x += (targetHatchRot - wellHatch.rotation.x) * 0.14;
-    wellGuideRing.visible = opts.thiefFleeing;
-    if (opts.thiefFleeing) {
-      const s = 1 + Math.sin(timeSec * 4.5) * 0.08;
+    // Breakable glass housing + animated shatter burst during Theft Cutscene!
+    const shatterAge = opts.glassShatterAge ?? -1;
+    glassCyl.visible = opts.corePresent && shatterAge < 0;
+    if (shatterAge >= 0 && shatterAge < 1.35) {
+      for (const sh of shatterShards) {
+        sh.mesh.visible = true;
+        sh.mesh.position.set(
+          sh.vx * shatterAge,
+          Math.max(0.15, 1.38 + sh.vy * shatterAge - 4.8 * shatterAge * shatterAge),
+          sh.vz * shatterAge,
+        );
+        sh.mesh.rotation.set(sh.rx * shatterAge, sh.rz * shatterAge, 0);
+      }
+      shardMat.opacity = Math.max(0, 1 - shatterAge / 1.35);
+    } else {
+      for (const sh of shatterShards) sh.mesh.visible = false;
+    }
+
+    // Well hatch folds completely open behind the North rim (-2.45 rad) so it NEVER blocks the well mouth!
+    const targetHatchRot = opts.wellOpen ? -2.45 : 0;
+    if (opts.wellHatchSnap) {
+      wellHatch.rotation.x = targetHatchRot;
+    } else {
+      wellHatch.rotation.x += (targetHatchRot - wellHatch.rotation.x) * 0.2;
+    }
+    wellGuideRing.visible = opts.thiefFleeing || opts.wellOpen;
+    if (wellGuideRing.visible) {
+      const s = 1 + Math.sin(timeSec * 4.5) * 0.07;
       wellGuideRing.scale.set(s, s, 1);
+    }
+    wellDepthRings.forEach((dr, idx) => {
+      dr.visible = opts.wellOpen;
+      if (opts.wellOpen) {
+        const pulse = 0.92 + Math.sin(timeSec * 4.2 - idx * 1.1) * 0.08;
+        dr.scale.set(pulse, pulse, 1);
+      }
+    });
+    wellDownArrow.visible = Boolean(opts.showWellArrow && opts.wellOpen);
+    if (wellDownArrow.visible) {
+      wellDownArrow.position.y = 2.15 + Math.sin(timeSec * 5.2) * 0.34;
+      wellDownArrow.rotation.y = timeSec * 2.2;
     }
 
     // Distant Clock Tower crimson light for Level 2 Ending Cinematic!

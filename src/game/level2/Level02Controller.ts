@@ -20,6 +20,14 @@ import type { BodyMode } from "../../engine/toon";
 import { sound } from "../audio";
 import { GameDoodleActor, HERO_OUTFIT, THIEF_OUTFIT } from "../character";
 import { PHYS, stepPlayerPhysics } from "../physics";
+import {
+  MAX_CHANCE_HEARTS,
+  claimRewardedAdHearts,
+  consumeChanceHeart,
+  loadPlayerProgress,
+  restartSameLevelWithoutAd,
+  setPersistedCurrentLevel,
+} from "../progressStorage";
 import type { HudSnapshot, InputState, PlayerState } from "../types";
 import { buildBunkerWorld, type BunkerWorldBuild } from "./bunkerWorld";
 import {
@@ -53,7 +61,7 @@ import {
 } from "./obstacles";
 import { buildTownWorld, type TownWorldBuild } from "./townWorld";
 import { buildTunnelWorld, type TunnelWorldBuild } from "./tunnelWorld";
-import type { Level2CheckpointId, Level2HudData, Level2HudMode, Level2SaveData, Level2State } from "./types";
+import type { Level2CheckpointId, Level2HudData, Level2HudMode, Level2SaveData, Level2State, ObstacleConfig } from "./types";
 
 export interface Level2FrameOutput {
   preset: StylePreset;
@@ -80,10 +88,19 @@ export class Level02Controller {
   private stateT = 0;
   private elapsedSec = 0;
 
-  // Exploration & Combat player controller
+  // Exploration & Combat player controller (3-heart serious chance system)
   private player: PlayerState;
-  private playerHp = 5;
-  private playerMaxHp = 5;
+  private playerHp = MAX_CHANCE_HEARTS;
+  private playerMaxHp = MAX_CHANCE_HEARTS;
+  private outOfHearts = false;
+  private outReason: string | null = null;
+  private outLocationLabel: string | null = null;
+  private reviveSpot: {
+    state: Level2State;
+    slideDist: number;
+    playerPosX: number;
+    playerPosZ: number;
+  } | null = null;
   private invulnTimer = 0;
   private attackCooldown = 0;
   private attackVisualTimer = 0;
@@ -111,13 +128,18 @@ export class Level02Controller {
   private thiefPos = new THREE.Vector3(10.2, 5.1, 15.2);
   private thiefYaw = 0;
   private thiefWaypointIdx = 0;
-  private thiefWaitingAtWell = false;
+  private thiefWellStage: "running" | "waiting" | "diving" | "gone" = "running";
+  private thiefDiveT = 0;
   private coreInMachine = true;
+  private glassShatterAge = -1;
+  private glassShatterTriggered = false;
+  private holeLandPlayed = false;
   private wellOpen = false;
+  private heldCoreOverride: THREE.Vector3 | null = null;
 
   // Underground Sliding Chase state
   private slideDist = 0;
-  private slideSpeed = 7.4;
+  private slideSpeed = 12.0;
   private slideLateralX = 0;
   private slideJumpY = 0;
   private slideJumpVel = 0;
@@ -158,20 +180,29 @@ export class Level02Controller {
     this.thief = new GameDoodleActor(THIEF_OUTFIT, { scale: 1.02, seed: 23 });
     this.root.add(this.hero.group, this.thief.group);
 
-    // Floating Gravity Stabilizer Core held by Thief or Hero
+    // Gleaming Gravity Stabilizer Core gem held in Thief's or Hero's hand
     this.heldCoreMesh = new THREE.Group();
     const coreMat = new THREE.MeshStandardMaterial({
       color: "#38bdf8",
       emissive: "#22d3ee",
-      emissiveIntensity: 2.0,
-      roughness: 0.15,
+      emissiveIntensity: 2.2,
+      roughness: 0.12,
     });
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), coreMat);
-    const halo = new THREE.Mesh(
-      new THREE.TorusGeometry(0.32, 0.035, 8, 18),
-      new THREE.MeshStandardMaterial({ color: "#fbbf24", emissive: "#f59e0b", emissiveIntensity: 0.7 }),
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), coreMat);
+    gem.scale.set(0.86, 1.26, 0.86);
+    const gemCore = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.17, 0),
+      new THREE.MeshBasicMaterial({ color: "#ffffff" }),
     );
-    this.heldCoreMesh.add(gem, halo);
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.4, 0.042, 8, 22),
+      new THREE.MeshStandardMaterial({ color: "#fbbf24", emissive: "#f59e0b", emissiveIntensity: 0.85 }),
+    );
+    const glowAura = new THREE.Mesh(
+      new THREE.SphereGeometry(0.46, 12, 10),
+      new THREE.MeshBasicMaterial({ color: "#7dd3fc", transparent: true, opacity: 0.26, depthWrite: false }),
+    );
+    this.heldCoreMesh.add(gem, gemCore, halo, glowAura);
     this.heldCoreMesh.visible = false;
     markNoInk(this.heldCoreMesh);
     this.root.add(this.heldCoreMesh);
@@ -243,6 +274,13 @@ export class Level02Controller {
 
   /** Start fresh from Level 2 Opening Intro (exiting the Ancient Tower into Town). */
   startFresh(): void {
+    const prog = restartSameLevelWithoutAd(2);
+    this.playerMaxHp = MAX_CHANCE_HEARTS;
+    this.playerHp = prog.level2Hearts;
+    this.outOfHearts = false;
+    this.outReason = null;
+    this.outLocationLabel = null;
+    this.reviveSpot = null;
     this.elapsedSec = 0;
     this.chaseHitsTaken = 0;
     this.bossRetries = 0;
@@ -261,15 +299,37 @@ export class Level02Controller {
   }
 
   /** Jump cleanly to any Level 2 state (used by checkpoints, menu, or ?level2At= verification). */
-  enterState(next: Level2State, opts?: { zone?: number; fromCheckpoint?: Level2CheckpointId }): void {
+  enterState(
+    next: Level2State,
+    opts?: {
+      zone?: number;
+      fromCheckpoint?: Level2CheckpointId;
+      seekT?: number;
+      nearWell?: boolean;
+      preserveHearts?: boolean;
+      outOfHearts?: boolean;
+    },
+  ): void {
+    setPersistedCurrentLevel(2);
     this.state = next;
-    this.stateT = 0;
+    this.stateT = opts?.seekT ?? 0;
     this.alertPrompt = null;
     this.invulnTimer = 0.6;
     this.hitstopTimer = 0;
     this.shakeTrauma = 0;
     this.attackVisualTimer = 0;
     this.gravityPulseActiveTimer = 0;
+    this.heldCoreOverride = null;
+    this.outOfHearts = false;
+    this.outReason = null;
+    this.outLocationLabel = null;
+    this.hero.group.scale.setScalar(1);
+    this.thief.group.scale.setScalar(1);
+    this.playerMaxHp = MAX_CHANCE_HEARTS;
+    if (!opts?.preserveHearts) {
+      const savedProg = loadPlayerProgress();
+      this.playerHp = savedProg.level2Hearts > 0 ? savedProg.level2Hearts : MAX_CHANCE_HEARTS;
+    }
 
     switch (next) {
       case "LEVEL2_INTRO":
@@ -290,8 +350,6 @@ export class Level02Controller {
         this.setActiveWorld("town");
         this.coreInMachine = true;
         this.wellOpen = false;
-        this.playerMaxHp = 5;
-        this.playerHp = 5;
         this.player.pos.set(0, 0, 29.5);
         this.player.vel.set(0, 0, 0);
         this.player.yaw = Math.PI;
@@ -305,8 +363,10 @@ export class Level02Controller {
       case "THEFT_CUTSCENE":
         this.setActiveWorld("town");
         this.coreInMachine = true;
+        this.glassShatterAge = -1;
+        this.glassShatterTriggered = false;
         this.wellOpen = false;
-        this.player.pos.set(0, 0, 22.8);
+        this.player.pos.set(-0.6, 0, 23.2);
         this.player.vel.set(0, 0, 0);
         this.player.yaw = Math.PI;
         this.thiefPos.copy(this.town.rooftopPerchPos);
@@ -317,19 +377,32 @@ export class Level02Controller {
       case "TOWN_CHASE":
         this.setActiveWorld("town");
         this.coreInMachine = false;
+        this.glassShatterAge = -1;
         this.wellOpen = false;
-        this.playerMaxHp = 5;
-        this.playerHp = 5;
-        this.player.pos.set(0, 0, 21.8);
+        if (opts?.nearWell) {
+          this.player.pos.set(this.town.wellPos.x, 0, this.town.wellPos.z + 13.5);
+          this.player.yaw = Math.PI;
+          this.camYaw = 0;
+          this.camPitch = 0.24;
+          this.camPos.set(this.town.wellPos.x, 3.6, this.town.wellPos.z + 19.2);
+          this.camLook.set(this.town.wellPos.x, 1.3, this.town.wellPos.z);
+          this.thiefPos.set(this.town.wellPos.x, 0.22, this.town.wellPos.z + 2.15);
+          this.thiefWaypointIdx = this.town.chaseWaypoints.length;
+          this.thiefWellStage = "waiting";
+          this.wellOpen = true;
+        } else {
+          this.player.pos.set(0, 0, 21.8);
+          this.player.yaw = Math.PI * 0.78;
+          this.camYaw = -0.35;
+          this.camPitch = 0.28;
+          this.camPos.set(-2.5, 3.6, 26.8);
+          this.camLook.set(2.5, 1.4, 16.5);
+          this.thiefPos.set(3.2, 0, 14.5);
+          this.thiefWaypointIdx = 1;
+          this.thiefWellStage = "running";
+        }
         this.player.vel.set(0, 0, 0);
-        this.player.yaw = Math.PI * 0.78;
-        this.camYaw = -0.35;
-        this.camPitch = 0.28;
-        this.camPos.set(-2.5, 3.6, 26.8);
-        this.camLook.set(2.5, 1.4, 16.5);
-        this.thiefPos.set(3.2, 0, 14.5);
-        this.thiefWaypointIdx = 1;
-        this.thiefWaitingAtWell = false;
+        this.thiefDiveT = 0;
         this.thief.group.visible = true;
         this.saveProgress("CP1", "TOWN_CHASE");
         this.showToast("Checkpoint CP1 · Catch the Thief!", 2.2);
@@ -338,8 +411,11 @@ export class Level02Controller {
       case "HOLE_JUMP":
         this.setActiveWorld("town");
         this.wellOpen = true;
+        this.holeLandPlayed = false;
+        this.thiefWellStage = "gone";
         this.thief.group.visible = false;
-        this.player.pos.set(this.town.wellPos.x, 0.2, this.town.wellPos.z + 1.8);
+        this.player.pos.set(this.town.wellPos.x, 0.1, this.town.wellPos.z + 2.65);
+        this.player.yaw = Math.PI;
         this.player.vel.set(0, 0, 0);
         break;
 
@@ -362,15 +438,26 @@ export class Level02Controller {
         this.slideJumpVel = 0;
         this.slideDuckTimer = 0;
         this.slideMudTimer = 0;
-        this.slideThiefDist = startDist + 11.0;
-        this.playerMaxHp = 3; // PRD: 3-hit health system during chase
-        this.playerHp = 3;
+        this.slideThiefDist = startDist + 13.5;
         this.hitObsIds.clear();
         this.shatteredObsIds.clear();
         this.thief.group.visible = true;
         this.coreInMachine = false;
         const cp = getCheckpointForDistance(startDist);
         this.saveProgress(cp, "SLIDE_CHASE");
+        if (opts?.outOfHearts) {
+          this.slideDist = Math.max(startDist, 32);
+          this.playerHp = 0;
+          this.outOfHearts = true;
+          this.outReason = "Collided with Small Central Rock!";
+          this.outLocationLabel = `${ZONE_LABELS[getZoneForDistance(this.slideDist)]} · Obstacle 1/24`;
+          this.reviveSpot = {
+            state: "SLIDE_CHASE",
+            slideDist: Math.max(0, this.slideDist - 12),
+            playerPosX: 0,
+            playerPosZ: 0,
+          };
+        }
         break;
       }
 
@@ -387,8 +474,6 @@ export class Level02Controller {
 
       case "THIEF_COMBAT":
         this.setActiveWorld("bunker");
-        this.playerMaxHp = 5;
-        this.playerHp = 5;
         this.player.pos.set(0, 0, 5.8);
         this.player.vel.set(0, 0, 0);
         this.player.yaw = Math.PI;
@@ -418,8 +503,6 @@ export class Level02Controller {
 
       case "BOSS_COMBAT":
         this.setActiveWorld("bunker");
-        this.playerMaxHp = 5;
-        this.playerHp = 5;
         this.player.pos.set(0, 0, 4.8);
         this.player.vel.set(0, 0, 0);
         this.player.yaw = Math.PI;
@@ -546,9 +629,91 @@ export class Level02Controller {
     }
   }
 
-  private damagePlayer(amount: number): void {
-    if (this.invulnTimer > 0) return;
-    this.playerHp = Math.max(0, this.playerHp - amount);
+  /** Claim +3 Hearts after watching Google AdMob Rewarded Ad and continue RIGHT where the player got out! */
+  reviveWithAdHearts(): void {
+    const prog = claimRewardedAdHearts();
+    this.playerMaxHp = MAX_CHANCE_HEARTS;
+    this.playerHp = prog.level2Hearts;
+    this.outOfHearts = false;
+    this.outReason = null;
+    this.outLocationLabel = null;
+    this.invulnTimer = 1.8;
+    this.hitstopTimer = 0;
+    this.shakeTrauma = 0;
+
+    if (this.reviveSpot) {
+      const spot = this.reviveSpot;
+      this.reviveSpot = null;
+      if (spot.state === "SLIDE_CHASE") {
+        this.setActiveWorld("tunnel");
+        this.state = "SLIDE_CHASE";
+        this.slideDist = spot.slideDist;
+        this.slideSpeed = getTargetSlideSpeed(spot.slideDist);
+        this.slideLateralX = 0;
+        this.slideJumpY = 0;
+        this.slideJumpVel = 0;
+        this.slideDuckTimer = 0;
+        this.slideMudTimer = 0;
+        this.slideThiefDist = spot.slideDist + 13.5;
+        this.hitObsIds.clear();
+        this.thief.group.visible = true;
+      } else {
+        // Combat revive: keep enemy HP and resume right inside the encounter!
+        this.state = spot.state;
+        this.player.pos.set(spot.playerPosX, 0, spot.playerPosZ);
+        this.player.vel.set(0, 0, 0);
+      }
+    }
+    sound.playCheckpoint();
+    this.showToast("+3 Hearts Claimed! Resuming where you left off!", 2.4);
+  }
+
+  /** Decline the ad -> restart Level 2 from the very beginning with 3 fresh hearts, staying locked in Level 2. */
+  declineAdAndRestartLevel(): void {
+    this.startFresh();
+    this.showToast("Level 2 Restarted · 3 Fresh Hearts", 2.0);
+  }
+
+  /** Strict single-collision rule in the underground hole chase: hitting ANY obstacle immediately ends that chance! */
+  private onSlideObstacleCollision(obs: ObstacleConfig): void {
+    this.chaseHitsTaken++;
+    this.hitstopTimer = 0.09;
+    this.shakeTrauma = 0.72;
+    this.player.expr = "shock";
+    this.player.exprTimer = 0.9;
+    sound.playHurt();
+
+    const { heartsRemaining, outOfHearts } = consumeChanceHeart(this.playerHp);
+    this.playerHp = heartsRemaining;
+    const zoneLabel = ZONE_LABELS[getZoneForDistance(obs.distance)];
+    const resumeDist = Math.max(0, obs.distance - 14);
+    this.reviveSpot = {
+      state: "SLIDE_CHASE",
+      slideDist: resumeDist,
+      playerPosX: 0,
+      playerPosZ: 0,
+    };
+
+    if (outOfHearts) {
+      // All 3 hearts depleted -> freeze at crash site and open Google AdMob Rewarded Revive Modal
+      this.outOfHearts = true;
+      this.outReason = `Collided with ${obs.name}!`;
+      this.outLocationLabel = `${zoneLabel} · Obstacle ${obs.index}/24`;
+      return;
+    }
+
+    // Chance is immediately over -> reset cleanly to current zone checkpoint with remaining hearts!
+    this.chaseRespawnFlash = 0.5;
+    const cp = getCheckpointForDistance(this.slideDist);
+    this.enterState("SLIDE_CHASE", { fromCheckpoint: cp, preserveHearts: true });
+    this.showToast(
+      `Chance Over! Hit ${obs.name} · ${heartsRemaining} Heart${heartsRemaining === 1 ? "" : "s"} Left`,
+      2.2,
+    );
+  }
+
+  private damagePlayer(amount: number, sourceLabel = "Enemy Strike"): void {
+    if (this.invulnTimer > 0 || this.outOfHearts) return;
     this.invulnTimer = 1.05;
     this.hitstopTimer = 0.055;
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.52);
@@ -556,21 +721,24 @@ export class Level02Controller {
     this.player.exprTimer = 0.85;
     sound.playHurt();
 
-    if (this.state === "SLIDE_CHASE") {
-      this.chaseHitsTaken++;
-      if (this.playerHp <= 0) {
-        this.chaseRespawnFlash = 0.5;
-        const cp = getCheckpointForDistance(this.slideDist);
-        this.enterState("SLIDE_CHASE", { fromCheckpoint: cp });
-        this.showToast(`Retry from ${cp}`, 1.6);
-      }
-    } else if (this.state === "THIEF_COMBAT" && this.playerHp <= 0) {
-      this.enterState("THIEF_COMBAT");
-      this.showToast("Thief Encounter Restarted", 1.6);
-    } else if (this.state === "BOSS_COMBAT" && this.playerHp <= 0) {
-      this.bossRetries++;
-      this.enterState("BOSS_COMBAT");
-      this.showToast("Boss Checkpoint Restored — Full Health!", 1.8);
+    const { heartsRemaining, outOfHearts } = consumeChanceHeart(Math.max(0, this.playerHp - (amount - 1)));
+    this.playerHp = heartsRemaining;
+
+    if (outOfHearts) {
+      this.outOfHearts = true;
+      this.outReason = `Defeated by ${sourceLabel}!`;
+      this.outLocationLabel =
+        this.state === "BOSS_COMBAT"
+          ? `The Burrow Guardian · Phase ${this.boss.phase}`
+          : this.state === "THIEF_COMBAT"
+            ? "Underground Bunker · Masked Thief Duel"
+            : "Level 2 · Underground Pursuit";
+      this.reviveSpot = {
+        state: this.state,
+        slideDist: this.slideDist,
+        playerPosX: this.player.pos.x,
+        playerPosZ: this.player.pos.z,
+      };
     }
   }
 
@@ -582,8 +750,9 @@ export class Level02Controller {
     fps: number,
     isPaused: boolean,
   ): Level2FrameOutput {
-    const rawDt = isPaused ? 0 : dt;
-    if (!isPaused && this.state !== "LEVEL2_COMPLETE") {
+    const frozen = isPaused || this.outOfHearts;
+    const rawDt = frozen ? 0 : dt;
+    if (!frozen && this.state !== "LEVEL2_COMPLETE") {
       this.elapsedSec += rawDt;
     }
 
@@ -696,60 +865,137 @@ export class Level02Controller {
         this.enterState("THEFT_CUTSCENE");
       }
     } else if (this.state === "THEFT_CUTSCENE") {
-      // PRD 2.2: Opening Theft Cutscene (~11s snappy playable pacing)
+      // PRD 2.2: Opening Theft Cutscene — Choreographed 5-Beat Gem Heist with Close-Up Grab!
       hudMode = "cinematic";
       activePreset = STYLE_PRESETS.day;
       this.thief.group.visible = true;
       heroExpr = "gasp";
-      if (this.stateT < 2.2) {
-        // 0..2.2s: Hero admires glowing Core Machine; Masked Thief perches on rooftop
-        const t = this.stateT / 2.2;
+      this.heldCoreOverride = null;
+      if (this.glassShatterAge >= 0) this.glassShatterAge += simDt;
+
+      if (this.stateT < 2.0) {
+        // Beat 1 (0..2.0s): Core glows inside glass machine; Thief crouches on rooftop eyeing it
+        const t = this.stateT / 2.0;
+        this.coreInMachine = true;
         this.thiefPos.copy(this.town.rooftopPerchPos);
         this.thiefYaw = Math.atan2(-this.thiefPos.x, this.town.coreMachinePos.z - this.thiefPos.z);
+        thiefMode = "crouch";
+        thiefExpr = "smirk";
         subtitle = "The Gravity Stabilizer Core hums inside the town machine...";
-        this.camPos.set(-3.8 + t * 5.2, 2.8 + t * 2.2, 22.8 - t * 2.5);
-        this.camLook.set(t * 5.5, 2.2 + t * 2.1, 17.5);
-      } else if (this.stateT < 4.6) {
-        // 2.2..4.6s: Thief leaps dramatically off rooftop down to the Core Machine!
-        const t = (this.stateT - 2.2) / 2.4;
-        this.thiefPos.lerpVectors(this.town.rooftopPerchPos, new THREE.Vector3(0.4, 0, 18.0), t);
-        this.thiefPos.y += Math.sin(t * Math.PI) * 2.6;
-        thiefMode = t < 0.85 ? "shock" : "stand";
-        subtitle = "A masked thief drops from the rooftops!";
-        this.camPos.set(4.5, 3.6, 23.2);
-        this.camLook.copy(this.thiefPos).add(new THREE.Vector3(0, 1.2, 0));
-      } else if (this.stateT < 7.6) {
-        // 4.6..7.6s: Thief yanks out the Core, laughs & taunts Player!
+        this.camPos.set(-3.4 + t * 5.0, 2.7 + t * 2.2, 22.8 - t * 2.2);
+        this.camLook.set(t * 5.2, 2.2 + t * 2.1, 17.6);
+      } else if (this.stateT < 3.6) {
+        // Beat 2 (2.0..3.6s): Thief vaults off rooftop & lands right beside the Core Machine!
+        const t = (this.stateT - 2.0) / 1.6;
+        this.coreInMachine = true;
+        this.thiefPos.lerpVectors(this.town.rooftopPerchPos, new THREE.Vector3(1.18, 0, 18.5), t);
+        this.thiefPos.y += Math.sin(t * Math.PI) * 2.5;
+        this.thiefYaw = -Math.PI / 2; // facing directly toward the Core Machine!
+        thiefMode = t < 0.88 ? "shock" : "crouch";
+        subtitle = "A masked thief drops straight onto the Core Machine!";
+        this.camPos.set(4.6, 3.2, 23.0);
+        this.camLook.copy(this.thiefPos).add(new THREE.Vector3(-0.3, 1.25, 0));
+      } else if (this.stateT < 5.6) {
+        // Beat 3 (3.6..5.6s): CLOSE-UP GENUINE GEM GRAB — Thief steps onto plinth (y=0.26), reaches RIGHT ONTO gem (y=1.38) & yanks it out!
+        const t = (this.stateT - 3.6) / 2.0;
+        this.thiefPos.set(1.06, 0.25, 18.55);
+        this.thiefYaw = -Math.PI / 2; // crisp side profile facing straight into the Core chamber!
+        heroMode = "shock";
+        subtitle = "The Thief shatters the chamber and snatches the Gravity Core!";
+
+        // Tight clear close-up framing BOTH the lowered Core housing (y=1.38) and Thief's outstretched hand!
+        this.camPos.set(0.55, 1.58, 21.85);
+        this.camLook.set(0.52, 1.3, 18.5);
+
+        if (t < 0.34) {
+          // Arm reaching directly into glass chamber right onto the gem
+          this.coreInMachine = true;
+          thiefMode = "reach";
+          thiefTilt = 14;
+          thiefExpr = "scowl";
+        } else {
+          // Glass shatters -> physically yank gem straight from machine (0.0, 1.38) into Thief's outstretched hand (0.56, 1.34) -> chest (0.86, 1.24)!
+          if (!this.glassShatterTriggered) {
+            this.glassShatterTriggered = true;
+            this.glassShatterAge = 0;
+            this.shakeTrauma = 0.32;
+            sound.playGravityPulse();
+          }
+          this.coreInMachine = false;
+          const pull = Math.min(1, (t - 0.34) / 0.58);
+          const sm = pull * pull * (3 - 2 * pull);
+          if (pull < 0.62) {
+            thiefMode = "reach";
+            thiefTilt = 12 - pull * 8;
+            thiefExpr = "smirk";
+          } else {
+            thiefMode = "carry";
+            thiefTilt = 2;
+            thiefExpr = "smirk";
+          }
+          if (sm < 0.5) {
+            const p1 = sm / 0.5;
+            this.heldCoreOverride = new THREE.Vector3(
+              0.0 + p1 * 0.56,
+              1.38 - p1 * 0.04,
+              18.5 + p1 * 0.15,
+            );
+          } else {
+            const p2 = (sm - 0.5) / 0.5;
+            this.heldCoreOverride = new THREE.Vector3(
+              0.56 + p2 * 0.34,
+              1.34 - p2 * 0.1,
+              18.65 + p2 * 0.14,
+            );
+          }
+        }
+      } else if (this.stateT < 8.4) {
+        // Beat 4 (5.6..8.4s): Thief spins to Hero, hoists the gleaming gem HIGH in his raised hand & taunts!
         this.coreInMachine = false;
-        this.thiefPos.set(0.6, 0, 17.8);
-        this.thiefYaw = 0; // faces player
-        thiefMode = "point";
+        this.thiefPos.set(1.05, 0, 18.5);
+        this.thiefYaw = 0; // faces player directly
+        thiefMode = "cheer";
         thiefExpr = "smirk";
         heroMode = "shock";
+        // Anchor gleaming gem right in the Thief's raised triumph hand!
+        this.heldCoreOverride = new THREE.Vector3(
+          this.thiefPos.x + 0.46,
+          this.thiefPos.y + 1.62 + Math.sin(totalTime * 6) * 0.04,
+          this.thiefPos.z + 0.22,
+        );
         dialogueSpeaker = "Masked Thief";
         dialogueText = "Too slow! You'll never get this back!";
         subtitle = 'Thief: "Too slow! You\'ll never get this back!"';
-        this.camPos.set(2.2, 2.2, 21.8);
-        this.camLook.set(0.4, 1.45, 17.8);
+        this.camPos.set(1.65, 2.15, 22.1);
+        this.camLook.set(0.95, 1.42, 18.5);
       } else {
-        // 7.6..9.6s: Thief sprints away toward East Market Lane!
-        const t = Math.min(1, (this.stateT - 7.6) / 2.0);
-        this.thiefPos.set(0.6 + t * 5.5, 0, 17.8 - t * 4.5);
-        this.thiefYaw = Math.atan2(5.5, -4.5);
+        // Beat 5 (8.4..10.4s): Thief sprints away toward East Market Lane clutching the gem!
+        this.coreInMachine = false;
+        const t = Math.min(1, (this.stateT - 8.4) / 2.0);
+        this.thiefPos.set(1.05 + t * 5.6, 0, 18.5 - t * 4.8);
+        this.thiefYaw = Math.atan2(5.6, -4.8);
         thiefMode = "walk";
-        thiefTilt = 9;
+        thiefTilt = 10;
         this.camPos.set(-1.5, 3.4, 24.5);
-        this.camLook.set(2.5, 1.4, 15.5);
-        if (this.stateT >= 9.6) {
+        this.camLook.set(2.8, 1.4, 15.8);
+        if (this.stateT >= 10.4) {
           this.enterState("TOWN_CHASE");
         }
       }
     } else if (this.state === "TOWN_CHASE") {
       hudMode = "explore";
       activePreset = STYLE_PRESETS.day;
-      objective = "Catch the Thief before he escapes!";
-      hint = "Sprint after the Thief, jump the fallen market cart, and follow him into the Abandoned Well";
-      this.thief.group.visible = true;
+      this.heldCoreOverride = null;
+      const dWell = Math.hypot(this.player.pos.x - this.town.wellPos.x, this.player.pos.z - this.town.wellPos.z);
+
+      objective =
+        this.thiefWellStage === "gone" || this.thiefWellStage === "diving"
+          ? "Jump into the Abandoned Well!"
+          : "Catch the Thief before he escapes!";
+      hint =
+        this.thiefWellStage === "gone" || this.thiefWellStage === "diving"
+          ? "The Thief jumped down the Abandoned Well — run to the glowing stone well and jump in!"
+          : "Sprint after the Thief, jump the fallen market cart, and follow him to the Abandoned Well";
 
       this.camYaw += input.camDeltaYaw;
       this.camPitch = Math.max(-0.1, Math.min(0.85, this.camPitch + input.camDeltaPitch));
@@ -769,64 +1015,180 @@ export class Level02Controller {
       heroTilt = this.player.speedRatio * 6.5;
       this.updateThirdPersonCam(simDt, this.town.camBlockers, 5.8, 1.35);
 
-      // Scripted Thief Pursuit AI (keeps fair lead; jumps fallen cart; waits at Abandoned Well if player falls behind!)
+      // Scripted Thief Pursuit AI: runs to well -> waits on rim -> JUMPS INTO HOLE when player closes within 11.5m!
       const waypoints = this.town.chaseWaypoints;
-      if (this.thiefWaypointIdx < waypoints.length) {
-        const target = waypoints[this.thiefWaypointIdx];
-        const dx = target.x - this.thiefPos.x;
-        const dz = target.z - this.thiefPos.z;
-        const dWp = Math.hypot(dx, dz);
-        const dPlayerToThief = Math.hypot(this.player.pos.x - this.thiefPos.x, this.player.pos.z - this.thiefPos.z);
-        // Rubber-band gently so Thief stays visible ahead (never loses player)
-        const thiefSpd = dPlayerToThief > 14 ? 4.2 : dPlayerToThief < 6 ? 8.2 : 6.6;
-        if (dWp < 0.7) {
-          this.thiefWaypointIdx++;
+      if (this.thiefWellStage === "running") {
+        this.thief.group.visible = true;
+        if (this.thiefWaypointIdx < waypoints.length) {
+          const target = waypoints[this.thiefWaypointIdx];
+          const dx = target.x - this.thiefPos.x;
+          const dz = target.z - this.thiefPos.z;
+          const dWp = Math.hypot(dx, dz);
+          const dPlayerToThief = Math.hypot(this.player.pos.x - this.thiefPos.x, this.player.pos.z - this.thiefPos.z);
+          const thiefSpd = dPlayerToThief > 14 ? 4.4 : dPlayerToThief < 6 ? 8.4 : 6.8;
+          if (dWp < 0.7) {
+            this.thiefWaypointIdx++;
+          } else {
+            this.thiefPos.x += (dx / dWp) * thiefSpd * simDt;
+            this.thiefPos.z += (dz / dWp) * thiefSpd * simDt;
+            this.thiefYaw = Math.atan2(dx, dz);
+            // Jump cleanly over the fallen market cart at (22.8, 0, -5.5)!
+            const dCart = Math.hypot(this.thiefPos.x - 22.8, this.thiefPos.z + 5.5);
+            this.thiefPos.y = dCart < 2.2 ? Math.cos((dCart / 2.2) * (Math.PI / 2)) * 1.55 : 0;
+            thiefMode = this.thiefPos.y > 0.2 ? "shock" : "walk";
+            thiefTilt = 8;
+          }
         } else {
-          this.thiefPos.x += (dx / dWp) * thiefSpd * simDt;
-          this.thiefPos.z += (dz / dWp) * thiefSpd * simDt;
-          this.thiefYaw = Math.atan2(dx, dz);
-          // Jump cleanly over the fallen market cart at (22.8, 0, -5.5)!
-          const dCart = Math.hypot(this.thiefPos.x - 22.8, this.thiefPos.z + 5.5);
-          this.thiefPos.y = dCart < 2.2 ? Math.cos((dCart / 2.2) * (Math.PI / 2)) * 1.55 : 0;
-          thiefMode = this.thiefPos.y > 0.2 ? "shock" : "walk";
-          thiefTilt = 8;
+          // Thief arrived at the Abandoned Well! Opens hatch & waits on the rim for the player to close in
+          this.thiefWellStage = "waiting";
+          this.wellOpen = true;
+          this.showToast("The Thief opened the Abandoned Well!", 2.0);
+        }
+      } else if (this.thiefWellStage === "waiting") {
+        this.thief.group.visible = true;
+        this.wellOpen = true;
+        this.thiefPos.set(this.town.wellPos.x, 0.22, this.town.wellPos.z + 2.15);
+        this.thiefYaw = Math.atan2(this.player.pos.x - this.thiefPos.x, this.player.pos.z - this.thiefPos.z);
+        thiefMode = "cheer";
+        thiefExpr = "smirk";
+        // Once player reaches within 11.5m of the well, the Thief leaps straight into the hole!
+        if (dWell <= 11.5) {
+          this.thiefWellStage = "diving";
+          this.thiefDiveT = 0;
+          sound.playJump();
+          this.showToast("The Thief jumped into the well! Follow him!", 2.2);
+        }
+      } else if (this.thiefWellStage === "diving") {
+        this.thief.group.visible = true;
+        this.wellOpen = true;
+        this.thiefDiveT += simDt;
+        this.alertPrompt = "THE THIEF JUMPED IN — FOLLOW HIM!";
+        if (this.thiefDiveT < 0.65) {
+          // High unmistakable arc straight over the stone well rim into the open center!
+          const k = this.thiefDiveT / 0.65;
+          this.thiefPos.set(
+            this.town.wellPos.x,
+            0.22 + Math.sin(k * Math.PI) * 2.45 + k * 0.25,
+            this.town.wellPos.z + 2.15 * (1 - k),
+          );
+          this.thiefYaw = Math.PI;
+          thiefMode = "shock";
+          thiefExpr = "smirk";
+          this.thief.group.scale.setScalar(1);
+        } else if (this.thiefDiveT < 1.15) {
+          // Plunging cleanly down into the glowing dark well abyss (perspectival shrink so zero grass clipping!)
+          const k2 = (this.thiefDiveT - 0.65) / 0.5;
+          this.thiefPos.set(this.town.wellPos.x, 0.47 - k2 * 0.22, this.town.wellPos.z);
+          this.thiefYaw = Math.PI;
+          thiefMode = "shock";
+          this.thief.group.scale.setScalar(Math.max(0.06, 1 - k2 * 0.92));
+        } else {
+          this.thiefWellStage = "gone";
+          this.thief.group.visible = false;
+          this.thief.group.scale.setScalar(1);
         }
       } else {
-        // Reached Abandoned Well! Opens hatch and waits briefly until player gets close, then leaps down!
+        this.thief.group.visible = false;
         this.wellOpen = true;
-        this.thiefWaitingAtWell = true;
-        this.thiefPos.set(this.town.wellPos.x, 0.2, this.town.wellPos.z + 1.9);
-        this.thiefYaw = Math.atan2(this.player.pos.x - this.thiefPos.x, this.player.pos.z - this.thiefPos.z);
-        thiefMode = "point";
-        thiefExpr = "smirk";
       }
 
-      const dWell = Math.hypot(this.player.pos.x - this.town.wellPos.x, this.player.pos.z - this.town.wellPos.z);
-      if (dWell < 5.5 && this.thiefWaitingAtWell) {
+      if (dWell < 6.0 && this.thiefWellStage !== "running") {
         nearbyInter = { id: "jump_well", label: "Jump Into Well", kind: "level2_action" };
-        if (dWell < 2.55 || input.interactPressed) {
+        if (dWell < 2.85 || input.interactPressed) {
           sound.playJump();
           this.enterState("HOLE_JUMP");
         }
       }
     } else if (this.state === "HOLE_JUMP") {
-      // PRD: 4.5s dramatic transition jumping down the Abandoned Well into the Earth Tunnel
+      // Crystal-clear 3-Phase Hole Jump (2.85s):
+      // Phase 1 (0..1.0s): Hero leaps HIGH over the stone well curb in clear side-quarter view
+      // Phase 2 (1.0..1.75s): Overhead shot watching Hero plunge cleanly down into the glowing dark shaft
+      // Phase 3 (1.75..2.85s): Seamless cut into Underground Tunnel chute landing -> SLIDE_CHASE!
       hudMode = "cinematic";
-      activePreset = STYLE_PRESETS.day;
       this.wellOpen = true;
-      const t = Math.min(1, this.stateT / 3.4);
-      subtitle = "The Thief plunges into the underground tunnel — you leap right after him!";
-      this.player.pos.set(
-        this.town.wellPos.x,
-        Math.sin(Math.min(1, t * 1.4) * Math.PI) * 1.9 - Math.max(0, t - 0.4) * 9.5,
-        this.town.wellPos.z + (1 - Math.min(1, t * 1.6)) * 1.8,
-      );
-      heroMode = "shock";
-      heroExpr = "gasp";
-      this.camPos.set(this.town.wellPos.x - 2.6, 4.6 - t * 2.2, this.town.wellPos.z + 5.2 - t * 2.4);
-      this.camLook.set(this.town.wellPos.x, Math.max(-2.5, this.player.pos.y), this.town.wellPos.z);
-      if (this.stateT >= 3.4) {
-        this.enterState("SLIDE_CHASE");
+      this.heldCoreOverride = null;
+
+      if (this.stateT < 1.0) {
+        this.setActiveWorld("town");
+        activePreset = STYLE_PRESETS.day;
+        this.thief.group.visible = false;
+        this.hero.group.scale.setScalar(1);
+        const k = this.stateT / 1.0;
+        const sm = k * k * (3 - 2 * k);
+        this.player.pos.set(
+          this.town.wellPos.x,
+          Math.sin(k * Math.PI) * 1.75 + sm * 0.45,
+          this.town.wellPos.z + (1 - sm) * 2.7,
+        );
+        this.player.yaw = Math.PI;
+        heroMode = "shock";
+        heroExpr = "gasp";
+        heroTilt = 12;
+        subtitle = "You leap straight over the stone rim after the Thief!";
+        // Wide crystal-clear side-3/4 shot keeping FULL Hero body + ENTIRE open stone well & glowing pit cleanly framed!
+        this.camPos.set(this.town.wellPos.x - 5.9, 3.85, this.town.wellPos.z + 5.8);
+        this.camLook.set(this.town.wellPos.x, 1.45, this.town.wellPos.z + 0.35);
+      } else if (this.stateT < 1.75) {
+        this.setActiveWorld("town");
+        activePreset = STYLE_PRESETS.day;
+        this.thief.group.visible = false;
+        const k = (this.stateT - 1.0) / 0.75;
+        const easeIn = k * k;
+        // Hero drops straight down inside the dark glowing shaft (perspectival shrink avoids flat grass occlusion!)
+        this.player.pos.set(this.town.wellPos.x, 0.52 - easeIn * 0.25, this.town.wellPos.z);
+        this.player.yaw = Math.PI + k * 2.2;
+        this.hero.group.scale.setScalar(Math.max(0.08, 1 - easeIn * 0.9));
+        heroMode = "shock";
+        heroExpr = "gasp";
+        subtitle = "Plunging down the Abandoned Well into the dark earth below...";
+        // Overhead look-down directly into the glowing open well shaft
+        this.camPos.set(this.town.wellPos.x - 1.0, 6.2 - k * 1.4, this.town.wellPos.z + 2.35 - k * 0.55);
+        this.camLook.set(this.town.wellPos.x, 0.22, this.town.wellPos.z);
+      } else {
+        // Seamless entry inside the Underground Earth Tunnel!
+        this.setActiveWorld("tunnel");
+        activePreset = blendStylePresets(STYLE_PRESETS.golden, STYLE_PRESETS.chamber, 0.35);
+        this.hero.group.scale.setScalar(1);
+        this.thief.group.visible = true;
+        const k = Math.min(1, (this.stateT - 1.75) / 1.1);
+        const dropK = Math.min(1, k / 0.55);
+        const fHero = sampleTunnelFrame(1.5 + k * 4.5);
+        const dropY = (1 - dropK * dropK) * 3.6;
+        if (dropK >= 1 && !this.holeLandPlayed) {
+          this.holeLandPlayed = true;
+          sound.playLand();
+          this.shakeTrauma = 0.28;
+        }
+        this.player.pos.set(
+          fHero.pos[0] + fHero.up[0] * dropY,
+          fHero.pos[1] + fHero.up[1] * dropY,
+          fHero.pos[2] + fHero.up[2] * dropY,
+        );
+        this.player.yaw = Math.atan2(fHero.forward[0], fHero.forward[2]);
+        heroMode = dropY > 0.2 ? "shock" : "walk";
+        heroSquash = dropK >= 1 && k < 0.72 ? -0.32 : 0;
+        heroExpr = "determined";
+
+        // Show Thief already sprinting ahead inside the Earth Tunnel!
+        const fThief = sampleTunnelFrame(12.5 + k * 5.0);
+        this.thiefPos.set(fThief.pos[0], fThief.pos[1], fThief.pos[2]);
+        this.thiefYaw = Math.atan2(fThief.forward[0], fThief.forward[2]);
+        thiefMode = "walk";
+
+        subtitle = "You land on the underground slide — the Thief is right ahead!";
+        this.camPos.set(
+          fHero.pos[0] - fHero.forward[0] * 5.4 + fHero.up[0] * 2.4,
+          fHero.pos[1] - fHero.forward[1] * 5.4 + fHero.up[1] * 2.4,
+          fHero.pos[2] - fHero.forward[2] * 5.4 + fHero.up[2] * 2.4,
+        );
+        this.camLook.set(
+          fHero.pos[0] + fHero.forward[0] * 7.5 + fHero.up[0] * 1.1,
+          fHero.pos[1] + fHero.forward[1] * 7.5 + fHero.up[1] * 1.1,
+          fHero.pos[2] + fHero.forward[2] * 7.5 + fHero.up[2] * 1.1,
+        );
+        if (this.stateT >= 2.85) {
+          this.enterState("SLIDE_CHASE");
+        }
       }
     } else if (this.state === "SLIDE_CHASE") {
       // =========================================================================
@@ -845,26 +1207,26 @@ export class Level02Controller {
 
       objective = `Pursue the Thief · ${ZONE_LABELS[zone]}`;
 
-      // Forward sliding speed (7 -> 9-11 -> 13 m/s) with brief mud slow
+      // Fast underground sliding speed (12.0 -> 20.5 m/s) with brief mud slow
       const targetSpd = getTargetSlideSpeed(this.slideDist) * (this.slideMudTimer > 0 ? 0.72 : 1.0);
       this.slideMudTimer = Math.max(0, this.slideMudTimer - simDt);
-      this.slideSpeed += (targetSpd - this.slideSpeed) * Math.min(1, simDt * 3.5);
+      this.slideSpeed += (targetSpd - this.slideSpeed) * Math.min(1, simDt * 4.5);
       this.slideDist += this.slideSpeed * simDt;
 
-      // Lateral steering (5.6 m/s smooth responsive lane control)
+      // Snappy lateral steering tuned for high-speed dodging (8.4 m/s)
       const steer = input.moveX;
-      this.slideLateralX += steer * 5.8 * simDt;
+      this.slideLateralX += steer * 8.4 * simDt;
       this.slideLateralX = Math.max(-TUNNEL_HALF_WIDTH + 0.55, Math.min(TUNNEL_HALF_WIDTH - 0.55, this.slideLateralX));
 
-      // Jump (approx 0.65s air arc)
+      // Crisp high-speed jump (~0.58s air arc clearing beams & rails cleanly)
       if (input.jumpPressed && this.slideJumpY <= 0.02) {
-        this.slideJumpVel = 7.8;
+        this.slideJumpVel = 8.8;
         this.slideDuckTimer = 0;
         sound.playJump();
       }
       if (this.slideJumpY > 0 || this.slideJumpVel > 0) {
         this.slideJumpY += this.slideJumpVel * simDt;
-        this.slideJumpVel -= 24.0 * simDt;
+        this.slideJumpVel -= 30.0 * simDt;
         if (this.slideJumpY <= 0) {
           this.slideJumpY = 0;
           this.slideJumpVel = 0;
@@ -920,9 +1282,10 @@ export class Level02Controller {
         if (res.mudSlow) {
           this.slideMudTimer = 0.45;
         }
-        if (res.hit && !this.hitObsIds.has(obs.id)) {
+        if (res.hit && !this.hitObsIds.has(obs.id) && this.invulnTimer <= 0 && !this.outOfHearts) {
           this.hitObsIds.add(obs.id);
-          this.damagePlayer(obs.damage);
+          this.onSlideObstacleCollision(obs);
+          break;
         }
       }
 
@@ -941,8 +1304,8 @@ export class Level02Controller {
       heroExpr = isDucking ? "scowl" : "determined";
 
       // Deterministic Thief ahead on the spline (closes gap near Obs 23 stumble!)
-      const targetLead = this.slideDist > 518 ? 6.5 : 10.5;
-      this.slideThiefDist += (this.slideDist + targetLead - this.slideThiefDist) * Math.min(1, simDt * 3.0);
+      const targetLead = this.slideDist > 518 ? 7.5 : 13.5;
+      this.slideThiefDist += (this.slideDist + targetLead - this.slideThiefDist) * Math.min(1, simDt * 3.8);
       const tFrame = sampleTunnelFrame(this.slideThiefDist);
       const tPose = evaluateThiefOnTunnel(this.slideThiefDist, totalTime);
       this.thiefPos.set(
@@ -955,8 +1318,8 @@ export class Level02Controller {
       thiefSquash = tPose.ducking ? -0.42 : 0;
       thiefTilt = tPose.anim === "sliding_left" ? -10 : tPose.anim === "sliding_right" ? 10 : 0;
 
-      // Predictive Chase Camera: elevated, follows tunnel curvature with smooth banking & speed FOV!
-      const lookFrame = sampleTunnelFrame(this.slideDist + 11.0);
+      // Predictive Chase Camera: elevated, follows tunnel curvature with smooth banking & high-speed FOV!
+      const lookFrame = sampleTunnelFrame(this.slideDist + 12.5);
       this.desiredCamPos.set(
         pFrame.pos[0] - pFrame.forward[0] * 6.0 + pFrame.right[0] * (this.slideLateralX * 0.55) + pFrame.up[0] * 2.65,
         pFrame.pos[1] - pFrame.forward[1] * 6.0 + pFrame.right[1] * (this.slideLateralX * 0.55) + pFrame.up[1] * 2.65,
@@ -967,10 +1330,10 @@ export class Level02Controller {
         lookFrame.pos[1] + lookFrame.right[1] * (this.slideLateralX * 0.35) + lookFrame.up[1] * 1.1,
         lookFrame.pos[2] + lookFrame.right[2] * (this.slideLateralX * 0.35) + lookFrame.up[2] * 1.1,
       );
-      this.camPos.lerp(this.desiredCamPos, Math.min(1, simDt * 9.0 + (this.stateT < 0.05 ? 1 : 0)));
-      this.camLook.lerp(this.desiredCamLook, Math.min(1, simDt * 11.0 + (this.stateT < 0.05 ? 1 : 0)));
+      this.camPos.lerp(this.desiredCamPos, Math.min(1, simDt * 10.0 + (this.stateT < 0.05 ? 1 : 0)));
+      this.camLook.lerp(this.desiredCamLook, Math.min(1, simDt * 12.0 + (this.stateT < 0.05 ? 1 : 0)));
       this.camBank += (pFrame.bankRad - this.camBank) * Math.min(1, simDt * 6.0);
-      targetFov = 50 + ((this.slideSpeed - 7.4) / 5.6) * 9.5;
+      targetFov = 52 + Math.max(0, (this.slideSpeed - 12.0) / 8.5) * 10.5;
 
       // Update tunnel animated obstacles
       this.tunnel.update(totalTime, this.slideDist, this.shatteredObsIds);
@@ -1014,7 +1377,7 @@ export class Level02Controller {
       this.stepArenaPlayer(simDt, input);
       const ev = stepThiefCombat(this.thiefCombat, this.player.pos, this.dodgeTimer > 0, simDt);
       if (ev.telegraphLabel) this.alertPrompt = ev.telegraphLabel;
-      if (ev.playerHit) this.damagePlayer(1);
+      if (ev.playerHit) this.damagePlayer(1, "the Masked Thief");
 
       if (input.attackPressed && this.attackCooldown <= 0) {
         this.attackCooldown = 0.42;
@@ -1111,7 +1474,7 @@ export class Level02Controller {
         this.shakeTrauma = 0.55;
       }
       if (ev.telegraphLabel) this.alertPrompt = ev.telegraphLabel;
-      if (ev.playerHit) this.damagePlayer(1);
+      if (ev.playerHit) this.damagePlayer(1, "the Burrow Guardian");
       if (ev.spawnFallingStone) {
         this.bunker.spawnFallingStone(ev.spawnFallingStone[0], ev.spawnFallingStone[1]);
       }
@@ -1121,7 +1484,7 @@ export class Level02Controller {
         if (st.active && st.y < 1.2 && st.age > 0.9 && st.age < 1.2) {
           const dStone = Math.hypot(this.player.pos.x - st.x, this.player.pos.z - st.z);
           if (dStone < 1.35 && this.dodgeTimer <= 0) {
-            this.damagePlayer(1);
+            this.damagePlayer(1, "a Falling Boulder");
           }
         }
       }
@@ -1290,8 +1653,12 @@ export class Level02Controller {
       this.town.update(totalTime, camera.position, {
         corePresent: this.coreInMachine,
         wellOpen: this.wellOpen,
+        wellHatchSnap: this.state === "HOLE_JUMP",
         alarmRed: townAlarmRed,
         thiefFleeing: this.state === "TOWN_CHASE" || this.state === "HOLE_JUMP",
+        glassShatterAge: this.glassShatterAge,
+        showWellArrow:
+          this.state === "TOWN_CHASE" && (this.thiefWellStage === "diving" || this.thiefWellStage === "gone"),
       });
     }
     if (this.bunker.root.visible) {
@@ -1312,6 +1679,10 @@ export class Level02Controller {
       STYLE_UNIFORMS.uCharAccentPos.value.set(this.boss.x, this.boss.y + 2.5, this.boss.z);
       STYLE_UNIFORMS.uCharAccentCol.value.set("#38bdf8");
       STYLE_UNIFORMS.uCharAccentIntensity.value = 1.25 * this.boss.armorOpen;
+    } else if (this.heldCoreOverride) {
+      STYLE_UNIFORMS.uCharAccentPos.value.copy(this.heldCoreOverride);
+      STYLE_UNIFORMS.uCharAccentCol.value.set("#38bdf8");
+      STYLE_UNIFORMS.uCharAccentIntensity.value = 1.35;
     } else if (this.hasCore) {
       STYLE_UNIFORMS.uCharAccentPos.value.set(this.player.pos.x, this.player.pos.y + 1.4, this.player.pos.z);
       STYLE_UNIFORMS.uCharAccentCol.value.set("#38bdf8");
@@ -1353,14 +1724,38 @@ export class Level02Controller {
       });
     }
 
-    // Held Core visual (follows Thief while stolen, follows Hero once recovered!)
-    if (this.hasCore) {
+    // Held Core visual (genuinely anchored in Thief's or Hero's hand, not floating over head!)
+    if (this.heldCoreOverride) {
       this.heldCoreMesh.visible = true;
-      this.heldCoreMesh.position.set(this.player.pos.x, this.player.pos.y + 1.85, this.player.pos.z);
+      this.heldCoreMesh.position.copy(this.heldCoreOverride);
+      this.heldCoreMesh.scale.setScalar(1.0);
+      this.heldCoreMesh.rotation.y = totalTime * 3.4;
+      this.heldCoreMesh.rotation.z = Math.sin(totalTime * 2.4) * 0.25;
+    } else if (this.hasCore) {
+      this.heldCoreMesh.visible = true;
+      const fx = Math.sin(this.player.yaw);
+      const fz = Math.cos(this.player.yaw);
+      this.heldCoreMesh.position.set(
+        this.player.pos.x + fx * 0.42,
+        this.player.pos.y + 1.12,
+        this.player.pos.z + fz * 0.42,
+      );
+      this.heldCoreMesh.scale.setScalar(0.95);
       this.heldCoreMesh.rotation.y = totalTime * 3.0;
     } else if (!this.coreInMachine && !this.coreDropped && this.thief.group.visible && this.thiefCombat.action !== "defeated") {
       this.heldCoreMesh.visible = true;
-      this.heldCoreMesh.position.set(this.thiefPos.x, this.thiefPos.y + 1.78, this.thiefPos.z);
+      const fx = Math.sin(this.thiefYaw);
+      const fz = Math.cos(this.thiefYaw);
+      const rx = Math.cos(this.thiefYaw);
+      const rz = -Math.sin(this.thiefYaw);
+      const sc = this.thief.group.scale.x;
+      const yOff = this.thiefWellStage === "waiting" ? 1.56 : 1.08;
+      this.heldCoreMesh.position.set(
+        this.thiefPos.x + (fx * 0.34 + rx * 0.38) * sc,
+        this.thiefPos.y + yOff * sc,
+        this.thiefPos.z + (fz * 0.34 + rz * 0.38) * sc,
+      );
+      this.heldCoreMesh.scale.setScalar(0.92 * sc);
       this.heldCoreMesh.rotation.y = totalTime * 3.2;
     } else {
       this.heldCoreMesh.visible = false;
@@ -1417,6 +1812,9 @@ export class Level02Controller {
       chaseHitsTaken: this.chaseHitsTaken,
       bossRetries: this.bossRetries,
       canSkipCinematic: hudMode === "cinematic",
+      outOfHearts: this.outOfHearts,
+      outReason: this.outReason,
+      outLocationLabel: this.outLocationLabel,
     };
 
     return {

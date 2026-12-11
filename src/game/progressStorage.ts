@@ -1,0 +1,153 @@
+/**
+ * Persistent Level & Hearts Progress Storage (`src/game/progressStorage.ts`).
+ *
+ * Pure, unit-testable state transitions backed by localStorage:
+ *  - Remembers the player's current unlocked level (1 or 2) across sessions & game overs
+ *    until the user explicitly clears app localStorage.
+ *  - Enforces strict 3-heart chance lifecycle:
+ *      - Every obstacle collision / defeat consumes 1 heart (chance over).
+ *      - When hearts reach 0, player enters out-of-hearts revive state.
+ *      - Claiming a Google AdMob rewarded ad grants +3 hearts and resumes right where player got out.
+ *      - Declining the ad restarts the SAME level from the beginning with 3 hearts (never drops back a level).
+ */
+import type { ActiveLevel } from "./types";
+
+export const PLAYER_PROGRESS_KEY = "minddoodlers_player_progress_v1";
+export const MAX_CHANCE_HEARTS = 3;
+export const AD_REWARD_HEARTS = 3;
+
+export interface PlayerProgressData {
+  currentLevel: ActiveLevel;
+  level1Completed: boolean;
+  level2Hearts: number;
+  totalAdsClaimed: number;
+}
+
+export const DEFAULT_PLAYER_PROGRESS: PlayerProgressData = {
+  currentLevel: 1,
+  level1Completed: false,
+  level2Hearts: MAX_CHANCE_HEARTS,
+  totalAdsClaimed: 0,
+};
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
+
+function resolveStorage(storage?: StorageLike): StorageLike | undefined {
+  if (storage) return storage;
+  if (typeof window !== "undefined" && window.localStorage) {
+    return window.localStorage;
+  }
+  return undefined;
+}
+
+export function loadPlayerProgress(storage?: StorageLike): PlayerProgressData {
+  try {
+    const store = resolveStorage(storage);
+    if (!store) return { ...DEFAULT_PLAYER_PROGRESS };
+    const raw = store.getItem(PLAYER_PROGRESS_KEY);
+    if (!raw) return { ...DEFAULT_PLAYER_PROGRESS };
+    const parsed = JSON.parse(raw) as Partial<PlayerProgressData>;
+    const lvl: ActiveLevel = parsed.currentLevel === 2 ? 2 : 1;
+    const hearts =
+      typeof parsed.level2Hearts === "number" && Number.isFinite(parsed.level2Hearts)
+        ? Math.max(0, Math.min(MAX_CHANCE_HEARTS, Math.floor(parsed.level2Hearts)))
+        : MAX_CHANCE_HEARTS;
+    return {
+      currentLevel: lvl,
+      level1Completed: Boolean(parsed.level1Completed),
+      level2Hearts: hearts,
+      totalAdsClaimed: typeof parsed.totalAdsClaimed === "number" ? Math.max(0, parsed.totalAdsClaimed) : 0,
+    };
+  } catch {
+    return { ...DEFAULT_PLAYER_PROGRESS };
+  }
+}
+
+export function savePlayerProgress(data: PlayerProgressData, storage?: StorageLike): PlayerProgressData {
+  const normalized: PlayerProgressData = {
+    currentLevel: data.currentLevel === 2 ? 2 : 1,
+    level1Completed: Boolean(data.level1Completed),
+    level2Hearts: Math.max(0, Math.min(MAX_CHANCE_HEARTS, Math.floor(data.level2Hearts))),
+    totalAdsClaimed: Math.max(0, Math.floor(data.totalAdsClaimed)),
+  };
+  try {
+    const store = resolveStorage(storage);
+    store?.setItem(PLAYER_PROGRESS_KEY, JSON.stringify(normalized));
+  } catch {
+    // Ignore storage quota or sandbox errors
+  }
+  return normalized;
+}
+
+export function setPersistedCurrentLevel(
+  level: ActiveLevel,
+  opts?: { level1Completed?: boolean },
+  storage?: StorageLike,
+): PlayerProgressData {
+  const prev = loadPlayerProgress(storage);
+  // Once Level 2 is reached, never downgrade currentLevel unless localStorage is cleared
+  const nextLevel: ActiveLevel = prev.currentLevel === 2 || level === 2 ? 2 : 1;
+  return savePlayerProgress(
+    {
+      ...prev,
+      currentLevel: nextLevel,
+      level1Completed: prev.level1Completed || Boolean(opts?.level1Completed),
+    },
+    storage,
+  );
+}
+
+export interface HeartCollisionResult {
+  heartsRemaining: number;
+  outOfHearts: boolean;
+  progress: PlayerProgressData;
+}
+
+/** Deduct 1 heart on collision/defeat and persist immediately. */
+export function consumeChanceHeart(currentHearts: number, storage?: StorageLike): HeartCollisionResult {
+  const prev = loadPlayerProgress(storage);
+  const nextHearts = Math.max(0, Math.floor(currentHearts) - 1);
+  const progress = savePlayerProgress(
+    {
+      ...prev,
+      level2Hearts: nextHearts,
+    },
+    storage,
+  );
+  return {
+    heartsRemaining: nextHearts,
+    outOfHearts: nextHearts <= 0,
+    progress,
+  };
+}
+
+/** Grant +3 hearts after claiming a Google AdMob rewarded ad, keeping the player in their exact level & spot. */
+export function claimRewardedAdHearts(storage?: StorageLike): PlayerProgressData {
+  const prev = loadPlayerProgress(storage);
+  return savePlayerProgress(
+    {
+      ...prev,
+      level2Hearts: AD_REWARD_HEARTS,
+      totalAdsClaimed: prev.totalAdsClaimed + 1,
+    },
+    storage,
+  );
+}
+
+/** Decline ad -> restart the SAME level from the beginning with 3 fresh hearts, NEVER demoting currentLevel. */
+export function restartSameLevelWithoutAd(activeLevel: ActiveLevel, storage?: StorageLike): PlayerProgressData {
+  const prev = loadPlayerProgress(storage);
+  const lockedLevel: ActiveLevel = prev.currentLevel === 2 || activeLevel === 2 ? 2 : 1;
+  return savePlayerProgress(
+    {
+      ...prev,
+      currentLevel: lockedLevel,
+      level2Hearts: MAX_CHANCE_HEARTS,
+    },
+    storage,
+  );
+}

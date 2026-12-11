@@ -29,6 +29,20 @@ import {
   stepThiefCombat,
   triggerGravityDeviceOnBoss,
 } from "./combatLogic";
+import {
+  AD_REWARD_HEARTS,
+  MAX_CHANCE_HEARTS,
+  claimRewardedAdHearts,
+  consumeChanceHeart,
+  loadPlayerProgress,
+  restartSameLevelWithoutAd,
+  setPersistedCurrentLevel,
+} from "../progressStorage";
+import {
+  DEFAULT_ADMOB_ANDROID_APP_ID,
+  DEFAULT_ADMOB_REWARDED_INTERSTITIAL_ID,
+  getAdMobConfig,
+} from "../admob";
 
 test("Level 2 defines all 24 PRD obstacles in strictly increasing distance across 4 zones", () => {
   assert.equal(LEVEL2_OBSTACLES.length, 24);
@@ -100,7 +114,11 @@ test("Deterministic Thief tunnel spline smoothly avoids obstacles without telepo
   assert.equal(getCheckpointForDistance(CHASE_CHECKPOINT_DISTANCES.CP2 + 1), "CP2");
   assert.equal(getCheckpointForDistance(CHASE_CHECKPOINT_DISTANCES.CP3 + 1), "CP3");
   assert.equal(getCheckpointForDistance(CHASE_CHECKPOINT_DISTANCES.CP4 + 1), "CP4");
-  assert.ok(getTargetSlideSpeed(500) <= 13.0 && getTargetSlideSpeed(500) > getTargetSlideSpeed(10));
+  assert.ok(
+    getTargetSlideSpeed(0) >= 12.0 &&
+      getTargetSlideSpeed(500) <= 20.5 &&
+      getTargetSlideSpeed(500) > getTargetSlideSpeed(10),
+  );
 
   let prevX = evaluateThiefOnTunnel(0, 0).lateralX;
   for (let d = 1; d <= 550; d += 1) {
@@ -193,4 +211,73 @@ test("Level 2 save persistence round-trips checkpoints and Level 3 unlock cleanl
   assert.equal(loaded.level3Unlocked, true);
   assert.equal(loaded.bestTimeSec, 412);
   assert.equal(getResumeStateForCheckpoint("CP6"), "BOSS_COMBAT");
+});
+
+test("3-heart strict collision lifecycle, AdMob +3 hearts claim, and localStorage level persistence", () => {
+  const mem = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+    removeItem: (k: string) => {
+      mem.delete(k);
+    },
+  };
+
+  // Fresh app starts at Level 1 with 3 hearts
+  const start = loadPlayerProgress(mockStorage);
+  assert.equal(start.currentLevel, 1);
+  assert.equal(start.level2Hearts, MAX_CHANCE_HEARTS);
+
+  // Entering Level 2 locks currentLevel = 2 in localStorage
+  const lvl2 = setPersistedCurrentLevel(2, { level1Completed: true }, mockStorage);
+  assert.equal(lvl2.currentLevel, 2);
+
+  // 3 collisions consume all 3 hearts and trigger outOfHearts
+  const h1 = consumeChanceHeart(3, mockStorage);
+  assert.equal(h1.heartsRemaining, 2);
+  assert.equal(h1.outOfHearts, false);
+
+  const h2 = consumeChanceHeart(h1.heartsRemaining, mockStorage);
+  assert.equal(h2.heartsRemaining, 1);
+  assert.equal(h2.outOfHearts, false);
+
+  const h3 = consumeChanceHeart(h2.heartsRemaining, mockStorage);
+  assert.equal(h3.heartsRemaining, 0);
+  assert.equal(h3.outOfHearts, true);
+
+  // Claiming Google AdMob rewarded ad grants +3 hearts and stays in Level 2
+  const claimed = claimRewardedAdHearts(mockStorage);
+  assert.equal(claimed.level2Hearts, AD_REWARD_HEARTS);
+  assert.equal(claimed.totalAdsClaimed, 1);
+  assert.equal(claimed.currentLevel, 2);
+
+  // Declining ad restarts same level with 3 fresh hearts and NEVER drops back to Level 1
+  const restarted = restartSameLevelWithoutAd(2, mockStorage);
+  assert.equal(restarted.level2Hearts, MAX_CHANCE_HEARTS);
+  assert.equal(restarted.currentLevel, 2);
+  assert.equal(loadPlayerProgress(mockStorage).currentLevel, 2);
+
+  // Only clearing localStorage resets back to Level 1
+  mem.clear();
+  assert.equal(loadPlayerProgress(mockStorage).currentLevel, 1);
+});
+
+test("Google AdMob config uses configured Rewarded Interstitial IDs and honors env overrides", () => {
+  const def = getAdMobConfig({});
+  assert.equal(def.appId, DEFAULT_ADMOB_ANDROID_APP_ID);
+  assert.equal(def.rewardedAdUnitId, DEFAULT_ADMOB_REWARDED_INTERSTITIAL_ID);
+  assert.equal(def.appId, "ca-app-pub-2620094529158311~7387793473");
+  assert.equal(def.rewardedAdUnitId, "ca-app-pub-2620094529158311/3498191917");
+  assert.equal(def.isTesting, false);
+
+  const testOverride = getAdMobConfig({
+    VITE_ADMOB_ANDROID_APP_ID: "ca-app-pub-1111111111111111~2222222222",
+    VITE_ADMOB_ANDROID_REWARDED_INTERSTITIAL_ID: "ca-app-pub-1111111111111111/3333333333",
+    VITE_ADMOB_IS_TESTING: "true",
+  });
+  assert.equal(testOverride.appId, "ca-app-pub-1111111111111111~2222222222");
+  assert.equal(testOverride.rewardedAdUnitId, "ca-app-pub-1111111111111111/3333333333");
+  assert.equal(testOverride.isTesting, true);
 });

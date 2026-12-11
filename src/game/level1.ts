@@ -89,38 +89,59 @@ function makeSignTex(title: string, subtitle: string): THREE.CanvasTexture {
 }
 
 function makeLaunchPadTex(): THREE.CanvasTexture {
-  return makeCanvasTex(256, 256, (g, w, h) => {
+  return makeCanvasTex(512, 512, (g, w, h) => {
     const cx = w / 2;
     const cy = h / 2;
     g.clearRect(0, 0, w, h);
 
-    g.fillStyle = "rgba(28, 38, 64, 0.62)";
+    // Solid high-contrast dark-slate medallion so the sign pops crisply off stone & grass
+    g.fillStyle = "rgba(15, 23, 42, 0.94)";
     g.beginPath();
-    g.arc(cx, cy, 98, 0, Math.PI * 2);
+    g.arc(cx, cy, 224, 0, Math.PI * 2);
     g.fill();
 
-    g.strokeStyle = "#e2e8f0";
-    g.lineWidth = 8;
+    // Inner radial cyan energy glow
+    const gr = g.createRadialGradient(cx, cy, 24, cx, cy, 210);
+    gr.addColorStop(0, "rgba(56, 189, 248, 0.42)");
+    gr.addColorStop(0.65, "rgba(14, 165, 233, 0.18)");
+    gr.addColorStop(1, "rgba(15, 23, 42, 0.0)");
+    g.fillStyle = gr;
     g.beginPath();
-    g.arc(cx, cy, 94, 0, Math.PI * 2);
+    g.arc(cx, cy, 210, 0, Math.PI * 2);
+    g.fill();
+
+    // Crisp outer cyan & white border rings
+    g.strokeStyle = "#38bdf8";
+    g.lineWidth = 18;
+    g.beginPath();
+    g.arc(cx, cy, 212, 0, Math.PI * 2);
     g.stroke();
 
-    g.strokeStyle = "#38bdf8";
-    g.lineWidth = 6;
-    g.setLineDash([16, 12]);
+    g.strokeStyle = "#e0f2fe";
+    g.lineWidth = 10;
+    g.setLineDash([28, 18]);
     g.beginPath();
-    g.arc(cx, cy, 72, 0, Math.PI * 2);
+    g.arc(cx, cy, 174, 0, Math.PI * 2);
     g.stroke();
     g.setLineDash([]);
 
-    g.strokeStyle = "#ffffff";
-    g.lineWidth = 12;
+    // Bold glowing double-upward gravity chevrons
+    g.strokeStyle = "#7dd3fc";
+    g.lineWidth = 28;
     g.lineCap = "round";
     g.lineJoin = "round";
     g.beginPath();
-    g.moveTo(cx - 28, cy + 16);
-    g.lineTo(cx, cy - 18);
-    g.lineTo(cx + 28, cy + 16);
+    g.moveTo(cx - 72, cy + 72);
+    g.lineTo(cx, cy + 4);
+    g.lineTo(cx + 72, cy + 72);
+    g.stroke();
+
+    g.strokeStyle = "#ffffff";
+    g.lineWidth = 28;
+    g.beginPath();
+    g.moveTo(cx - 86, cy - 8);
+    g.lineTo(cx, cy - 92);
+    g.lineTo(cx + 86, cy - 8);
     g.stroke();
   });
 }
@@ -434,11 +455,25 @@ export function buildLevel1(): Level1SceneRefs {
     addCatenaryWire(root, [sx, 1.05, 0.7], [sx, -0.45, -0.6], 0.35, 0.024);
   }
 
-  // ---- 4. Checkpoint A: Blue Gravity Flower + Clean Ground Sign Mark ----
+  // ---- 4. Checkpoint A: Blue Gravity Flower + Raised Glowing Gravity Reversal Pad ----
   const flower = makeGlowingFlower(root, -2.6, 0.0, 4.0, "#38bdf8", "#0ea5e9", false);
 
+  // Raised beveled stone plinth + glowing cyan halo ring sitting proudly ABOVE the cobble floor (top = 0.045)
+  pbrCyl(root, 1.18, 1.32, 0.08, ruinStoneMat, -1.4, 0.08, 3.6, { seg: 20, cast: false });
+  const padHaloMat = new THREE.MeshStandardMaterial({
+    color: "#38bdf8",
+    emissive: "#0ea5e9",
+    emissiveIntensity: 1.7,
+    roughness: 0.25,
+  });
+  const padRim = new THREE.Mesh(new THREE.TorusGeometry(1.16, 0.065, 10, 32), padHaloMat);
+  padRim.rotation.x = Math.PI / 2;
+  padRim.position.set(-1.4, 0.125, 3.6);
+  markNoInk(padRim);
+  root.add(padRim);
+
   const launchPad = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.2, 2.2),
+    new THREE.CircleGeometry(1.12, 32),
     new THREE.MeshBasicMaterial({
       map: makeLaunchPadTex(),
       transparent: true,
@@ -447,9 +482,43 @@ export function buildLevel1(): Level1SceneRefs {
     }),
   );
   launchPad.rotation.x = -Math.PI / 2;
-  launchPad.position.set(-1.4, 0.04, 3.6);
+  launchPad.position.set(-1.4, 0.135, 3.6);
   markNoInk(launchPad);
   root.add(launchPad);
+
+  // Animated rising holographic cyan gravity rings + floating upward arrow signifier above the pad!
+  const gravityLiftRings: THREE.Mesh[] = [];
+  for (let i = 0; i < 2; i++) {
+    const gr = new THREE.Mesh(
+      new THREE.TorusGeometry(0.92 - i * 0.14, 0.032, 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: "#7dd3fc",
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+      }),
+    );
+    gr.rotation.x = Math.PI / 2;
+    gr.position.set(-1.4, 0.4 + i * 0.65, 3.6);
+    markNoInk(gr);
+    root.add(gr);
+    gravityLiftRings.push(gr);
+  }
+  const gravityUpArrow = new THREE.Group();
+  gravityUpArrow.position.set(-1.4, 1.45, 3.6);
+  const arrowMat = new THREE.MeshStandardMaterial({
+    color: "#e0f2fe",
+    emissive: "#38bdf8",
+    emissiveIntensity: 1.75,
+    roughness: 0.2,
+  });
+  const arrowTip = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.42, 4), arrowMat);
+  arrowTip.position.y = 0.24;
+  const arrowStem = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.14), arrowMat);
+  arrowStem.position.y = -0.1;
+  gravityUpArrow.add(arrowTip, arrowStem);
+  markNoInk(gravityUpArrow);
+  root.add(gravityUpArrow);
 
   interactables.push({
     id: "gravity_flower_1",
@@ -596,9 +665,9 @@ export function buildLevel1(): Level1SceneRefs {
     pbrBox(root, 1.9, 0.22, 0.48, ruinStoneMat, 0, -0.22 - s * 0.24, -13.6 - s * 0.44, { radius: 0.03 });
   }
   const hatchMesh = pbrBox(root, 2.45, 0.22, 2.85, ruinStoneMat, 0, 0.08, -14.6, { radius: 0.05 });
-  const runeRing = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.22, 32), towerRuneMat);
+  const runeRing = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.24, 32), towerRuneMat);
   runeRing.rotation.x = -Math.PI / 2;
-  runeRing.position.set(0, 0.05, -12.6);
+  runeRing.position.set(0, 0.085, -12.6);
   markNoInk(runeRing);
   root.add(runeRing);
 
@@ -740,6 +809,18 @@ export function buildLevel1(): Level1SceneRefs {
 
     flower.group.children[4].rotation.y = timeSec * 0.7;
     flower.mat.emissiveIntensity = 1.35 + Math.sin(timeSec * 2.8) * 0.2;
+
+    // Animate rising holographic rings & upward arrow above Gravity Reversal Pad
+    gravityLiftRings.forEach((gr, idx) => {
+      const cyc = (timeSec * 0.65 + idx * 0.5) % 1;
+      gr.position.y = 0.22 + cyc * 1.45;
+      const sc = 1.0 - cyc * 0.26;
+      gr.scale.setScalar(sc);
+      (gr.material as THREE.MeshBasicMaterial).opacity = Math.sin(cyc * Math.PI) * 0.78;
+    });
+    gravityUpArrow.position.y = 1.35 + Math.sin(timeSec * 3.4) * 0.18;
+    gravityUpArrow.rotation.y = timeSec * 1.6;
+    padHaloMat.emissiveIntensity = 1.55 + Math.sin(timeSec * 3.6) * 0.35;
 
     restore.group.children[4].rotation.y = -timeSec * 0.9;
     restore.mat.emissiveIntensity = 1.45 + Math.sin(timeSec * 3.1) * 0.2;

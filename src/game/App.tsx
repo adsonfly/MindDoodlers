@@ -3,8 +3,11 @@
  * Connects Level 1 and Level 2 — The Underground Pursuit with unified state & URL test hooks.
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { initializeAdMob } from "./admob";
+import { AdMobReviveModal } from "./AdMobReviveModal";
 import { GameCanvas } from "./GameCanvas";
 import type { Level2State } from "./level2/types";
+import { loadPlayerProgress, setPersistedCurrentLevel } from "./progressStorage";
 import { TouchHud } from "./TouchHud";
 import type { ActiveLevel, GamePhase, HudSnapshot, InputState } from "./types";
 
@@ -38,12 +41,16 @@ export const App: React.FC = () => {
   const initialAutostart = qs.get("autostart") === "1";
   const initialLevel2At = qs.get("level2At") as Level2State | null;
   const bootLevel2 = qs.get("level") === "2" || Boolean(initialLevel2At);
+  const savedProgress = loadPlayerProgress();
+  const explicitLevel1Query = Boolean(initialStoryAt !== null || initialPlayAt || qs.get("level") === "1");
+  const initialActiveLevel: ActiveLevel = bootLevel2 ? 2 : explicitLevel1Query ? 1 : savedProgress.currentLevel;
 
   const isMobile =
     typeof window !== "undefined" &&
     (window.innerWidth < 1024 || "ontouchstart" in window || navigator.maxTouchPoints > 0);
 
-  const [activeLevel, setActiveLevel] = useState<ActiveLevel>(bootLevel2 ? 2 : 1);
+  const [activeLevel, setActiveLevel] = useState<ActiveLevel>(initialActiveLevel);
+  const [savedLevel, setSavedLevel] = useState<ActiveLevel>(savedProgress.currentLevel);
   const [phase, setPhase] = useState<GamePhase>(
     bootLevel2
       ? initialLevel2At === "LEVEL2_COMPLETE"
@@ -59,7 +66,7 @@ export const App: React.FC = () => {
   const [fpsCap, setFpsCap] = useState<30 | 60>(isMobile ? 30 : 60);
   const [hud, setHud] = useState<HudSnapshot>({
     ...INITIAL_HUD,
-    activeLevel: bootLevel2 ? 2 : 1,
+    activeLevel: initialActiveLevel,
     phase: bootLevel2 ? (initialLevel2At === "LEVEL2_COMPLETE" ? "complete" : "playing") : "title",
   });
   const [resetSignal, setResetSignal] = useState(0);
@@ -68,6 +75,12 @@ export const App: React.FC = () => {
   const [level2JumpRequest, setLevel2JumpRequest] = useState<{ state: Level2State; zone?: number; seq: number } | null>(null);
   const [skipCutsceneSignal, setSkipCutsceneSignal] = useState(0);
   const [respawnSignal, setRespawnSignal] = useState(0);
+  const [reviveAdSignal, setReviveAdSignal] = useState(0);
+  const [declineAdRestartSignal, setDeclineAdRestartSignal] = useState(0);
+
+  useEffect(() => {
+    void initializeAdMob();
+  }, []);
 
   const touchInputRef = useRef<InputState>({
     moveX: 0,
@@ -85,20 +98,33 @@ export const App: React.FC = () => {
 
   // Sync game state to document.body.dataset.state for accessible/testable shell state
   useEffect(() => {
-    const bodyState = paused
-      ? "paused"
-      : phase === "title"
-        ? "title"
-        : phase === "complete"
-          ? "gameover"
-          : "playing";
+    const bodyState = hud.level2?.outOfHearts
+      ? "out_of_hearts"
+      : paused
+        ? "paused"
+        : phase === "title"
+          ? "title"
+          : phase === "complete"
+            ? "gameover"
+            : "playing";
     document.body.dataset.state = bodyState;
     document.body.dataset.level = String(activeLevel);
-  }, [phase, paused, activeLevel]);
+  }, [phase, paused, activeLevel, hud.level2?.outOfHearts]);
 
   const handlePhaseChange = useCallback((next: GamePhase) => {
     setPhase(next);
     if (next !== "playing") setPaused(false);
+    if (next === "complete") {
+      setSavedLevel(loadPlayerProgress().currentLevel);
+    }
+  }, []);
+
+  const handleActiveLevelChange = useCallback((lvl: ActiveLevel) => {
+    setActiveLevel(lvl);
+    if (lvl === 2) {
+      const updated = setPersistedCurrentLevel(2);
+      setSavedLevel(updated.currentLevel);
+    }
   }, []);
 
   const handleHudUpdate = useCallback((snap: HudSnapshot) => {
@@ -134,13 +160,16 @@ export const App: React.FC = () => {
         level2JumpRequest={level2JumpRequest}
         skipCutsceneSignal={skipCutsceneSignal}
         respawnSignal={respawnSignal}
+        reviveAdSignal={reviveAdSignal}
+        declineAdRestartSignal={declineAdRestartSignal}
         onPhaseChange={handlePhaseChange}
-        onActiveLevelChange={setActiveLevel}
+        onActiveLevelChange={handleActiveLevelChange}
         onTogglePause={() => setPaused((p) => !p)}
         onHudUpdate={handleHudUpdate}
       />
       <TouchHud
         hud={hud}
+        savedLevel={savedLevel}
         paused={paused}
         fpsCap={fpsCap}
         touchInputRef={touchInputRef}
@@ -157,11 +186,15 @@ export const App: React.FC = () => {
         onStartLevel2={() => {
           requestLandscape();
           setPaused(false);
+          const updated = setPersistedCurrentLevel(2);
+          setSavedLevel(updated.currentLevel);
           setStartLevel2Signal((s) => s + 1);
         }}
         onJumpLevel2={(st, zone) => {
           requestLandscape();
           setPaused(false);
+          const updated = setPersistedCurrentLevel(2);
+          setSavedLevel(updated.currentLevel);
           setLevel2JumpRequest((prev) => ({ state: st, zone, seq: (prev?.seq ?? 0) + 1 }));
         }}
         onReplay={() => {
@@ -177,6 +210,31 @@ export const App: React.FC = () => {
           setPhase("title");
         }}
       />
+      {hud.activeLevel === 2 && hud.level2?.outOfHearts && phase !== "title" && (
+        <AdMobReviveModal
+          levelNumber={2}
+          outReason={hud.level2.outReason}
+          outLocationLabel={hud.level2.outLocationLabel}
+          onClaimRevive={() => {
+            setPaused(false);
+            setHud((prev) =>
+              prev.level2
+                ? { ...prev, level2: { ...prev.level2, outOfHearts: false, playerHp: 3 } }
+                : prev,
+            );
+            setReviveAdSignal((s) => s + 1);
+          }}
+          onDeclineAndRestart={() => {
+            setPaused(false);
+            setHud((prev) =>
+              prev.level2
+                ? { ...prev, level2: { ...prev.level2, outOfHearts: false, playerHp: 3 } }
+                : prev,
+            );
+            setDeclineAdRestartSignal((s) => s + 1);
+          }}
+        />
+      )}
     </div>
   );
 };

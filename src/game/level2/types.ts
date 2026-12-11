@@ -135,4 +135,8 @@ export interface Level2HudData {
   chaseHitsTaken: number;
   bossRetries: number;
   canSkipCinematic: boolean;
+  /** Out-of-hearts & Google AdMob rewarded revive state */
+  outOfHearts: boolean;
+  outReason: string | null;
+  outLocationLabel: string | null;
 }

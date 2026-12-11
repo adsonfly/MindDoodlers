@@ -12,10 +12,11 @@
 import React, { useRef, useState } from "react";
 import { sound } from "./audio";
 import type { Level2State } from "./level2/types";
-import type { HudSnapshot, InputState } from "./types";
+import type { ActiveLevel, HudSnapshot, InputState } from "./types";
 
 interface TouchHudProps {
   hud: HudSnapshot;
+  savedLevel?: ActiveLevel;
   paused: boolean;
   fpsCap: 30 | 60;
   touchInputRef: React.MutableRefObject<InputState>;
@@ -47,6 +48,7 @@ const HeartPip: React.FC<{ filled: boolean }> = ({ filled }) => (
 
 export const TouchHud: React.FC<TouchHudProps> = ({
   hud,
+  savedLevel = 1,
   paused,
   fpsCap,
   touchInputRef,
@@ -234,7 +236,7 @@ export const TouchHud: React.FC<TouchHudProps> = ({
                 boxShadow: "0 8px 24px rgba(2, 132, 199, 0.45)",
               }}
             >
-              Play Level 2: Underground Pursuit
+              {savedLevel === 2 ? "Continue Level 2: Underground Pursuit" : "Play Level 2: Underground Pursuit"}
             </button>
 
             <button
@@ -359,7 +361,7 @@ export const TouchHud: React.FC<TouchHudProps> = ({
       )}
 
       {/* ================= PLAYING HUD (LEVEL 1 & LEVEL 2) ================= */}
-      {hud.phase === "playing" && (
+      {hud.phase === "playing" && !l2?.outOfHearts && (
         <>
           {/* Right-side Touch Camera Drag Pad (Explore & Combat modes) */}
           {(!l2 || l2.hudMode !== "chase") && (

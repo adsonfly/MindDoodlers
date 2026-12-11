@@ -1,0 +1,117 @@
+/**
+ * Google AdMob Rewarded Interstitial Ads Integration (`src/game/admob.ts`).
+ *
+ * - On native Android / iOS (Capacitor): initializes `@capacitor-community/admob`,
+ *   loads and displays a Google AdMob Rewarded Interstitial Ad using the configured
+ *   App ID (`ca-app-pub-2620094529158311~7387793473`) and Rewarded Interstitial Ad Unit ID
+ *   (`ca-app-pub-2620094529158311/3498191917`), and grants +3 hearts only when AdMob emits
+ *   the `RewardInterstitialAdPluginEvents.Rewarded` completion event.
+ * - On Web / Desktop preview: reports `status: "web_preview"` so the game renders the
+ *   Google AdMob Rewarded Interstitial Ad player countdown before unlocking the "+3 Hearts" claim.
+ */
+import { Capacitor } from "@capacitor/core";
+import {
+  AdMob,
+  RewardInterstitialAdPluginEvents,
+  type AdMobRewardInterstitialItem,
+} from "@capacitor-community/admob";
+import { AD_REWARD_HEARTS } from "./progressStorage";
+
+// Public client-side Google AdMob Android App ID & Rewarded Interstitial Ad Unit ID
+export const DEFAULT_ADMOB_ANDROID_APP_ID = "ca-app-pub-2620094529158311~7387793473";
+export const DEFAULT_ADMOB_REWARDED_INTERSTITIAL_ID = "ca-app-pub-2620094529158311/3498191917";
+
+export interface AdMobConfig {
+  appId: string;
+  rewardedAdUnitId: string;
+  isTesting: boolean;
+  isNativePlatform: boolean;
+}
+
+export function getAdMobConfig(env?: Record<string, string | undefined>): AdMobConfig {
+  const metaEnv =
+    env ??
+    (typeof import.meta !== "undefined" && (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+      ? (import.meta as unknown as { env: Record<string, string | undefined> }).env
+      : {});
+  const appId = metaEnv.VITE_ADMOB_ANDROID_APP_ID?.trim() || DEFAULT_ADMOB_ANDROID_APP_ID;
+  const rewardedAdUnitId =
+    metaEnv.VITE_ADMOB_ANDROID_REWARDED_INTERSTITIAL_ID?.trim() ||
+    metaEnv.VITE_ADMOB_ANDROID_REWARDED_ID?.trim() ||
+    DEFAULT_ADMOB_REWARDED_INTERSTITIAL_ID;
+  const isTesting = metaEnv.VITE_ADMOB_IS_TESTING === "true";
+  let isNativePlatform = false;
+  try {
+    isNativePlatform = Capacitor.isNativePlatform();
+  } catch {
+    isNativePlatform = false;
+  }
+  return { appId, rewardedAdUnitId, isTesting, isNativePlatform };
+}
+
+let admobInitialized = false;
+
+export async function initializeAdMob(): Promise<boolean> {
+  const cfg = getAdMobConfig();
+  if (!cfg.isNativePlatform) return false;
+  if (admobInitialized) return true;
+  try {
+    await AdMob.initialize({
+      initializeForTesting: cfg.isTesting,
+    });
+    admobInitialized = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface RewardedAdOutcome {
+  status: "rewarded" | "dismissed" | "web_preview" | "error";
+  heartsGranted: number;
+  errorMessage?: string;
+}
+
+/**
+ * Trigger a Google AdMob Rewarded Interstitial Ad for +3 Hearts.
+ * On native Android/iOS, uses `@capacitor-community/admob` Rewarded Interstitial API directly.
+ * On web browsers, returns `{ status: "web_preview", heartsGranted: 0 }` so the
+ * HUD displays the interactive AdMob Rewarded Interstitial countdown before awarding hearts.
+ */
+export async function requestRewardedHeartsAd(): Promise<RewardedAdOutcome> {
+  const cfg = getAdMobConfig();
+  if (!cfg.isNativePlatform) {
+    return { status: "web_preview", heartsGranted: 0 };
+  }
+
+  try {
+    await initializeAdMob();
+    let earnedReward: AdMobRewardInterstitialItem | null = null;
+    const rewardListener = await AdMob.addListener(
+      RewardInterstitialAdPluginEvents.Rewarded,
+      (reward: AdMobRewardInterstitialItem) => {
+        earnedReward = reward;
+      },
+    );
+
+    try {
+      await AdMob.prepareRewardInterstitialAd({
+        adId: cfg.rewardedAdUnitId,
+        isTesting: cfg.isTesting,
+      });
+      const shownReward = await AdMob.showRewardInterstitialAd();
+      if (shownReward || earnedReward) {
+        return { status: "rewarded", heartsGranted: AD_REWARD_HEARTS };
+      }
+      return { status: "dismissed", heartsGranted: 0 };
+    } finally {
+      await rewardListener.remove().catch(() => undefined);
+    }
+  } catch (err) {
+    return {
+      status: "error",
+      heartsGranted: 0,
+      errorMessage: err instanceof Error ? err.message : "Unable to load AdMob rewarded interstitial ad right now.",
+    };
+  }
+}
