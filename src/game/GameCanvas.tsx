@@ -243,8 +243,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const thermalGov = new ThermalResolutionGovernor({ targetFps: fpsCapRef.current });
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: isMobile ? "default" : "high-performance",
+      antialias: !isMobile && !isSoftwareGl && initialProfile.quality === "high",
+      powerPreference: isMobile ? "low-power" : "high-performance",
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.setPixelRatio(initialProfile.pixelRatio);
@@ -273,7 +273,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = envRT.texture;
+    scene.environment = isMobile && initialProfile.quality === "low" ? null : envRT.texture;
     scene.environmentIntensity = initialProfile.envIntensity;
     pmrem.dispose();
 
@@ -352,6 +352,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         sun.shadow.map = null;
       }
       renderer.toneMappingExposure = p.directRender ? 1.12 : 1.05;
+      scene.environment = isMobile && p.quality === "low" ? null : envRT.texture;
       scene.environmentIntensity = p.envIntensity;
       postPipeline.setTier(p.tier, container.clientWidth, Math.max(1, container.clientHeight), p.postScale);
     };
@@ -1037,7 +1038,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           thermalGov.setTargetFps(fpsCapRef.current);
           const nextRes = thermalGov.sampleFrame(rawDtMs);
           if (nextRes !== null) {
-            renderer.setPixelRatio(Math.max(0.85, basePixelRatio * nextRes));
+            renderer.setPixelRatio(Math.max(0.5, basePixelRatio * nextRes));
             renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight));
           }
         }
@@ -1433,7 +1434,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         thermalGov.setTargetFps(fpsCapRef.current);
         const nextRes = thermalGov.sampleFrame(rawDtMs);
         if (nextRes !== null) {
-          renderer.setPixelRatio(Math.max(0.85, basePixelRatio * nextRes));
+          renderer.setPixelRatio(Math.max(0.5, basePixelRatio * nextRes));
           renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight));
         }
       }

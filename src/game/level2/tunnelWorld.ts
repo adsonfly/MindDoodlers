@@ -358,16 +358,30 @@ export function buildTunnelWorld(): TunnelWorldBuild {
     }
   }
 
-  addInstancedBatch(root, new THREE.BoxGeometry(0.34, 4.8, 0.36), woodMat, woodPostMats);
-  addInstancedBatch(root, new THREE.BoxGeometry(7.6, 0.36, 0.42), woodMat, woodBeamMats);
-  addInstancedBatch(root, new THREE.OctahedronGeometry(0.22, 0), beaconAmberMat, lampMats, true);
-  addInstancedBatch(root, new THREE.SphereGeometry(0.58, 8, 6), beaconAmberMat, podMats, true);
-  addInstancedBatch(root, new THREE.DodecahedronGeometry(0.55, 0), darkRockMat, crystalBaseMats);
-  addInstancedBatch(root, new THREE.ConeGeometry(0.38, 1.85, 6), crystalCyanMat, crystalCyanMats);
-  addInstancedBatch(root, new THREE.ConeGeometry(0.38, 1.85, 6), crystalVioletMat, crystalVioletMats);
-  addInstancedBatch(root, new THREE.BoxGeometry(0.42, 5.1, 0.45), ironMat, ironPostMats);
-  addInstancedBatch(root, new THREE.BoxGeometry(7.6, 0.45, 0.48), ironMat, ironBeamMats);
-  addInstancedBatch(root, new THREE.BoxGeometry(0.65, 0.2, 0.25), beaconRedMat, redLightMats, true);
+  const zone1Group = new THREE.Group();
+  const zone2Group = new THREE.Group();
+  const zone3Group = new THREE.Group();
+  const zone4Group = new THREE.Group();
+  addInstancedBatch(zone1Group, new THREE.BoxGeometry(0.34, 4.8, 0.36), woodMat, woodPostMats);
+  addInstancedBatch(zone1Group, new THREE.BoxGeometry(7.6, 0.36, 0.42), woodMat, woodBeamMats);
+  addInstancedBatch(zone1Group, new THREE.OctahedronGeometry(0.22, 0), beaconAmberMat, lampMats, true);
+  addInstancedBatch(zone2Group, new THREE.SphereGeometry(0.58, 8, 6), beaconAmberMat, podMats, true);
+  addInstancedBatch(zone3Group, new THREE.DodecahedronGeometry(0.55, 0), darkRockMat, crystalBaseMats);
+  addInstancedBatch(zone3Group, new THREE.ConeGeometry(0.38, 1.85, 6), crystalCyanMat, crystalCyanMats);
+  addInstancedBatch(zone3Group, new THREE.ConeGeometry(0.38, 1.85, 6), crystalVioletMat, crystalVioletMats);
+  addInstancedBatch(zone4Group, new THREE.BoxGeometry(0.42, 5.1, 0.45), ironMat, ironPostMats);
+  addInstancedBatch(zone4Group, new THREE.BoxGeometry(7.6, 0.45, 0.48), ironMat, ironBeamMats);
+  addInstancedBatch(zone4Group, new THREE.BoxGeometry(0.65, 0.2, 0.25), beaconRedMat, redLightMats, true);
+  const zoneBatches = [
+    { minD: 0, maxD: 152, group: zone1Group },
+    { minD: 152, maxD: 288, group: zone2Group },
+    { minD: 288, maxD: 426, group: zone3Group },
+    { minD: 426, maxD: TUNNEL_LENGTH + 20, group: zone4Group },
+  ];
+  for (const zb of zoneBatches) {
+    zb.group.visible = zb.minD <= 112;
+    root.add(zb.group);
+  }
 
   // Checkpoint Arches (sleek glowing cyan ring gates at CP2, CP3, CP4!)
   const cullableProps: { dist: number; group: THREE.Group }[] = [];
@@ -664,6 +678,10 @@ export function buildTunnelWorld(): TunnelWorldBuild {
 
   // ---- Per-frame Distance Culling & Obstacle Animations ----
   const update: TunnelWorldBuild["update"] = (timeSec, playerDist, shatteredIds) => {
+    for (let i = 0; i < zoneBatches.length; i++) {
+      const zb = zoneBatches[i];
+      zb.group.visible = playerDist >= zb.minD - 115 && playerDist <= zb.maxD + 22;
+    }
     for (let i = 0; i < cullableProps.length; i++) {
       const p = cullableProps[i];
       p.group.visible = isTunnelSegmentVisible(p.dist, playerDist);

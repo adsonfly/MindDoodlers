@@ -442,7 +442,7 @@ export class ThermalResolutionGovernor {
 
   constructor(opts: { targetFps: 30 | 60; minScale?: number; maxScale?: number }) {
     this.targetFps = opts.targetFps;
-    this.minScale = opts.minScale ?? 0.82;
+    this.minScale = opts.minScale ?? 0.65;
     this.maxScale = opts.maxScale ?? 1.0;
     this.emaMs = 1000 / opts.targetFps;
   }
@@ -474,12 +474,12 @@ export class ThermalResolutionGovernor {
     const targetMs = 1000 / this.targetFps;
     const dtSec = rawDtMs / 1000;
 
-    if (this.emaMs > targetMs * 1.28) {
+    if (this.emaMs > targetMs * 1.25) {
       this.overBudgetSec += dtSec;
       this.underBudgetSec = 0;
-      if (this.overBudgetSec >= 2.6) {
+      if (this.overBudgetSec >= 2.0) {
         this.overBudgetSec = 0;
-        const next = Math.max(this.minScale, Number((this.scale - 0.06).toFixed(2)));
+        const next = Math.max(this.minScale, Number((this.scale - 0.12).toFixed(2)));
         if (next !== this.scale) {
           this.scale = next;
           this.emaMs = targetMs;
@@ -489,9 +489,9 @@ export class ThermalResolutionGovernor {
     } else if (this.emaMs < targetMs * 0.78 && this.scale < this.maxScale) {
       this.underBudgetSec += dtSec;
       this.overBudgetSec = 0;
-      if (this.underBudgetSec >= 5.0) {
+      if (this.underBudgetSec >= 6.0) {
         this.underBudgetSec = 0;
-        const next = Math.min(this.maxScale, Number((this.scale + 0.06).toFixed(2)));
+        const next = Math.min(this.maxScale, Number((this.scale + 0.08).toFixed(2)));
         if (next !== this.scale) {
           this.scale = next;
           this.emaMs = targetMs;
@@ -509,8 +509,8 @@ export class ThermalResolutionGovernor {
 /**
  * Resolve complete GPU, resolution, shadow, post-processing, and character VRAM budgets
  * from the user's chosen GraphicsQuality ("low" | "medium" | "high") and device profile.
- * Phones default to "low" (Crisp Mobile Fast single-pass render + hardware MSAA + pre-baked
- * single-texture GPU Sprite Atlas + InstancedMesh tunnel + grounded contact shadows).
+ * Phones default to "low" (Cool Mobile Fast single-pass render, zero MSAA fillrate tax,
+ * pre-warmed compact pose pool, per-zone instanced tunnel, and underground sky culling).
  */
 export function resolveGraphicsProfile(opts: {
   quality: GraphicsQuality;
@@ -547,9 +547,9 @@ export function resolveGraphicsProfile(opts: {
   }
 
   if (opts.quality === "low") {
-    // Crisp Mobile Thermal-Safe preset: single-pass direct render + hardware MSAA, zero shadow pass,
-    // pre-baked single-texture GPU Sprite Atlas (sharp 0.62x hand-drawn ink lines, 0 texture switches!)
-    const lowDpr = opts.isMobile ? Math.min(dpr, 1.05) : Math.min(dpr, 1.15);
+    // Cool Mobile Thermal-Safe preset: single-pass direct render, zero MSAA / zero shadow pass,
+    // compact pre-warmed pose pool at 0.48x (~0.5MB per pose, 0 mid-chase uploads, cool GPU!)
+    const lowDpr = opts.isMobile ? (dpr >= 2.5 ? 0.78 : Math.min(dpr, 0.88)) : Math.min(dpr, 1.0);
     return {
       quality: "low",
       tier: "mobile_fast",
@@ -558,47 +558,47 @@ export function resolveGraphicsProfile(opts: {
       shadows: false,
       shadowMapSize: 512,
       postScale: 1,
-      envIntensity: 0.28,
-      actorCanvasScale: 0.62,
+      envIntensity: 0.24,
+      actorCanvasScale: 0.48,
       actorSingleCanvas: false,
-      actorMaxCache: 18,
+      actorMaxCache: 20,
       actorMipmaps: false,
-      actorAnisotropy: 2,
-      actorPhaseSteps: 10,
+      actorAnisotropy: 1,
+      actorPhaseSteps: 8,
       actorBreatheSteps: 1,
       actorLightBuckets: 1,
       actorEnableHeadTilt: false,
-      npcUpdateHz: 6,
-      npcCullDist: 24,
+      npcUpdateHz: 5,
+      npcCullDist: 22,
       lowPolyGeometry: opts.isMobile,
-      textureScale: opts.isMobile ? 0.75 : 1,
+      textureScale: opts.isMobile ? 0.5 : 1,
     };
   }
 
   if (opts.quality === "medium") {
-    // Crisp Balanced Default: direct single-pass render + hardware MSAA + full-res textures + sharp 1.25x DPR
+    // Balanced / Smooth Default for Desktop & Preview: direct single-pass render + 512 desktop shadows
     return {
       quality: "medium",
       tier: "mobile_fast",
       directRender: true,
-      pixelRatio: Math.min(dpr, opts.isMobile ? 1.25 : 1.35),
+      pixelRatio: Math.min(dpr, opts.isMobile ? 0.95 : 1.25),
       shadows: !opts.isMobile,
       shadowMapSize: 512,
       postScale: 1,
-      envIntensity: 0.32,
-      actorCanvasScale: 0.68,
+      envIntensity: 0.28,
+      actorCanvasScale: 0.56,
       actorSingleCanvas: false,
-      actorMaxCache: 18,
+      actorMaxCache: 22,
       actorMipmaps: false,
-      actorAnisotropy: 4,
-      actorPhaseSteps: 12,
+      actorAnisotropy: opts.isMobile ? 1 : 2,
+      actorPhaseSteps: 10,
       actorBreatheSteps: 1,
       actorLightBuckets: 1,
       actorEnableHeadTilt: false,
-      npcUpdateHz: 10,
-      npcCullDist: 34,
+      npcUpdateHz: 8,
+      npcCullDist: 32,
       lowPolyGeometry: opts.isMobile,
-      textureScale: 1,
+      textureScale: opts.isMobile ? 0.65 : 1,
     };
   }
 
@@ -606,16 +606,16 @@ export function resolveGraphicsProfile(opts: {
     quality: "high",
     tier: "high",
     directRender: false,
-    pixelRatio: Math.min(dpr, opts.isMobile ? 1.45 : 1.5),
+    pixelRatio: Math.min(dpr, opts.isMobile ? 1.1 : 1.35),
     shadows: true,
     shadowMapSize: 1024,
     postScale: 1.0,
-    envIntensity: 0.36,
+    envIntensity: 0.34,
     actorCanvasScale: 0.72,
     actorSingleCanvas: false,
-    actorMaxCache: 24,
+    actorMaxCache: 28,
     actorMipmaps: false,
-    actorAnisotropy: 4,
+    actorAnisotropy: 2,
     actorPhaseSteps: 16,
     actorBreatheSteps: 2,
     actorLightBuckets: 6,
