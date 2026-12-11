@@ -675,7 +675,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             <div
               style={{
                 position: "absolute",
-                top: l2.hudMode === "combat" ? 84 : 68,
+                top: l2.hudMode === "combat" ? 84 : 14,
                 left: "50%",
                 transform: "translateX(-50%)",
                 background: l2.gravityPulseRecommended ? "#0284c7" : "#b91c1c",
@@ -686,6 +686,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 fontSize: 13,
                 fontWeight: 900,
                 letterSpacing: 0.8,
+                whiteSpace: "nowrap",
                 boxShadow: "0 6px 20px rgba(0,0,0,0.45)",
               }}
             >
@@ -698,7 +699,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             <div
               style={{
                 position: "absolute",
-                top: l2?.hudMode === "combat" ? 86 : 66,
+                top: l2?.hudMode === "combat" ? 86 : 14,
                 left: "50%",
                 transform: "translateX(-50%)",
                 background: "#0284c7",
@@ -708,6 +709,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 borderRadius: 10,
                 fontSize: 12,
                 fontWeight: 800,
+                whiteSpace: "nowrap",
               }}
             >
               {hud.checkpointToast}
@@ -820,53 +822,78 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               </button>
             )}
 
-            {/* Gravity Pulse Button (Chase & Combat) */}
-            {l2 && (l2.hudMode === "chase" || l2.hudMode === "combat") && (
-              <button
-                type="button"
-                aria-label="Gravity Pulse"
-                data-active={l2.gravityPulseActive ? "true" : "false"}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  sound.unlock();
-                  touchInputRef.current.gravityPulsePressed = true;
-                }}
-                style={{
-                  ...circleBtnStyle,
-                  width: 72,
-                  height: 72,
-                  touchAction: "none",
-                  userSelect: "none",
-                  background: l2.gravityPulseActive
-                    ? "#22d3ee"
-                    : l2.gravityPulseCooldown > 0
-                      ? "rgba(30, 41, 59, 0.62)"
-                      : l2.gravityPulseRecommended
-                        ? "#0284c7"
-                        : "rgba(14, 116, 144, 0.88)",
-                  color: l2.gravityPulseActive ? "#082f49" : "#ffffff",
-                  borderColor: l2.gravityPulseActive
-                    ? "#ffffff"
-                    : l2.gravityPulseRecommended
-                      ? "#7dd3fc"
-                      : "rgba(255,255,255,0.68)",
-                  boxShadow: l2.gravityPulseActive
-                    ? "0 0 22px rgba(34, 211, 238, 0.9)"
-                    : l2.gravityPulseRecommended
-                      ? "0 0 18px rgba(56, 189, 248, 0.7)"
-                      : "0 4px 12px rgba(0, 0, 0, 0.35)",
-                  transform: l2.gravityPulseActive ? "scale(0.94)" : "scale(1)",
-                  fontSize: 11,
-                }}
-              >
-                {l2.gravityPulseActive
-                  ? "PULSE!"
-                  : l2.gravityPulseCooldown > 0
-                    ? `${l2.gravityPulseCooldownSec.toFixed(1)}s`
-                    : "PULSE"}
-              </button>
-            )}
+            {/* Gravity Pulse Glowing Shield Button (Chase & Combat — 3s active, 30s cooldown, auto-enabled after Ad!) */}
+            {l2 && (l2.hudMode === "chase" || l2.hudMode === "combat") && (() => {
+              const pulseLocked = l2.gravityPulseActive || l2.gravityPulseCooldown > 0;
+              return (
+                <button
+                  type="button"
+                  aria-label="Gravity Pulse"
+                  data-testid="pulse-btn"
+                  data-active={l2.gravityPulseActive ? "true" : "false"}
+                  disabled={pulseLocked}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (pulseLocked) return;
+                    sound.unlock();
+                    touchInputRef.current.gravityPulsePressed = true;
+                  }}
+                  style={{
+                    ...circleBtnStyle,
+                    width: 72,
+                    height: 72,
+                    touchAction: "none",
+                    userSelect: "none",
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    lineHeight: 1.15,
+                    cursor: pulseLocked ? "not-allowed" : "pointer",
+                    opacity: !l2.gravityPulseActive && l2.gravityPulseCooldown > 0 ? 0.58 : 1,
+                    background: l2.gravityPulseActive
+                      ? "#22d3ee"
+                      : l2.gravityPulseCooldown > 0
+                        ? "rgba(30, 41, 59, 0.72)"
+                        : l2.gravityPulseRecommended
+                          ? "#0284c7"
+                          : "rgba(14, 116, 144, 0.92)",
+                    color: l2.gravityPulseActive ? "#082f49" : "#ffffff",
+                    borderColor: l2.gravityPulseActive
+                      ? "#ffffff"
+                      : l2.gravityPulseCooldown > 0
+                        ? "rgba(148, 163, 184, 0.45)"
+                        : l2.gravityPulseRecommended
+                          ? "#7dd3fc"
+                          : "rgba(255,255,255,0.75)",
+                    boxShadow: l2.gravityPulseActive
+                      ? "0 0 24px rgba(34, 211, 238, 0.95)"
+                      : l2.gravityPulseCooldown > 0
+                        ? "none"
+                        : l2.gravityPulseRecommended
+                          ? "0 0 18px rgba(56, 189, 248, 0.75)"
+                          : "0 4px 12px rgba(0, 0, 0, 0.35)",
+                    transform: l2.gravityPulseActive ? "scale(0.95)" : "scale(1)",
+                    fontSize: 11,
+                  }}
+                >
+                  {l2.gravityPulseActive ? (
+                    <>
+                      <span>SHIELD</span>
+                      <span style={{ fontSize: 14, fontWeight: 900 }}>{Math.ceil(l2.gravityPulseActiveSec)}s</span>
+                    </>
+                  ) : l2.gravityPulseCooldown > 0 ? (
+                    <>
+                      <span style={{ fontSize: 9, opacity: 0.85 }}>PULSE</span>
+                      <span style={{ fontSize: 14, fontWeight: 900 }}>{Math.ceil(l2.gravityPulseCooldownSec)}s</span>
+                    </>
+                  ) : (
+                    "PULSE"
+                  )}
+                </button>
+              );
+            })()}
 
             {/* Duck Button (Chase mode) — tap triggers full 0.85s slide-crouch, hold stays crouched! */}
             {l2 && l2.hudMode === "chase" && (

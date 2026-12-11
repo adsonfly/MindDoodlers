@@ -123,6 +123,7 @@ export interface Level2HudData {
   gravityPulseCooldown: number;
   gravityPulseCooldownSec: number;
   gravityPulseActive: boolean;
+  gravityPulseActiveSec: number;
   gravityPulseRecommended: boolean;
   dodgeCooldown: number;
   attackCooldown: number;

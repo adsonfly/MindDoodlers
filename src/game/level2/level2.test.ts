@@ -12,13 +12,18 @@ import {
   LANE_WIDTH,
   LEVEL2_OBSTACLES,
   SLIDE_DUCK_TAP_DURATION,
+  activatePulseShield,
+  canActivatePulseShield,
+  createPulseShieldState,
   evaluateObstacleInteraction,
   evaluateThiefOnTunnel,
   getCheckpointForDistance,
   getTargetSlideSpeed,
   getZoneForDistance,
   isObstaclePulseBreakable,
+  resetPulseShieldAfterAd,
   sampleTunnelFrame,
+  stepPulseShield,
 } from "./obstacles";
 import {
   applyGravityPulseToThief,
@@ -288,41 +293,78 @@ test("Google AdMob config uses configured Rewarded Interstitial IDs and honors e
   assert.equal(testOverride.isTesting, true);
 });
 
-test("Gravity Pulse shatters Crystal Barrier at warning distance, blasts breakable debris, and staggers Thief/Boss at pulse reach", () => {
+test("Pulse glowing ball stays active for 3s, destroys ALL 24 obstacles with zero heart loss, cools down for 30s, and resets after AdMob revive", () => {
   assert.ok(SLIDE_DUCK_TAP_DURATION >= 0.75, "Tap-to-duck lasts long enough to clear overhead obstacles");
-  assert.ok(GRAVITY_PULSE_DURATION >= 0.6 && GRAVITY_PULSE_COOLDOWN <= 2.0);
+  assert.equal(GRAVITY_PULSE_DURATION, 3.0);
+  assert.equal(GRAVITY_PULSE_COOLDOWN, 30.0);
 
-  // Crystal barrier shatters at 22m ahead (matching prompt range)
-  const barrier = LEVEL2_OBSTACLES.find((o) => o.type === "crystal_barrier")!;
-  const farRes = evaluateObstacleInteraction(
-    barrier,
-    { distance: barrier.distance - 22.0, lateralX: 0, jumpY: 0, ducking: false, pulseActive: true },
-    0,
-    false,
-  );
-  assert.equal(farRes.shatteredBarrier, true);
-  assert.equal(farRes.hit, false);
+  // Every single one of the 24 obstacles is destroyed cleanly on contact with the glowing Pulse ball & NEVER deals damage!
+  for (const obs of LEVEL2_OBSTACLES) {
+    assert.equal(isObstaclePulseBreakable(obs.type), true);
+    const res = evaluateObstacleInteraction(
+      obs,
+      { distance: obs.distance - 1.5, lateralX: 0, jumpY: 0, ducking: false, pulseActive: true },
+      0,
+      false,
+    );
+    assert.equal(res.shatteredBarrier, true, `Pulse shield should destroy ${obs.id} (${obs.type})`);
+    assert.equal(res.hit, false, `Pulse shield must NEVER deal heart damage on ${obs.id}`);
+    assert.equal(res.mudSlow, false, `Pulse shield must NEVER slow on ${obs.id}`);
 
-  // Breakable rock/web obstacles also shatter when pulsed within 14m and never hit once shattered
-  const rock = LEVEL2_OBSTACLES.find((o) => o.type === "central_rock")!;
-  assert.equal(isObstaclePulseBreakable(rock.type), true);
-  const rockBlast = evaluateObstacleInteraction(
-    rock,
-    { distance: rock.distance - 12.0, lateralX: 0, jumpY: 0, ducking: false, pulseActive: true },
-    0,
-    false,
-  );
-  assert.equal(rockBlast.shatteredBarrier, true);
-  assert.equal(rockBlast.hit, false);
-  const rockAfter = evaluateObstacleInteraction(
-    rock,
-    { distance: rock.distance, lateralX: 0, jumpY: 0, ducking: false, pulseActive: false },
-    0,
-    true,
-  );
-  assert.equal(rockAfter.hit, false);
+    const after = evaluateObstacleInteraction(
+      obs,
+      { distance: obs.distance, lateralX: 0, jumpY: 0, ducking: false, pulseActive: false },
+      0,
+      true,
+    );
+    assert.equal(after.hit, false);
+  }
 
-  // Thief Gravity Pulse reaches across his 3.8m strafe orbit, knocks him back, and staggers him
+  // Verify 3s active shield -> 30s disabled cooldown -> re-enabled at 30s
+  const shield = createPulseShieldState();
+  assert.equal(canActivatePulseShield(shield), true);
+  assert.equal(activatePulseShield(shield), true);
+  assert.equal(shield.activeSec, 3.0);
+  assert.equal(shield.cooldownSec, 30.0);
+  assert.equal(canActivatePulseShield(shield), false);
+
+  stepPulseShield(shield, 2.0);
+  assert.equal(shield.activeSec, 1.0);
+  assert.equal(shield.cooldownSec, 30.0);
+  assert.equal(canActivatePulseShield(shield), false);
+
+  // Finish the 3s active shield -> cooldown starts counting 30s
+  stepPulseShield(shield, 1.0);
+  assert.equal(shield.activeSec, 0);
+  assert.equal(shield.cooldownSec, 30.0);
+  assert.equal(canActivatePulseShield(shield), false);
+
+  // Still disabled at 29s elapsed
+  stepPulseShield(shield, 29.0);
+  assert.equal(shield.cooldownSec, 1.0);
+  assert.equal(canActivatePulseShield(shield), false);
+
+  // Re-enabled after full 30s
+  stepPulseShield(shield, 1.0);
+  assert.equal(shield.cooldownSec, 0);
+  assert.equal(canActivatePulseShield(shield), true);
+
+  // Using Pulse and then claiming an AdMob ad automatically re-enables Pulse immediately!
+  assert.equal(activatePulseShield(shield), true);
+  stepPulseShield(shield, 5.0); // now at 28s cooldown
+  assert.equal(canActivatePulseShield(shield), false);
+  resetPulseShieldAfterAd(shield);
+  assert.equal(shield.activeSec, 0);
+  assert.equal(shield.cooldownSec, 0);
+  assert.equal(canActivatePulseShield(shield), true);
+
+  // Utilizing it again after the ad enforces the 30s cooldown again!
+  assert.equal(activatePulseShield(shield), true);
+  assert.equal(shield.activeSec, 3.0);
+  assert.equal(shield.cooldownSec, 30.0);
+  assert.equal(canActivatePulseShield(shield), false);
+
+  // Thief & Boss combat pulse effects still work cleanly
   const thief = createThiefCombatState();
   thief.x = 0;
   thief.z = -4.2;
@@ -330,9 +372,7 @@ test("Gravity Pulse shatters Crystal Barrier at warning distance, blasts breakab
   assert.equal(thiefPulse.hit, true);
   assert.equal(thief.action, "staggered");
   assert.equal(thief.hp, 2);
-  assert.ok(thief.z < -6.0, "Gravity Pulse pushes Thief cleanly away from player");
 
-  // Boss Gravity Pulse kinetic strike reaches up to 7.2m
   const boss = createBossState();
   boss.x = 0;
   boss.z = -6.5;

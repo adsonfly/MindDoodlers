@@ -60,12 +60,17 @@ import {
   TUNNEL_HALF_WIDTH,
   TUNNEL_LENGTH,
   ZONE_LABELS,
+  activatePulseShield,
+  createPulseShieldState,
   evaluateObstacleInteraction,
   evaluateThiefOnTunnel,
   getCheckpointForDistance,
   getTargetSlideSpeed,
   getZoneForDistance,
+  resetPulseShieldAfterAd,
   sampleTunnelFrame,
+  stepPulseShield,
+  type PulseShieldState,
 } from "./obstacles";
 import { buildTownWorld, type TownWorldBuild } from "./townWorld";
 import { buildTunnelWorld, type TunnelWorldBuild } from "./tunnelWorld";
@@ -120,12 +125,14 @@ export class Level02Controller {
     return this._bunker;
   }
 
-  // Player carry core & gravity pulse visual VFX
+  // Player carry core & glowing Pulse Energy Ball VFX
   private heldCoreMesh: THREE.Group;
   private pulseWaveGroup: THREE.Group;
-  private pulseOuterMat: THREE.MeshBasicMaterial;
-  private pulseInnerMat: THREE.MeshBasicMaterial;
-  private pulseDiscMat: THREE.MeshBasicMaterial;
+  private pulseBallMat: THREE.ShaderMaterial;
+  private pulseCoreMat: THREE.MeshBasicMaterial;
+  private pulseRingMat: THREE.MeshBasicMaterial;
+  private pulseRingA: THREE.Mesh;
+  private pulseRingB: THREE.Mesh;
   private attackArcMesh: THREE.Mesh;
 
   private state: Level2State = "LEVEL2_INTRO";
@@ -154,8 +161,7 @@ export class Level02Controller {
   private dodgeTimer = 0;
   private dodgeDirX = 0;
   private dodgeDirZ = -1;
-  private gravityPulseCooldown = 0;
-  private gravityPulseActiveTimer = 0;
+  private pulseShield: PulseShieldState = createPulseShieldState();
   private hitstopTimer = 0;
   private shakeTrauma = 0;
 
@@ -252,33 +258,77 @@ export class Level02Controller {
     markNoInk(this.heldCoreMesh);
     this.root.add(this.heldCoreMesh);
 
-    // Gravity Pulse Multi-Layer Expanding Cyan Shockwave VFX (unmistakable in Tunnel & Bunker!)
+    // Glowing Protective Pulse Energy Ball surrounding the Hero (3s shield that destroys any obstacle on contact!)
     this.pulseWaveGroup = new THREE.Group();
-    this.pulseOuterMat = new THREE.MeshBasicMaterial({
-      color: "#22d3ee",
+    this.pulseBallMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uCoreCol: { value: new THREE.Color("#22d3ee") },
+        uRimCol: { value: new THREE.Color("#e0f2fe") },
+        uOpacity: { value: 0.92 },
+        uTime: { value: 0 },
+      },
+      vertexShader: `
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        varying vec3 vLocalPos;
+        void main() {
+          vLocalPos = position;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormalV = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uCoreCol;
+        uniform vec3 uRimCol;
+        uniform float uOpacity;
+        uniform float uTime;
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        varying vec3 vLocalPos;
+        void main() {
+          float ndv = clamp(abs(dot(normalize(vNormalV), normalize(vViewDir))), 0.0, 1.0);
+          float fresnel = pow(1.0 - ndv, 1.75);
+          float band = 0.5 + 0.5 * sin(vLocalPos.y * 8.0 - uTime * 9.0);
+          vec3 col = mix(uCoreCol, uRimCol, clamp(fresnel * 1.15 + band * 0.14, 0.0, 1.0));
+          float alpha = clamp((0.16 + fresnel * 0.78 + band * 0.06) * uOpacity, 0.0, 0.96);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
       transparent: true,
-      opacity: 0.95,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      side: THREE.FrontSide,
     });
-    this.pulseInnerMat = new THREE.MeshBasicMaterial({
-      color: "#e0f2fe",
-      transparent: true,
-      opacity: 0.95,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.pulseDiscMat = new THREE.MeshBasicMaterial({
+    this.pulseCoreMat = new THREE.MeshBasicMaterial({
       color: "#38bdf8",
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.18,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.BackSide,
+    });
+    this.pulseRingMat = new THREE.MeshBasicMaterial({
+      color: "#e0f2fe",
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
-    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.14, 10, 32), this.pulseOuterMat);
-    const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.075, 8, 28), this.pulseInnerMat);
-    const energyDisc = new THREE.Mesh(new THREE.CircleGeometry(0.96, 28), this.pulseDiscMat);
-    this.pulseWaveGroup.add(outerRing, innerRing, energyDisc);
+    const outerBall = new THREE.Mesh(new THREE.SphereGeometry(1.48, 22, 16), this.pulseBallMat);
+    const innerGlow = new THREE.Mesh(new THREE.SphereGeometry(1.36, 16, 12), this.pulseCoreMat);
+    this.pulseRingA = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.045, 6, 28), this.pulseRingMat);
+    this.pulseRingA.rotation.x = Math.PI * 0.36;
+    this.pulseRingB = new THREE.Mesh(new THREE.TorusGeometry(1.46, 0.036, 6, 28), this.pulseRingMat);
+    this.pulseRingB.rotation.x = -Math.PI * 0.34;
+    this.pulseRingB.rotation.y = Math.PI * 0.45;
+    outerBall.renderOrder = 4;
+    innerGlow.renderOrder = 3;
+    this.pulseRingA.renderOrder = 4;
+    this.pulseRingB.renderOrder = 4;
+    this.pulseWaveGroup.add(innerGlow, outerBall, this.pulseRingA, this.pulseRingB);
     this.pulseWaveGroup.visible = false;
     markNoInk(this.pulseWaveGroup);
     this.root.add(this.pulseWaveGroup);
@@ -382,6 +432,7 @@ export class Level02Controller {
     this.elevatorPowered = false;
     this.elevatorLiftY = 0;
     this.gravityBeamAge = -1;
+    resetPulseShieldAfterAd(this.pulseShield);
     this.shatteredObsIds.clear();
     this.hitObsIds.clear();
     this.thiefCombat = createThiefCombatState();
@@ -409,7 +460,10 @@ export class Level02Controller {
     this.hitstopTimer = 0;
     this.shakeTrauma = 0;
     this.attackVisualTimer = 0;
-    this.gravityPulseActiveTimer = 0;
+    this.pulseShield.activeSec = 0;
+    if (!opts?.preserveHearts) {
+      this.pulseShield.cooldownSec = 0;
+    }
     this.slideDuckTimer = 0;
     this.heroDuckVisual = 0;
     this.heldCoreOverride = null;
@@ -683,12 +737,10 @@ export class Level02Controller {
   }
 
   private triggerGravityPulse(): void {
-    if (this.gravityPulseCooldown > 0) return;
-    this.gravityPulseCooldown = GRAVITY_PULSE_COOLDOWN;
-    this.gravityPulseActiveTimer = GRAVITY_PULSE_DURATION;
+    if (!activatePulseShield(this.pulseShield)) return;
     this.pulseStartDist = this.slideDist;
     sound.playGravityPulse();
-    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.36);
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.32);
 
     if (this.state === "BOSS_COMBAT") {
       // Clear any falling ceiling stones near the player!
@@ -716,7 +768,7 @@ export class Level02Controller {
           this.hitstopTimer = 0.05;
           this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
           this.showToast(
-            hit.weakPoint ? `Gravity Pulse Weak Point! -${hit.dealt}` : `Gravity Pulse Shockwave! -${hit.dealt}`,
+            hit.weakPoint ? `Pulse Shield Weak Point! -${hit.dealt}` : `Pulse Shield Shockwave! -${hit.dealt}`,
             1.4,
           );
           if (hit.defeated) {
@@ -725,9 +777,9 @@ export class Level02Controller {
             this.enterState("CORE_RECOVERY");
           }
         } else if (clearedStones > 0) {
-          this.showToast("Gravity Pulse Shattered Falling Stones!", 1.4);
+          this.showToast("Pulse Shield Shattered Falling Stones!", 1.4);
         } else {
-          this.showToast("Gravity Pulse! Lure Guardian to Center!", 1.5);
+          this.showToast("Pulse Shield Active (3s)!", 1.5);
         }
       }
     } else if (this.state === "THIEF_COMBAT") {
@@ -740,13 +792,13 @@ export class Level02Controller {
           this.showToast("Thief Defeated!", 1.8);
           this.enterState("BOSS_INTRO");
         } else {
-          this.showToast("Gravity Pulse! Thief Staggered!", 1.5);
+          this.showToast("Pulse Shield! Thief Staggered!", 1.5);
         }
       } else {
-        this.showToast("Gravity Pulse! Move closer to stagger Thief!", 1.4);
+        this.showToast("Pulse Shield Active (3s)!", 1.4);
       }
     } else if (this.state === "SLIDE_CHASE") {
-      this.showToast("Gravity Pulse Wave!", 0.9);
+      this.showToast("Pulse Shield Active (3s) — Smash Obstacles!", 1.4);
     }
   }
 
@@ -758,6 +810,8 @@ export class Level02Controller {
     this.outOfHearts = false;
     this.outReason = null;
     this.outLocationLabel = null;
+    // Automatically re-enable the PULSE button after claiming the AdMob reward!
+    resetPulseShieldAfterAd(this.pulseShield);
     // Generous 3.0s revive shield so player NEVER loses hearts immediately after the ad closes!
     this.invulnTimer = 3.0;
     this.hitstopTimer = 0;
@@ -867,7 +921,8 @@ export class Level02Controller {
   }
 
   private damagePlayer(amount: number, sourceLabel = "Enemy Strike"): void {
-    if (this.invulnTimer > 0 || this.outOfHearts) return;
+    // Player is completely protected inside the 3s glowing Pulse Ball (zero heart loss!)
+    if (this.invulnTimer > 0 || this.outOfHearts || this.pulseShield.activeSec > 0) return;
     this.invulnTimer = 1.05;
     this.hitstopTimer = 0.055;
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.52);
@@ -927,8 +982,7 @@ export class Level02Controller {
     this.attackCooldown = Math.max(0, this.attackCooldown - simDt);
     this.dodgeCooldown = Math.max(0, this.dodgeCooldown - simDt);
     this.dodgeTimer = Math.max(0, this.dodgeTimer - simDt);
-    this.gravityPulseCooldown = Math.max(0, this.gravityPulseCooldown - simDt);
-    this.gravityPulseActiveTimer = Math.max(0, this.gravityPulseActiveTimer - simDt);
+    stepPulseShield(this.pulseShield, simDt);
     if (this.gravityBeamAge >= 0) {
       this.gravityBeamAge += simDt;
       if (this.gravityBeamAge > 4.4) this.gravityBeamAge = -1;
@@ -1427,14 +1481,14 @@ export class Level02Controller {
         lateralX: this.slideLateralX,
         jumpY: this.slideJumpY,
         ducking: isDucking,
-        pulseActive: this.gravityPulseActiveTimer > 0,
+        pulseActive: this.pulseShield.activeSec > 0,
       };
 
       for (const obs of LEVEL2_OBSTACLES) {
         const ahead = obs.distance - this.slideDist;
         if (!this.shatteredObsIds.has(obs.id) && ahead > 0 && ahead < obs.warningSeconds * this.slideSpeed) {
           if (obs.type === "crystal_barrier") {
-            this.alertPrompt = "CRYSTAL BARRIER — USE GRAVITY PULSE!";
+            this.alertPrompt = "CRYSTAL BARRIER — USE PULSE SHIELD!";
             gravityPulseRecommended = true;
           } else if (obs.avoidance.includes("duck") && !obs.avoidance.includes("left") && !obs.avoidance.includes("right")) {
             this.alertPrompt = `LOW ${obs.name.toUpperCase()} — DUCK!`;
@@ -1445,18 +1499,21 @@ export class Level02Controller {
         const res = evaluateObstacleInteraction(obs, playerSlidePose, totalTime, this.shatteredObsIds.has(obs.id));
         if (res.shatteredBarrier) {
           this.shatteredObsIds.add(obs.id);
-          this.hitstopTimer = obs.type === "crystal_barrier" ? 0.06 : 0.035;
-          this.shakeTrauma = Math.min(1, this.shakeTrauma + (obs.type === "crystal_barrier" ? 0.45 : 0.25));
+          this.hitstopTimer = obs.type === "crystal_barrier" ? 0.05 : 0.025;
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + (obs.type === "crystal_barrier" ? 0.4 : 0.22));
           sound.playAttack();
-          this.showToast(
-            obs.type === "crystal_barrier" ? "Crystal Barrier Shattered!" : `Gravity Pulse Cleared ${obs.name}!`,
-            1.5,
-          );
+          this.showToast(`Pulse Shield Destroyed ${obs.name}!`, 1.2);
         }
-        if (res.mudSlow) {
+        if (res.mudSlow && this.pulseShield.activeSec <= 0) {
           this.slideMudTimer = 0.45;
         }
-        if (res.hit && !this.hitObsIds.has(obs.id) && this.invulnTimer <= 0 && !this.outOfHearts) {
+        if (
+          res.hit &&
+          !this.hitObsIds.has(obs.id) &&
+          this.invulnTimer <= 0 &&
+          this.pulseShield.activeSec <= 0 &&
+          !this.outOfHearts
+        ) {
           this.hitObsIds.add(obs.id);
           this.onSlideObstacleCollision(obs);
           break;
@@ -1655,11 +1712,17 @@ export class Level02Controller {
         this.bunker.spawnFallingStone(ev.spawnFallingStone[0], ev.spawnFallingStone[1]);
       }
 
-      // Check Phase 2 falling ceiling boulder impacts (pillars protect player!)
+      // Check Phase 2 falling ceiling boulder impacts (glowing Pulse Ball destroys colliding boulders!)
       for (const st of this.bunker.fallingStones) {
-        if (st.active && st.y < 1.2 && st.age > 0.9 && st.age < 1.2) {
+        if (st.active && st.y < 2.2) {
           const dStone = Math.hypot(this.player.pos.x - st.x, this.player.pos.z - st.z);
-          if (dStone < 1.35 && this.dodgeTimer <= 0) {
+          if (this.pulseShield.activeSec > 0 && dStone < 2.4) {
+            st.active = false;
+            sound.playAttack();
+            this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.2);
+            continue;
+          }
+          if (st.y < 1.2 && st.age > 0.9 && st.age < 1.2 && dStone < 1.35 && this.dodgeTimer <= 0) {
             this.damagePlayer(1, "a Falling Boulder");
           }
         }
@@ -1937,35 +2000,24 @@ export class Level02Controller {
       this.heldCoreMesh.visible = false;
     }
 
-    // Gravity Pulse Shockwave VFX (Forward Tunnel Blast in SLIDE_CHASE, Wide Radial Ring in Combat!)
-    if (this.gravityPulseActiveTimer > 0) {
+    // Glowing Protective Pulse Ball VFX enclosing the Hero for 3 full seconds!
+    if (this.pulseShield.activeSec > 0) {
       this.pulseWaveGroup.visible = true;
-      const k = 1 - this.gravityPulseActiveTimer / GRAVITY_PULSE_DURATION;
-      const fade = Math.max(0, 1 - k * 0.88);
-      this.pulseOuterMat.opacity = fade * 0.96;
-      this.pulseInnerMat.opacity = fade * 0.96;
-      this.pulseDiscMat.opacity = fade * 0.34;
-      if (this.state === "SLIDE_CHASE") {
-        // Surge boldly down the curved tunnel bore perpendicular to the track!
-        const waveDist = Math.min(TUNNEL_LENGTH - 1, Math.max(this.slideDist + 1.2, this.pulseStartDist + 1.5 + k * 25.0));
-        const wFrame = sampleTunnelFrame(waveDist);
-        const wAhead = sampleTunnelFrame(Math.min(TUNNEL_LENGTH, waveDist + 1.5));
-        this.pulseWaveGroup.position.set(
-          wFrame.pos[0] + wFrame.up[0] * 1.45,
-          wFrame.pos[1] + wFrame.up[1] * 1.45,
-          wFrame.pos[2] + wFrame.up[2] * 1.45,
-        );
-        this.pulseWaveGroup.lookAt(
-          wAhead.pos[0] + wAhead.up[0] * 1.45,
-          wAhead.pos[1] + wAhead.up[1] * 1.45,
-          wAhead.pos[2] + wAhead.up[2] * 1.45,
-        );
-        this.pulseWaveGroup.scale.setScalar(1.0 + k * 2.5);
-      } else {
-        this.pulseWaveGroup.position.set(this.player.pos.x, this.player.pos.y + 0.9, this.player.pos.z);
-        this.pulseWaveGroup.rotation.set(Math.PI / 2, 0, 0);
-        this.pulseWaveGroup.scale.setScalar(0.95 + k * 6.0);
-      }
+      const rem = this.pulseShield.activeSec;
+      const fadeEnd = rem < 0.5 ? 0.55 + Math.sin(totalTime * 34) * 0.35 : 1.0;
+      const breathe = 1.0 + Math.sin(totalTime * 11) * 0.045;
+      this.pulseWaveGroup.position.set(this.player.pos.x, this.player.pos.y + 0.92, this.player.pos.z);
+      this.pulseWaveGroup.rotation.set(0, totalTime * 1.4, 0);
+      this.pulseWaveGroup.scale.setScalar(breathe);
+      this.pulseRingA.rotation.z = totalTime * 3.8;
+      this.pulseRingB.rotation.z = -totalTime * 3.1;
+      this.pulseBallMat.uniforms.uTime.value = totalTime;
+      this.pulseBallMat.uniforms.uOpacity.value = 0.94 * fadeEnd;
+      this.pulseCoreMat.opacity = 0.18 * fadeEnd;
+      this.pulseRingMat.opacity = 0.86 * fadeEnd;
+      STYLE_UNIFORMS.uCharAccentPos.value.set(this.player.pos.x, this.player.pos.y + 1.0, this.player.pos.z);
+      STYLE_UNIFORMS.uCharAccentCol.value.set("#38bdf8");
+      STYLE_UNIFORMS.uCharAccentIntensity.value = 1.35 * fadeEnd;
     } else {
       this.pulseWaveGroup.visible = false;
     }
@@ -2001,9 +2053,11 @@ export class Level02Controller {
       enemyMaxHp,
       enemyPhase,
       enemyStaggered,
-      gravityPulseCooldown: Math.min(1, this.gravityPulseCooldown / GRAVITY_PULSE_COOLDOWN),
-      gravityPulseCooldownSec: Math.max(0, this.gravityPulseCooldown),
-      gravityPulseActive: this.gravityPulseActiveTimer > 0,
+      gravityPulseCooldown:
+        this.pulseShield.activeSec > 0 ? 1 : Math.min(1, this.pulseShield.cooldownSec / GRAVITY_PULSE_COOLDOWN),
+      gravityPulseCooldownSec: Math.max(0, this.pulseShield.cooldownSec),
+      gravityPulseActive: this.pulseShield.activeSec > 0,
+      gravityPulseActiveSec: Math.max(0, this.pulseShield.activeSec),
       gravityPulseRecommended,
       dodgeCooldown: Math.min(1, this.dodgeCooldown / 0.85),
       attackCooldown: Math.min(1, this.attackCooldown / 0.42),

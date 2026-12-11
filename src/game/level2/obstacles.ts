@@ -510,27 +510,62 @@ export interface ObstacleCheckResult {
 
 export const SLIDE_DUCK_TAP_DURATION = 0.85;
 export const SLIDE_DUCK_HOLD_REFRESH = 0.35;
-export const GRAVITY_PULSE_COOLDOWN = 1.8;
-export const GRAVITY_PULSE_DURATION = 0.65;
+export const GRAVITY_PULSE_DURATION = 3.0;
+export const GRAVITY_PULSE_COOLDOWN = 30.0;
 
-const PULSE_BREAKABLE_TYPES = new Set<ObstacleConfig["type"]>([
-  "crystal_barrier",
-  "central_rock",
-  "staggered_stones",
-  "hanging_web",
-  "falling_soil",
-  "crystal_cluster",
-  "rolling_boulder",
-  "collapsing_ceiling",
-]);
+export interface PulseShieldState {
+  activeSec: number;
+  cooldownSec: number;
+}
 
-export function isObstaclePulseBreakable(type: ObstacleConfig["type"]): boolean {
-  return PULSE_BREAKABLE_TYPES.has(type);
+export function createPulseShieldState(): PulseShieldState {
+  return { activeSec: 0, cooldownSec: 0 };
+}
+
+export function canActivatePulseShield(state: PulseShieldState): boolean {
+  return state.activeSec <= 0 && state.cooldownSec <= 0;
+}
+
+export function activatePulseShield(state: PulseShieldState): boolean {
+  if (!canActivatePulseShield(state)) return false;
+  state.activeSec = GRAVITY_PULSE_DURATION;
+  state.cooldownSec = GRAVITY_PULSE_COOLDOWN;
+  return true;
+}
+
+/** Step 3s active glowing-ball shield first, then 30s cooldown before PULSE re-enables. */
+export function stepPulseShield(state: PulseShieldState, dt: number): void {
+  if (dt <= 0) return;
+  if (state.activeSec > 0) {
+    if (dt >= state.activeSec) {
+      const rem = dt - state.activeSec;
+      state.activeSec = 0;
+      state.cooldownSec = Math.max(0, state.cooldownSec - rem);
+    } else {
+      state.activeSec -= dt;
+    }
+  } else if (state.cooldownSec > 0) {
+    state.cooldownSec = Math.max(0, state.cooldownSec - dt);
+  }
+}
+
+/** Automatically re-enable the PULSE button immediately after claiming an AdMob +3 Hearts reward. */
+export function resetPulseShieldAfterAd(state: PulseShieldState): void {
+  state.activeSec = 0;
+  state.cooldownSec = 0;
+}
+
+/** While the glowing Pulse Energy Ball is active, ANY obstacle colliding with it gets destroyed! */
+export function isObstaclePulseBreakable(_type: ObstacleConfig["type"]): boolean {
+  return true;
 }
 
 /**
  * Evaluate fair collision between sliding player and a single obstacle encounter.
  * Returns { hit, shatteredBarrier, mudSlow }.
+ * While `player.pulseActive` is true (character inside glowing ball):
+ *  - ANY obstacle colliding with the glowing ball is destroyed (`shatteredBarrier: true`).
+ *  - The player NEVER takes damage (`hit: false`) and NEVER gets slowed (`mudSlow: false`).
  */
 export function evaluateObstacleInteraction(
   obs: ObstacleConfig,
@@ -544,20 +579,21 @@ export function evaluateObstacleInteraction(
 
   const dz = player.distance - obs.distance;
 
-  // Crystal barrier check: Gravity Pulse shatters it cleanly anywhere up to 26m ahead (matches warning prompt!)
-  if (obs.type === "crystal_barrier") {
-    if (player.pulseActive && dz > -26.0 && dz < 2.5) {
+  // Glowing Pulse Ball Shield: ANY obstacle that meets the glowing ball is immediately destroyed with zero heart loss!
+  if (player.pulseActive) {
+    const shatterReach = obs.type === "crystal_barrier" ? -8.5 : -3.4;
+    if (dz > shatterReach && dz < 2.2) {
       return { hit: false, shatteredBarrier: true, mudSlow: false };
-    }
-    if (Math.abs(dz) < 1.15) {
-      return { hit: true, shatteredBarrier: false, mudSlow: false };
     }
     return { hit: false, shatteredBarrier: false, mudSlow: false };
   }
 
-  // Forward-surging Gravity Pulse wave can also shatter breakable debris/rocks/webs up to 15m ahead!
-  if (player.pulseActive && PULSE_BREAKABLE_TYPES.has(obs.type) && dz > -15.0 && dz < 2.0) {
-    return { hit: false, shatteredBarrier: true, mudSlow: false };
+  // Crystal barrier without Pulse active hits cleanly on impact
+  if (obs.type === "crystal_barrier") {
+    if (Math.abs(dz) < 1.15) {
+      return { hit: true, shatteredBarrier: false, mudSlow: false };
+    }
+    return { hit: false, shatteredBarrier: false, mudSlow: false };
   }
 
   // Trigger window along tunnel axis

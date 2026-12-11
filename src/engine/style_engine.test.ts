@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import {
   STYLE_PRESETS,
+  SpriteAtlasAllocator,
   ThermalResolutionGovernor,
   blendStylePresets,
   computeSunDir2D,
@@ -65,7 +66,7 @@ test("selectQualityTier picks appropriate post-processing tier", () => {
   assert.equal(selectQualityTier({ isSoftwareGl: false, isMobile: false }), "high");
 });
 
-test("resolveGraphicsProfile enforces thermal-safe low, direct-pass medium, and bounded high tiers", () => {
+test("resolveGraphicsProfile enforces crisp mobile low, direct-pass medium, and bounded high tiers", () => {
   const mobileLow = resolveGraphicsProfile({
     quality: "low",
     isMobile: true,
@@ -76,13 +77,13 @@ test("resolveGraphicsProfile enforces thermal-safe low, direct-pass medium, and 
   assert.equal(mobileLow.directRender, true);
   assert.equal(mobileLow.shadows, false);
   assert.equal(mobileLow.actorSingleCanvas, false);
-  assert.ok(mobileLow.actorMaxCache >= 16 && mobileLow.actorMaxCache <= 28, "pooled low cache prevents pose thrashing while staying VRAM-compact");
+  assert.ok(mobileLow.actorMaxCache >= 15 && mobileLow.actorMaxCache <= 24, "sprite atlas capacity fits all active chase poses cleanly");
   assert.equal(mobileLow.actorLightBuckets, 1, "low tier uses GLSL cardShade lighting instead of 4x 2D canvas buckets");
   assert.equal(mobileLow.actorMipmaps, false);
   assert.equal(mobileLow.lowPolyGeometry, true, "mobile low tier skips beveled RoundedBoxGeometry");
-  assert.equal(mobileLow.textureScale, 0.5, "mobile low tier halves procedural texture resolution (4x less bandwidth)");
-  assert.ok(mobileLow.pixelRatio <= 0.85, `expected mobile DPR cap <= 0.85, got ${mobileLow.pixelRatio}`);
-  assert.ok(mobileLow.actorCanvasScale <= 0.45, "mobile actor scale should be <= 0.45 (~5x less VRAM)");
+  assert.ok(mobileLow.textureScale >= 0.75, "mobile low tier keeps crisp >= 0.75x procedural textures");
+  assert.ok(mobileLow.pixelRatio >= 1.0 && mobileLow.pixelRatio <= 1.1, `expected crisp mobile DPR ~1.05, got ${mobileLow.pixelRatio}`);
+  assert.ok(mobileLow.actorCanvasScale >= 0.6 && mobileLow.actorCanvasScale <= 0.7, "mobile character atlas stays crisp >= 0.60x");
 
   const desktopMed = resolveGraphicsProfile({
     quality: "medium",
@@ -94,7 +95,7 @@ test("resolveGraphicsProfile enforces thermal-safe low, direct-pass medium, and 
   assert.equal(desktopMed.directRender, true);
   assert.equal(desktopMed.shadows, true);
   assert.equal(desktopMed.shadowMapSize, 512);
-  assert.ok(desktopMed.pixelRatio <= 1.25);
+  assert.ok(desktopMed.pixelRatio >= 1.25 && desktopMed.pixelRatio <= 1.35);
 
   const desktopHigh = resolveGraphicsProfile({
     quality: "high",
@@ -106,7 +107,7 @@ test("resolveGraphicsProfile enforces thermal-safe low, direct-pass medium, and 
   assert.equal(desktopHigh.directRender, false);
   assert.equal(desktopHigh.shadows, true);
   assert.equal(desktopHigh.actorSingleCanvas, false);
-  assert.ok(desktopHigh.actorMaxCache <= 40, "desktop cache should stay bounded <= 40");
+  assert.ok(desktopHigh.actorMaxCache <= 24, "desktop atlas cache stays strictly bounded <= 24");
 });
 
 test("graphics quality storage defaults phones to low and desktop/preview to medium, and persists overrides", () => {
@@ -180,8 +181,8 @@ test("resolveFrameIntervalMs prevents 90Hz/120Hz runaway on both 30 and 60 FPS c
   assert.equal(resolveFrameIntervalMs(60, true), 0);
 });
 
-test("ThermalResolutionGovernor steps down under sustained thermal lag, clamps at floor, and recovers with headroom", () => {
-  const gov = new ThermalResolutionGovernor({ targetFps: 30, minScale: 0.65, maxScale: 1.0 });
+test("ThermalResolutionGovernor steps down gently under sustained lag, keeps crisp 0.82 floor, and recovers with headroom", () => {
+  const gov = new ThermalResolutionGovernor({ targetFps: 30 });
   assert.equal(gov.getScale(), 1.0);
 
   // Single spike or tab-resume (>250ms) must not trigger premature downscale
@@ -189,22 +190,22 @@ test("ThermalResolutionGovernor steps down under sustained thermal lag, clamps a
   assert.equal(gov.sampleFrame(55), null);
   assert.equal(gov.getScale(), 1.0);
 
-  // Sustained slow frames (~52ms vs 33.3ms budget) for >2.2s should step down smoothly
+  // Sustained slow frames (~52ms vs 33.3ms budget) for >2.6s should step down gently (~0.94)
   let stepped: number | null = null;
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 90; i++) {
     const r = gov.sampleFrame(52);
     if (r !== null) {
       stepped = r;
       break;
     }
   }
-  assert.ok(stepped !== null && stepped < 1.0 && stepped >= 0.85, `expected first step-down ~0.88, got ${stepped}`);
+  assert.ok(stepped !== null && stepped < 1.0 && stepped >= 0.9, `expected gentle first step-down ~0.94, got ${stepped}`);
 
-  // Extended heavy lag clamps cleanly at minScale (0.65)
-  for (let i = 0; i < 300; i++) gov.sampleFrame(65);
-  assert.equal(gov.getScale(), 0.65);
+  // Extended heavy lag clamps cleanly at crisp floor (0.82)
+  for (let i = 0; i < 360; i++) gov.sampleFrame(65);
+  assert.equal(gov.getScale(), 0.82);
 
-  // Sustained fast cool frames (< 25ms) for >6s gently recover resolution
+  // Sustained fast cool frames (< 25ms) for >5s gently recover resolution
   let recovered: number | null = null;
   for (let i = 0; i < 400; i++) {
     const r = gov.sampleFrame(20);
@@ -213,5 +214,43 @@ test("ThermalResolutionGovernor steps down under sustained thermal lag, clamps a
       break;
     }
   }
-  assert.ok(recovered !== null && recovered > 0.65, `expected recovery above 0.65, got ${recovered}`);
+  assert.ok(recovered !== null && recovered > 0.82, `expected recovery above 0.82, got ${recovered}`);
+});
+
+test("SpriteAtlasAllocator packs poses into valid WebGL UV rects, hits cache with 0 redraws, and recycles LRU slots", () => {
+  const atlas = new SpriteAtlasAllocator(5, 3);
+  assert.equal(atlas.capacity, 15);
+
+  const first = atlas.acquire("walk_0");
+  assert.equal(first.hit, false);
+  assert.equal(first.rect.slot, 0);
+  assert.equal(first.rect.col, 0);
+  assert.equal(first.rect.row, 0);
+  assert.ok(Math.abs(first.rect.u - 0) < 1e-6);
+  assert.ok(Math.abs(first.rect.v - 2 / 3) < 1e-6, "top canvas row maps to upper WebGL V band");
+  assert.ok(Math.abs(first.rect.w - 0.2) < 1e-6);
+  assert.ok(Math.abs(first.rect.h - 1 / 3) < 1e-6);
+
+  // Re-acquiring returns instant hit with identical slot
+  const hit = atlas.acquire("walk_0");
+  assert.equal(hit.hit, true);
+  assert.equal(hit.rect.slot, 0);
+
+  // Fill remaining 14 slots
+  for (let i = 1; i < 15; i++) {
+    const r = atlas.acquire(`walk_${i}`);
+    assert.equal(r.hit, false);
+  }
+  assert.equal(atlas.size, 15);
+
+  // Touch walk_0 so walk_1 becomes least-recently-used, then overflow -> should recycle walk_1's slot (1)
+  assert.equal(atlas.acquire("walk_0").hit, true);
+  const evicted = atlas.acquire("jump_0");
+  assert.equal(evicted.hit, false);
+  assert.equal(evicted.rect.slot, 1, "LRU eviction should recycle oldest unused slot (walk_1)");
+  assert.equal(atlas.size, 15, "capacity remains strictly bounded");
+  assert.equal(atlas.acquire("walk_0").hit, true, "recently used walk_0 stays cached");
+
+  atlas.clear();
+  assert.equal(atlas.size, 0);
 });

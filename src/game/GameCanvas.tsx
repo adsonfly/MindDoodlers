@@ -109,7 +109,8 @@ function hasHudChanged(prev: HudSnapshot | null, next: HudSnapshot): boolean {
       a.enemyPhase !== b.enemyPhase ||
       a.enemyStaggered !== b.enemyStaggered ||
       a.gravityPulseActive !== b.gravityPulseActive ||
-      Math.round(a.gravityPulseCooldownSec * 10) !== Math.round(b.gravityPulseCooldownSec * 10) ||
+      Math.ceil(a.gravityPulseActiveSec) !== Math.ceil(b.gravityPulseActiveSec) ||
+      Math.ceil(a.gravityPulseCooldownSec) !== Math.ceil(b.gravityPulseCooldownSec) ||
       a.gravityPulseRecommended !== b.gravityPulseRecommended ||
       Math.round(a.dodgeCooldown * 10) !== Math.round(b.dodgeCooldown * 10) ||
       a.hasCore !== b.hasCore ||
@@ -242,8 +243,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const thermalGov = new ThermalResolutionGovernor({ targetFps: fpsCapRef.current });
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isMobile && !isSoftwareGl && initialProfile.quality === "high",
-      powerPreference: isMobile ? "low-power" : "high-performance",
+      antialias: !isSoftwareGl,
+      powerPreference: isMobile ? "default" : "high-performance",
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.setPixelRatio(initialProfile.pixelRatio);
@@ -254,6 +255,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     renderer.toneMappingExposure = initialProfile.directRender ? 1.12 : 1.05;
     renderer.domElement.dataset.testid = "game-canvas";
     container.appendChild(renderer.domElement);
+    (window as unknown as Record<string, unknown>).__renderStats = () => ({
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      textures: renderer.info.memory.textures,
+      pixelRatio: renderer.getPixelRatio(),
+    });
 
     const postPipeline = new StylePostPipeline(
       renderer,
@@ -275,6 +282,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const fog = new THREE.Fog(dayPreset.fogCol, dayPreset.fogNear, dayPreset.fogFar);
     const storyFog = new THREE.FogExp2(0xcce6f7, 0.011);
+    const undergroundBg = new THREE.Color("#141016");
     scene.fog = fog;
 
     const skyMat = new THREE.ShaderMaterial({
@@ -1000,13 +1008,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         const out = l2.update(dt, totalTime, mergedInput, camera, measuredFps, pausedRef.current);
         applyPresetToScene(out.preset);
+        const isUnderground = out.hud.level2?.hudMode === "chase" || out.hud.level2?.hudMode === "combat";
+        sky.visible = !isUnderground;
+        if (isUnderground) {
+          undergroundBg.set(out.preset.skyStops[4] ?? out.preset.fogCol).multiplyScalar(0.28);
+          scene.background = undergroundBg;
+        } else {
+          scene.background = null;
+        }
         sun.target.position.copy(camera.position);
         sun.position.set(
           camera.position.x + STYLE_UNIFORMS.uSunDir.value.x * 28,
           camera.position.y + STYLE_UNIFORMS.uSunDir.value.y * 28,
           camera.position.z + STYLE_UNIFORMS.uSunDir.value.z * 28,
         );
-        sky.position.copy(camera.position);
+        if (!isUnderground) sky.position.copy(camera.position);
 
         const isFrozen = pausedRef.current || Boolean(out.hud.level2?.outOfHearts);
         if (!isFrozen || !frozenRendered) {
@@ -1021,7 +1037,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           thermalGov.setTargetFps(fpsCapRef.current);
           const nextRes = thermalGov.sampleFrame(rawDtMs);
           if (nextRes !== null) {
-            renderer.setPixelRatio(Math.max(0.5, basePixelRatio * nextRes));
+            renderer.setPixelRatio(Math.max(0.85, basePixelRatio * nextRes));
             renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight));
           }
         }
@@ -1417,7 +1433,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         thermalGov.setTargetFps(fpsCapRef.current);
         const nextRes = thermalGov.sampleFrame(rawDtMs);
         if (nextRes !== null) {
-          renderer.setPixelRatio(Math.max(0.5, basePixelRatio * nextRes));
+          renderer.setPixelRatio(Math.max(0.85, basePixelRatio * nextRes));
           renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight));
         }
       }

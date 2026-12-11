@@ -13,6 +13,7 @@ import { LEAD_MINDDOODLER, SU } from "../engine/pbr_actors";
 import { makeCanvasTex } from "../engine/pbr_kit";
 import {
   STYLE_UNIFORMS,
+  SpriteAtlasAllocator,
   computeSunDir2D,
   markNoInk,
   sampleBlinkLid,
@@ -36,14 +37,14 @@ interface ActorPerfState {
 }
 
 const actorPerf: ActorPerfState = {
-  canvasScale: 0.58,
+  canvasScale: 0.62,
   singleCanvas: false,
-  maxCache: 16,
+  maxCache: 18,
   mipmaps: false,
-  anisotropy: 1,
-  phaseSteps: 12,
+  anisotropy: 2,
+  phaseSteps: 10,
   breatheSteps: 1,
-  lightBuckets: 4,
+  lightBuckets: 1,
   enableHeadTilt: false,
   npcUpdateHz: 10,
   npcCullDist: 28,
@@ -57,7 +58,8 @@ export function applyGraphicsProfileToActors(profile: GraphicsProfile): void {
   const needsReset =
     actorPerf.canvasScale !== profile.actorCanvasScale ||
     actorPerf.singleCanvas !== profile.actorSingleCanvas ||
-    actorPerf.mipmaps !== profile.actorMipmaps;
+    actorPerf.mipmaps !== profile.actorMipmaps ||
+    actorPerf.anisotropy !== profile.actorAnisotropy;
   actorPerf.canvasScale = profile.actorCanvasScale;
   actorPerf.singleCanvas = profile.actorSingleCanvas;
   actorPerf.maxCache = profile.actorMaxCache;
@@ -131,6 +133,18 @@ type TexEntry = {
   h: number;
 };
 
+interface AtlasBuffer {
+  cv: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  pen: Pen;
+  tex: THREE.CanvasTexture;
+  allocator: SpriteAtlasAllocator;
+  cellW: number;
+  cellH: number;
+  drawK: number;
+  scaleK: number;
+}
+
 const CARD_W = 600 * SU;
 const CARD_H = 1000 * SU;
 
@@ -179,13 +193,14 @@ const SHARED_SHADOW_CAPSULE_GEO = new THREE.CapsuleGeometry(0.17, 0.88, 3, 6);
 const SHARED_SHADOW_CAPSULE_MAT = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 
 const CARD_SHADE_VERT = `
+uniform vec4 uUvRect;
 varying vec2 vUv;
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
 varying float vFogDepth;
 
 void main() {
-  vUv = uv;
+  vUv = uv * uUvRect.zw + uUvRect.xy;
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vWorldPos = wp.xyz;
   vWorldNormal = normalize(mat3(modelMatrix) * normal);
@@ -276,6 +291,7 @@ function makeCardShadeMat(): THREE.ShaderMaterial {
     side: THREE.DoubleSide,
     uniforms: {
       uMap: { value: BLANK_TEX },
+      uUvRect: { value: new THREE.Vector4(0, 0, 1, 1) },
       uSunDir: STYLE_UNIFORMS.uSunDir,
       uCharLitCol: STYLE_UNIFORMS.uCharLitCol,
       uCharShadeCol: STYLE_UNIFORMS.uCharShadeCol,
@@ -299,8 +315,8 @@ export class GameDoodleActor {
   private mat: THREE.ShaderMaterial;
   private shadowCapsule: THREE.Mesh;
   private blob: THREE.Mesh;
-  private cache = new Map<string, TexEntry>();
-  /** Persistent single-canvas texture used in mobile-fast/low mode (1 texture per actor instead of 260!) */
+  private atlas: AtlasBuffer | null = null;
+  /** Persistent single-canvas texture used for distant NPCs & software-WebGL (<0.5MB VRAM total!) */
   private reusableEntry: (TexEntry & { scaleK: number }) | null = null;
   private lastKey = "";
   private lastView: AngleView = "front";
@@ -336,7 +352,7 @@ export class GameDoodleActor {
         map: getSharedBlobTex(),
         transparent: true,
         depthWrite: false,
-        opacity: 0.78,
+        opacity: 0.82,
         side: THREE.DoubleSide,
       }),
     );
@@ -362,16 +378,101 @@ export class GameDoodleActor {
   }
 
   private clearTextureCaches(): void {
-    for (const entry of this.cache.values()) {
-      entry.tex.dispose();
+    if (this.atlas) {
+      this.atlas.tex.dispose();
+      this.atlas = null;
     }
-    this.cache.clear();
     if (this.reusableEntry) {
       this.reusableEntry.tex.dispose();
       this.reusableEntry = null;
     }
     this.lastKey = "";
     this.mat.uniforms.uMap.value = BLANK_TEX;
+    (this.mat.uniforms.uUvRect.value as THREE.Vector4).set(0, 0, 1, 1);
+  }
+
+  /** Create and pre-bake the single crisp GPU Sprite Atlas for Hero / Thief (0 mid-chase uploads!). */
+  private ensureAtlas(k: number): AtlasBuffer {
+    if (this.atlas && this.atlas.scaleK === k) return this.atlas;
+    if (this.atlas) {
+      this.atlas.tex.dispose();
+      this.atlas = null;
+    }
+
+    const cols = actorPerf.maxCache >= 24 ? 6 : 5;
+    const rows = actorPerf.maxCache >= 24 ? 4 : 3;
+    const maxDim = actorPerf.maxCache >= 24 ? 2560 : 2048;
+    const maxCellW = Math.floor(maxDim / cols);
+    const maxCellH = Math.floor(maxDim / rows);
+    const drawK = Math.min(k, maxCellW / 600, maxCellH / 1000);
+    const cellW = Math.max(64, Math.floor(600 * drawK));
+    const cellH = Math.max(100, Math.floor(1000 * drawK));
+
+    const cv = document.createElement("canvas");
+    cv.width = cols * cellW;
+    cv.height = rows * cellH;
+    const ctx = cv.getContext("2d")!;
+    const pen = new Pen(ctx);
+    const allocator = new SpriteAtlasAllocator(cols, rows);
+
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = actorPerf.anisotropy;
+
+    const buf: AtlasBuffer = { cv, ctx, pen, tex, allocator, cellW, cellH, drawK, scaleK: k };
+    this.atlas = buf;
+
+    // Pre-bake core back-view chase/walk cycle + stand + jump poses ONCE so gameplay runs with 0 canvas redraws!
+    const isHero = this.outfit.skin === "#fef9f6" || this.outfit.skin === "#fcfaf7";
+    const steps = Math.max(1, actorPerf.phaseSteps);
+    const bakeBack = (poseKey: string, mode: BodyMode, snapPhase: number, snapSq = 0) => {
+      const { rect, hit } = buf.allocator.acquire(poseKey);
+      if (hit) return;
+      this.drawIntoAtlasCell(buf, rect.col, rect.row, (p) => {
+        bodyBack(p, this.outfit, {
+          phase: snapPhase,
+          mode,
+          tilt: 0,
+          headTilt: 0,
+          squash: snapSq,
+          breathe: 0,
+          light: -0.85,
+          seed: this.seed,
+          whiteBackHead: isHero,
+        });
+      });
+    };
+
+    const prewarmSteps = Math.min(steps, buf.allocator.capacity - 3);
+    for (let i = 0; i < prewarmSteps; i++) {
+      // Matches key format: `${vTag}|${face}|${mode}|${expr}|${qLid}|${qPhase}|${qSq}|${qTilt}|${qHeadTilt}|${qBreathe}|${lightBucket}`
+      bakeBack(`B|1|walk|neutral|0|${i}|0|0|0|0|0`, "walk", i / steps, 0);
+    }
+    bakeBack("B|1|stand|neutral|0|0|0|0|0|0|0", "stand", 0, 0);
+    bakeBack("B|1|shock|shock|0|0|0|0|0|0|0", "shock", 0, 0);
+    tex.needsUpdate = true;
+
+    return buf;
+  }
+
+  private drawIntoAtlasCell(buf: AtlasBuffer, col: number, row: number, drawFn: (pen: Pen) => void): void {
+    const ox = col * buf.cellW;
+    const oy = row * buf.cellH;
+    const ctx = buf.ctx;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(ox, oy, buf.cellW, buf.cellH);
+    ctx.beginPath();
+    ctx.rect(ox, oy, buf.cellW, buf.cellH);
+    ctx.clip();
+    ctx.setTransform(buf.drawK, 0, 0, buf.drawK, ox, oy);
+    drawFn(buf.pen);
+    ctx.restore();
   }
 
   private pickView(yaw: number, pos: THREE.Vector3, camPos: THREE.Vector3): { view: AngleView; face: -1 | 0 | 1 } {
@@ -560,65 +661,31 @@ export class GameDoodleActor {
       if (this.mat.uniforms.uMap.value !== this.reusableEntry.tex) {
         this.mat.uniforms.uMap.value = this.reusableEntry.tex;
       }
+      (this.mat.uniforms.uUvRect.value as THREE.Vector4).set(0, 0, 1, 1);
     } else {
-      // HERO / THIEF POOLED LRU POSE CACHE (strictly bounded & recycles evicted canvases/WebGLTextures with 0 allocation churn!)
-      let entry = this.cache.get(key);
-      if (entry) {
-        // Refresh recency so active walk-cycle poses never get evicted
-        this.cache.delete(key);
-        this.cache.set(key, entry);
-      } else {
-        const k = actorPerf.canvasScale;
-        const w = Math.round(600 * k);
-        const h = Math.round(1000 * k);
-
-        // Recycle oldest LRU canvas & GPU texture when full instead of creating/disposing new WebGLTextures
-        let recycled: TexEntry | undefined;
-        while (this.cache.size >= actorPerf.maxCache) {
-          const oldestKey = this.cache.keys().next().value;
-          if (!oldestKey) break;
-          const old = this.cache.get(oldestKey);
-          this.cache.delete(oldestKey);
-          if (old) {
-            if (!recycled && old.w === w && old.h === h) {
-              recycled = old;
-            } else {
-              old.tex.dispose();
-            }
-          }
-        }
-
-        if (recycled) {
-          entry = recycled;
-          entry.ctx.setTransform(1, 0, 0, 1, 0, 0);
-          entry.ctx.clearRect(0, 0, entry.w, entry.h);
-          entry.ctx.setTransform(k, 0, 0, k, 0, 0);
-          drawPose(entry.pen);
-          entry.tex.needsUpdate = true;
-        } else {
-          const cv = document.createElement("canvas");
-          cv.width = w;
-          cv.height = h;
-          const ctx = cv.getContext("2d")!;
-          const pen = new Pen(ctx);
-          ctx.setTransform(k, 0, 0, k, 0, 0);
-          drawPose(pen);
-
-          const tex = new THREE.CanvasTexture(cv);
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.generateMipmaps = actorPerf.mipmaps;
-          tex.minFilter = actorPerf.mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
-          tex.magFilter = THREE.LinearFilter;
-          tex.anisotropy = actorPerf.anisotropy;
-          tex.needsUpdate = true;
-          entry = { cv, ctx, pen, tex, w, h };
-        }
-        this.cache.set(key, entry);
+      // HERO / THIEF CRISP PRE-BAKED SINGLE-TEXTURE GPU SPRITE ATLAS (0 texture switches, 0 mid-chase uploads!)
+      const atlas = this.ensureAtlas(actorPerf.canvasScale);
+      // Normalize back-view face sign (back silhouette is symmetric, so fold -1/1 -> 1 for 100% pre-baked atlas hits!)
+      const atlasKey =
+        view === "back"
+          ? `B|1|${mode}|${mode === "walk" ? "neutral" : expr}|0|${qPhase}|${qSq}|${qTilt}|${qHeadTilt}|${qBreathe}|${lightBucket}`
+          : key;
+      const { rect, hit } = atlas.allocator.acquire(atlasKey);
+      if (!hit) {
+        this.drawIntoAtlasCell(atlas, rect.col, rect.row, drawPose);
+        atlas.tex.needsUpdate = true;
       }
-
-      if (this.mat.uniforms.uMap.value !== entry.tex) {
-        this.mat.uniforms.uMap.value = entry.tex;
+      if (this.mat.uniforms.uMap.value !== atlas.tex) {
+        this.mat.uniforms.uMap.value = atlas.tex;
       }
+      const padU = 1.5 / atlas.cv.width;
+      const padV = 1.5 / atlas.cv.height;
+      (this.mat.uniforms.uUvRect.value as THREE.Vector4).set(
+        rect.u + padU,
+        rect.v + padV,
+        Math.max(0.001, rect.w - padU * 2),
+        Math.max(0.001, rect.h - padV * 2),
+      );
     }
 
     const flipSign = view === "side" ? -face : 1;
