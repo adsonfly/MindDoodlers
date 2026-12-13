@@ -19,6 +19,7 @@ export const AD_REWARD_HEARTS = 3;
 export interface PlayerProgressData {
   currentLevel: ActiveLevel;
   level1Completed: boolean;
+  level2Completed?: boolean;
   level2Hearts: number;
   totalAdsClaimed: number;
 }
@@ -26,6 +27,7 @@ export interface PlayerProgressData {
 export const DEFAULT_PLAYER_PROGRESS: PlayerProgressData = {
   currentLevel: 1,
   level1Completed: false,
+  level2Completed: false,
   level2Hearts: MAX_CHANCE_HEARTS,
   totalAdsClaimed: 0,
 };
@@ -44,6 +46,12 @@ function resolveStorage(storage?: StorageLike): StorageLike | undefined {
   return undefined;
 }
 
+function normalizeActiveLevel(val: unknown): ActiveLevel {
+  if (val === 3) return 3;
+  if (val === 2) return 2;
+  return 1;
+}
+
 export function loadPlayerProgress(storage?: StorageLike): PlayerProgressData {
   try {
     const store = resolveStorage(storage);
@@ -51,7 +59,7 @@ export function loadPlayerProgress(storage?: StorageLike): PlayerProgressData {
     const raw = store.getItem(PLAYER_PROGRESS_KEY);
     if (!raw) return { ...DEFAULT_PLAYER_PROGRESS };
     const parsed = JSON.parse(raw) as Partial<PlayerProgressData>;
-    const lvl: ActiveLevel = parsed.currentLevel === 2 ? 2 : 1;
+    const lvl: ActiveLevel = normalizeActiveLevel(parsed.currentLevel);
     const hearts =
       typeof parsed.level2Hearts === "number" && Number.isFinite(parsed.level2Hearts)
         ? Math.max(0, Math.min(MAX_CHANCE_HEARTS, Math.floor(parsed.level2Hearts)))
@@ -59,6 +67,7 @@ export function loadPlayerProgress(storage?: StorageLike): PlayerProgressData {
     return {
       currentLevel: lvl,
       level1Completed: Boolean(parsed.level1Completed),
+      level2Completed: Boolean(parsed.level2Completed),
       level2Hearts: hearts,
       totalAdsClaimed: typeof parsed.totalAdsClaimed === "number" ? Math.max(0, parsed.totalAdsClaimed) : 0,
     };
@@ -69,8 +78,9 @@ export function loadPlayerProgress(storage?: StorageLike): PlayerProgressData {
 
 export function savePlayerProgress(data: PlayerProgressData, storage?: StorageLike): PlayerProgressData {
   const normalized: PlayerProgressData = {
-    currentLevel: data.currentLevel === 2 ? 2 : 1,
+    currentLevel: normalizeActiveLevel(data.currentLevel),
     level1Completed: Boolean(data.level1Completed),
+    level2Completed: Boolean(data.level2Completed),
     level2Hearts: Math.max(0, Math.min(MAX_CHANCE_HEARTS, Math.floor(data.level2Hearts))),
     totalAdsClaimed: Math.max(0, Math.floor(data.totalAdsClaimed)),
   };
@@ -85,17 +95,18 @@ export function savePlayerProgress(data: PlayerProgressData, storage?: StorageLi
 
 export function setPersistedCurrentLevel(
   level: ActiveLevel,
-  opts?: { level1Completed?: boolean },
+  opts?: { level1Completed?: boolean; level2Completed?: boolean },
   storage?: StorageLike,
 ): PlayerProgressData {
   const prev = loadPlayerProgress(storage);
-  // Once Level 2 is reached, never downgrade currentLevel unless localStorage is cleared
-  const nextLevel: ActiveLevel = prev.currentLevel === 2 || level === 2 ? 2 : 1;
+  // Once a higher level is reached, never downgrade currentLevel unless localStorage is cleared
+  const nextLevel = Math.max(prev.currentLevel, level) as ActiveLevel;
   return savePlayerProgress(
     {
       ...prev,
       currentLevel: nextLevel,
       level1Completed: prev.level1Completed || Boolean(opts?.level1Completed),
+      level2Completed: Boolean(prev.level2Completed) || Boolean(opts?.level2Completed),
     },
     storage,
   );
@@ -141,7 +152,7 @@ export function claimRewardedAdHearts(storage?: StorageLike): PlayerProgressData
 /** Decline ad -> restart the SAME level from the beginning with 3 fresh hearts, NEVER demoting currentLevel. */
 export function restartSameLevelWithoutAd(activeLevel: ActiveLevel, storage?: StorageLike): PlayerProgressData {
   const prev = loadPlayerProgress(storage);
-  const lockedLevel: ActiveLevel = prev.currentLevel === 2 || activeLevel === 2 ? 2 : 1;
+  const lockedLevel = Math.max(prev.currentLevel, activeLevel) as ActiveLevel;
   return savePlayerProgress(
     {
       ...prev,

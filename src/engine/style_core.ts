@@ -831,6 +831,8 @@ export function disposeObject3D(root: THREE.Object3D): void {
     if (std.bumpMap && !std.bumpMap.userData?.shared) std.bumpMap.dispose();
     if (std.roughnessMap && !std.roughnessMap.userData?.shared) std.roughnessMap.dispose();
     if (std.normalMap && !std.normalMap.userData?.shared) std.normalMap.dispose();
+    if (std.alphaMap && !std.alphaMap.userData?.shared) std.alphaMap.dispose();
+    if (std.emissiveMap && !std.emissiveMap.userData?.shared) std.emissiveMap.dispose();
     m.dispose();
   }
 }

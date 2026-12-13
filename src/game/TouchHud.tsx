@@ -14,6 +14,7 @@ import { getPresetDisplayName } from "../engine/performanceManager";
 import type { GraphicsQuality } from "../engine/style_core";
 import { sound } from "./audio";
 import type { Level2State } from "./level2/types";
+import type { Level3State } from "./level3/types";
 import type { ActiveLevel, HudSnapshot, InputState } from "./types";
 
 interface TouchHudProps {
@@ -27,6 +28,8 @@ interface TouchHudProps {
   onStartDirect: () => void;
   onStartLevel2: () => void;
   onJumpLevel2: (st: Level2State, zone?: number) => void;
+  onStartLevel3: () => void;
+  onJumpLevel3: (st: Level3State) => void;
   onReplay: () => void;
   onSkipCutscene: () => void;
   onRespawn: () => void;
@@ -61,6 +64,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   onStartDirect,
   onStartLevel2,
   onJumpLevel2,
+  onStartLevel3,
+  onJumpLevel3,
   onReplay,
   onSkipCutscene,
   onRespawn,
@@ -83,8 +88,10 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   const camPrev = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const l2 = hud.activeLevel === 2 ? hud.level2 : null;
+  const l3 = hud.activeLevel === 3 ? hud.level3 : null;
   const isCinematic = hud.phase === "opening" || hud.phase === "cutscene";
-  const controlsVisible = hud.phase === "playing" && !l2?.outOfHearts && !paused;
+  const isOutOfHearts = Boolean(l2?.outOfHearts || l3?.outOfHearts);
+  const controlsVisible = hud.phase === "playing" && !isOutOfHearts && !paused;
 
   const resetJoy = useCallback(() => {
     joyPointerId.current = null;
@@ -100,14 +107,14 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
     touchInputRef.current.duckHeld = false;
   }, [resetJoy, touchInputRef]);
 
-  // CRITICAL FOR MOBILE: Whenever HUD hides (cutscenes like HOLE_JUMP, pause, AdMob modal)
-  // or Level 2 state changes or browser loses focus, immediately release joystick & camera pointers
+  // CRITICAL FOR MOBILE: Whenever HUD hides (cutscenes, pause, AdMob modal)
+  // or chapter state changes or browser loses focus, immediately release joystick & camera pointers
   // so movement can NEVER stick in one direction!
   useEffect(() => {
     if (!controlsVisible) {
       resetAllTouchControls();
     }
-  }, [controlsVisible, l2?.state, resetAllTouchControls]);
+  }, [controlsVisible, l2?.state, l3?.state, resetAllTouchControls]);
 
   const updateJoy = useCallback(
     (px: number, py: number) => {
@@ -289,20 +296,41 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
 
           <p
             style={{
-              margin: "6px 0 24px",
-              maxWidth: 520,
+              margin: "6px 0 22px",
+              maxWidth: 540,
               fontSize: "clamp(13px, 1.8vw, 15px)",
               color: "#cbd5e1",
               lineHeight: 1.5,
             }}
           >
-            Choose your chapter — awaken the Ancient Tower in Level 1, or launch directly into{" "}
-            <strong style={{ color: "#f8fafc" }}>Level 2: The Underground Pursuit</strong>.
+            Choose your chapter — explore the Ancient Forest, brave the Underground Pursuit, or ascend the Clock Tower in{" "}
+            <strong style={{ color: "#fca5a5" }}>Level 3: The Sleeping Giant</strong>.
           </p>
 
           <div style={{ display: "flex", gap: 12, flexWrap: "wrap", justifyContent: "center" }}>
             <button
               data-start="true"
+              data-testid="play-level3-btn"
+              onClick={() => {
+                sound.unlock();
+                onStartLevel3();
+              }}
+              style={{
+                background: "#dc2626",
+                color: "#ffffff",
+                border: "2px solid #fca5a5",
+                borderRadius: 12,
+                padding: "13px 26px",
+                fontSize: 16,
+                fontWeight: 800,
+                cursor: "pointer",
+                boxShadow: "0 8px 24px rgba(220, 38, 38, 0.42)",
+              }}
+            >
+              {savedLevel === 3 ? "Continue Level 3: The Sleeping Giant" : "Play Level 3: The Sleeping Giant"}
+            </button>
+
+            <button
               onClick={() => {
                 sound.unlock();
                 onStartLevel2();
@@ -312,14 +340,14 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 color: "#ffffff",
                 border: "2px solid #7dd3fc",
                 borderRadius: 12,
-                padding: "13px 28px",
-                fontSize: 16,
+                padding: "13px 22px",
+                fontSize: 15,
                 fontWeight: 800,
                 cursor: "pointer",
-                boxShadow: "0 8px 24px rgba(2, 132, 199, 0.45)",
+                boxShadow: "0 8px 20px rgba(2, 132, 199, 0.35)",
               }}
             >
-              {savedLevel === 2 ? "Continue Level 2: Underground Pursuit" : "Play Level 2: Underground Pursuit"}
+              {savedLevel === 2 ? "Continue Level 2" : "Play Level 2"}
             </button>
 
             <button
@@ -332,7 +360,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 color: "#f1f5f9",
                 border: "1.5px solid rgba(255,255,255,0.3)",
                 borderRadius: 12,
-                padding: "13px 22px",
+                padding: "13px 20px",
                 fontSize: 15,
                 fontWeight: 700,
                 cursor: "pointer",
@@ -351,7 +379,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 color: "#cbd5e1",
                 border: "1.5px solid rgba(255,255,255,0.22)",
                 borderRadius: 12,
-                padding: "13px 20px",
+                padding: "13px 18px",
                 fontSize: 14,
                 fontWeight: 700,
                 cursor: "pointer",
@@ -417,7 +445,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             {hud.phase === "opening" ? "Skip Story ⏭" : "Skip ⏭"}
           </button>
 
-          {(l2?.dialogueText || hud.cutsceneSubtitle) && (
+          {(l2?.dialogueText || l3?.dialogueText || hud.cutsceneSubtitle) && (
             <div
               style={{
                 position: "absolute",
@@ -432,21 +460,21 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 maxWidth: "84%",
               }}
             >
-              {l2?.dialogueSpeaker && (
+              {(l2?.dialogueSpeaker || l3?.dialogueSpeaker) && (
                 <div style={{ fontSize: 12, fontWeight: 800, color: "#38bdf8", letterSpacing: 1.4, marginBottom: 2 }}>
-                  {l2.dialogueSpeaker.toUpperCase()}
+                  {(l2?.dialogueSpeaker ?? l3?.dialogueSpeaker ?? "").toUpperCase()}
                 </div>
               )}
-              <div>{l2?.dialogueText ?? hud.cutsceneSubtitle}</div>
+              <div>{l2?.dialogueText ?? l3?.dialogueText ?? hud.cutsceneSubtitle}</div>
             </div>
           )}
         </>
       )}
 
-      {/* ================= PLAYING HUD (LEVEL 1 & LEVEL 2) ================= */}
-      {hud.phase === "playing" && !l2?.outOfHearts && (
+      {/* ================= PLAYING HUD (LEVEL 1, LEVEL 2 & LEVEL 3) ================= */}
+      {hud.phase === "playing" && !isOutOfHearts && (
         <>
-          {/* Right-side Touch Camera Drag Pad (Explore & Combat modes) */}
+          {/* Right-side Touch Camera Drag Pad (Explore, Ascent & Combat modes) */}
           {(!l2 || l2.hudMode !== "chase") && (
             <div
               onPointerDown={onCamDown}
@@ -482,29 +510,33 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             }}
           >
             {/* Top-Left Cluster: Vitality + Objective */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: l2?.hudMode === "combat" ? "32%" : "46%" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: l2?.hudMode === "combat" || l3?.hudMode === "combat" ? "32%" : "46%" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                {l2 && (
-                  <div
-                    aria-label={`Health ${l2.playerHp} of ${l2.playerMaxHp}`}
-                    data-hearts={l2.playerHp}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 4,
-                      flexShrink: 0,
-                      whiteSpace: "nowrap",
-                      background: "rgba(18, 22, 36, 0.88)",
-                      border: "2px solid #241726",
-                      borderRadius: 10,
-                      padding: "4px 9px",
-                    }}
-                  >
-                    {Array.from({ length: l2.playerMaxHp }).map((_, i) => (
-                      <HeartPip key={i} filled={i < l2.playerHp} />
-                    ))}
-                  </div>
-                )}
+                {(l2 || l3) && (() => {
+                  const hp = l2 ? l2.playerHp : l3!.playerHp;
+                  const maxHp = l2 ? l2.playerMaxHp : l3!.playerMaxHp;
+                  return (
+                    <div
+                      aria-label={`Health ${hp} of ${maxHp}`}
+                      data-hearts={hp}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 4,
+                        flexShrink: 0,
+                        whiteSpace: "nowrap",
+                        background: "rgba(18, 22, 36, 0.88)",
+                        border: "2px solid #241726",
+                        borderRadius: 10,
+                        padding: "4px 9px",
+                      }}
+                    >
+                      {Array.from({ length: maxHp }).map((_, i) => (
+                        <HeartPip key={i} filled={i < hp} />
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 <div
                   style={{
@@ -523,7 +555,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   {hud.objective}
                 </div>
 
-                {!l2 && (
+                {!l2 && !l3 && (
                   <>
                     <div
                       style={{
@@ -555,7 +587,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   </>
                 )}
 
-                {l2?.hasCore && (
+                {(l2?.hasCore || l3?.hasCore) && (
                   <div
                     style={{
                       background: "#0284c7",
@@ -570,9 +602,26 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                     Core Secured
                   </div>
                 )}
+
+                {l3 && l3.state === "TOWER_COURTYARD" && (
+                  <div
+                    style={{
+                      background: "rgba(18, 22, 36, 0.84)",
+                      border: "2px solid #241726",
+                      borderRadius: 10,
+                      padding: "5px 10px",
+                      color: l3.relaysActivated >= l3.relaysTotal ? "#4ade80" : "#fde047",
+                      fontSize: 12,
+                      fontWeight: 800,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    Relays {l3.relaysActivated}/{l3.relaysTotal}
+                  </div>
+                )}
               </div>
 
-              {/* Chase Progress Bar */}
+              {/* Level 2 Chase Progress Bar */}
               {l2 && l2.hudMode === "chase" && (
                 <div
                   style={{
@@ -608,54 +657,98 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   </div>
                 </div>
               )}
-            </div>
 
-            {/* Top-Center: Boss / Thief Health Bar (absolutely centered for clean balance) */}
-            {l2 && l2.hudMode === "combat" && l2.enemyName && (
-              <div
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: "50%",
-                  transform: "translateX(-50%)",
-                  background: "rgba(18, 22, 36, 0.9)",
-                  border: "2px solid #241726",
-                  borderRadius: 12,
-                  padding: "7px 16px",
-                  width: "min(360px, 34vw)",
-                  textAlign: "center",
-                }}
-              >
+              {/* Level 3 Clockwork Ascent Progress Bar */}
+              {l3 && l3.hudMode === "ascent" && (
                 <div
                   style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "baseline",
-                    marginBottom: 5,
-                    color: "#f8fafc",
+                    background: "rgba(18, 22, 36, 0.84)",
+                    border: "2px solid #241726",
+                    borderRadius: 10,
+                    padding: "6px 10px",
+                    width: 248,
                   }}
                 >
-                  <span style={{ fontSize: 14, fontWeight: 900 }}>{l2.enemyName}</span>
-                  <span style={{ fontSize: 11, fontWeight: 800, color: l2.enemyStaggered ? "#38bdf8" : "#fbbf24" }}>
-                    {l2.enemyStaggered
-                      ? "WEAK POINT EXPOSED"
-                      : l2.enemyMaxHp > 10
-                        ? `Phase ${l2.enemyPhase} · ${Math.round(l2.enemyHp)}/${l2.enemyMaxHp}`
-                        : `${l2.enemyHp}/${l2.enemyMaxHp} Hits`}
-                  </span>
-                </div>
-                <div style={{ height: 10, background: "#1e293b", borderRadius: 5, overflow: "hidden", border: "1px solid #0f172a" }}>
                   <div
                     style={{
-                      width: `${Math.max(0, Math.min(100, (l2.enemyHp / Math.max(1, l2.enemyMaxHp)) * 100))}%`,
-                      height: "100%",
-                      background: l2.enemyStaggered ? "#38bdf8" : "#ef4444",
-                      transition: "width 120ms ease-out",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      fontSize: 11,
+                      fontWeight: 800,
+                      color: "#cbd5e1",
+                      marginBottom: 4,
+                      fontVariantNumeric: "tabular-nums",
                     }}
-                  />
+                  >
+                    <span>Clockwork Tier {l3.ascentTier}/3</span>
+                    <span>{Math.round(l3.ascentProgress * 100)}% · {l3.checkpoint}</span>
+                  </div>
+                  <div style={{ height: 7, background: "#1e293b", borderRadius: 4, overflow: "hidden" }}>
+                    <div
+                      style={{
+                        width: `${Math.round(l3.ascentProgress * 100)}%`,
+                        height: "100%",
+                        background: "#f59e0b",
+                      }}
+                    />
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
+
+            {/* Top-Center: Boss / Thief Health Bar (Level 2 & Level 3) */}
+            {((l2 && l2.hudMode === "combat" && l2.enemyName) || (l3 && l3.hudMode === "combat" && l3.bossName)) && (() => {
+              const name = l2 ? l2.enemyName! : l3!.bossName!;
+              const hp = l2 ? l2.enemyHp : l3!.bossHp;
+              const maxHp = l2 ? l2.enemyMaxHp : l3!.bossMaxHp;
+              const phaseNum = l2 ? l2.enemyPhase : l3!.bossPhase;
+              const staggered = l2 ? l2.enemyStaggered : l3!.bossStaggered;
+              return (
+                <div
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: "50%",
+                    transform: "translateX(-50%)",
+                    background: "rgba(18, 22, 36, 0.9)",
+                    border: "2px solid #241726",
+                    borderRadius: 12,
+                    padding: "7px 16px",
+                    width: "min(360px, 34vw)",
+                    textAlign: "center",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "baseline",
+                      marginBottom: 5,
+                      color: "#f8fafc",
+                    }}
+                  >
+                    <span style={{ fontSize: 14, fontWeight: 900 }}>{name}</span>
+                    <span style={{ fontSize: 11, fontWeight: 800, color: staggered ? "#38bdf8" : "#fbbf24" }}>
+                      {staggered
+                        ? "CORE EXPOSED"
+                        : maxHp > 10
+                          ? `Phase ${phaseNum} · ${Math.round(hp)}/${maxHp}`
+                          : `${hp}/${maxHp} Hits`}
+                    </span>
+                  </div>
+                  <div style={{ height: 10, background: "#1e293b", borderRadius: 5, overflow: "hidden", border: "1px solid #0f172a" }}>
+                    <div
+                      style={{
+                        width: `${Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100))}%`,
+                        height: "100%",
+                        background: staggered ? "#38bdf8" : "#ef4444",
+                        transition: "width 120ms ease-out",
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Top-Right: Pause Button */}
             <button
@@ -671,36 +764,41 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             </button>
           </div>
 
-          {/* Center-Top Alert Prompt (Telegraphs: DUCK!, GRAVITY PULSE!, GROUND SLAM!) */}
-          {l2?.alertPrompt && (
-            <div
-              style={{
-                position: "absolute",
-                top: l2.hudMode === "combat" ? 84 : 14,
-                left: "50%",
-                transform: "translateX(-50%)",
-                background: l2.gravityPulseRecommended ? "#0284c7" : "#b91c1c",
-                border: "2px solid #ffffff",
-                color: "#ffffff",
-                padding: "6px 18px",
-                borderRadius: 8,
-                fontSize: 13,
-                fontWeight: 900,
-                letterSpacing: 0.8,
-                whiteSpace: "nowrap",
-                boxShadow: "0 6px 20px rgba(0,0,0,0.45)",
-              }}
-            >
-              {l2.alertPrompt}
-            </div>
-          )}
+          {/* Center-Top Alert Prompt (Telegraphs: DUCK!, GRAVITY PULSE!, SHOCKWAVE RING!) */}
+          {(l2?.alertPrompt || l3?.alertPrompt) && (() => {
+            const alertText = l2?.alertPrompt ?? l3?.alertPrompt;
+            const inCombat = l2?.hudMode === "combat" || l3?.hudMode === "combat";
+            const pulseRec = Boolean(l2?.gravityPulseRecommended || l3?.gravityPulseRecommended);
+            return (
+              <div
+                style={{
+                  position: "absolute",
+                  top: inCombat ? 84 : 14,
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  background: pulseRec ? "#0284c7" : "#b91c1c",
+                  border: "2px solid #ffffff",
+                  color: "#ffffff",
+                  padding: "6px 18px",
+                  borderRadius: 8,
+                  fontSize: 13,
+                  fontWeight: 900,
+                  letterSpacing: 0.8,
+                  whiteSpace: "nowrap",
+                  boxShadow: "0 6px 20px rgba(0,0,0,0.45)",
+                }}
+              >
+                {alertText}
+              </div>
+            );
+          })()}
 
           {/* Checkpoint / Event Toast */}
-          {hud.checkpointToast && !l2?.alertPrompt && (
+          {hud.checkpointToast && !l2?.alertPrompt && !l3?.alertPrompt && (
             <div
               style={{
                 position: "absolute",
-                top: l2?.hudMode === "combat" ? 86 : 14,
+                top: l2?.hudMode === "combat" || l3?.hudMode === "combat" ? 86 : 14,
                 left: "50%",
                 transform: "translateX(-50%)",
                 background: "#0284c7",
@@ -718,7 +816,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
           )}
 
           {/* Bottom-Center Hint (only when Interact isn't active) */}
-          {hud.hint && !hud.nearbyInteractable && (!l2 || l2.hudMode === "explore") && (
+          {hud.hint && !hud.nearbyInteractable && ((!l2 && !l3) || l2?.hudMode === "explore" || l3?.hudMode === "explore" || l3?.hudMode === "ascent") && (
             <div
               style={{
                 position: "absolute",
@@ -823,15 +921,17 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               </button>
             )}
 
-            {/* Gravity Pulse Glowing Shield Button (Chase & Combat — 3s active, 30s cooldown, auto-enabled after Ad!) */}
-            {l2 && (l2.hudMode === "chase" || l2.hudMode === "combat") && (() => {
-              const pulseLocked = l2.gravityPulseActive || l2.gravityPulseCooldown > 0;
+            {/* Gravity Pulse Glowing Shield Button (Level 2 Chase/Combat & Level 3 Explore/Ascent/Combat) */}
+            {((l2 && (l2.hudMode === "chase" || l2.hudMode === "combat")) ||
+              (l3 && (l3.hudMode === "explore" || l3.hudMode === "ascent" || l3.hudMode === "combat"))) && (() => {
+              const pData = l2 ?? l3!;
+              const pulseLocked = pData.gravityPulseActive || pData.gravityPulseCooldown > 0;
               return (
                 <button
                   type="button"
                   aria-label="Gravity Pulse"
                   data-testid="pulse-btn"
-                  data-active={l2.gravityPulseActive ? "true" : "false"}
+                  data-active={pData.gravityPulseActive ? "true" : "false"}
                   disabled={pulseLocked}
                   onPointerDown={(e) => {
                     e.preventDefault();
@@ -852,42 +952,42 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                     justifyContent: "center",
                     lineHeight: 1.15,
                     cursor: pulseLocked ? "not-allowed" : "pointer",
-                    opacity: !l2.gravityPulseActive && l2.gravityPulseCooldown > 0 ? 0.58 : 1,
-                    background: l2.gravityPulseActive
+                    opacity: !pData.gravityPulseActive && pData.gravityPulseCooldown > 0 ? 0.58 : 1,
+                    background: pData.gravityPulseActive
                       ? "#22d3ee"
-                      : l2.gravityPulseCooldown > 0
+                      : pData.gravityPulseCooldown > 0
                         ? "rgba(30, 41, 59, 0.72)"
-                        : l2.gravityPulseRecommended
+                        : pData.gravityPulseRecommended
                           ? "#0284c7"
                           : "rgba(14, 116, 144, 0.92)",
-                    color: l2.gravityPulseActive ? "#082f49" : "#ffffff",
-                    borderColor: l2.gravityPulseActive
+                    color: pData.gravityPulseActive ? "#082f49" : "#ffffff",
+                    borderColor: pData.gravityPulseActive
                       ? "#ffffff"
-                      : l2.gravityPulseCooldown > 0
+                      : pData.gravityPulseCooldown > 0
                         ? "rgba(148, 163, 184, 0.45)"
-                        : l2.gravityPulseRecommended
+                        : pData.gravityPulseRecommended
                           ? "#7dd3fc"
                           : "rgba(255,255,255,0.75)",
-                    boxShadow: l2.gravityPulseActive
+                    boxShadow: pData.gravityPulseActive
                       ? "0 0 24px rgba(34, 211, 238, 0.95)"
-                      : l2.gravityPulseCooldown > 0
+                      : pData.gravityPulseCooldown > 0
                         ? "none"
-                        : l2.gravityPulseRecommended
+                        : pData.gravityPulseRecommended
                           ? "0 0 18px rgba(56, 189, 248, 0.75)"
                           : "0 4px 12px rgba(0, 0, 0, 0.35)",
-                    transform: l2.gravityPulseActive ? "scale(0.95)" : "scale(1)",
+                    transform: pData.gravityPulseActive ? "scale(0.95)" : "scale(1)",
                     fontSize: 11,
                   }}
                 >
-                  {l2.gravityPulseActive ? (
+                  {pData.gravityPulseActive ? (
                     <>
                       <span>SHIELD</span>
-                      <span style={{ fontSize: 14, fontWeight: 900 }}>{Math.ceil(l2.gravityPulseActiveSec)}s</span>
+                      <span style={{ fontSize: 14, fontWeight: 900 }}>{Math.ceil(pData.gravityPulseActiveSec)}s</span>
                     </>
-                  ) : l2.gravityPulseCooldown > 0 ? (
+                  ) : pData.gravityPulseCooldown > 0 ? (
                     <>
                       <span style={{ fontSize: 9, opacity: 0.85 }}>PULSE</span>
-                      <span style={{ fontSize: 14, fontWeight: 900 }}>{Math.ceil(l2.gravityPulseCooldownSec)}s</span>
+                      <span style={{ fontSize: 14, fontWeight: 900 }}>{Math.ceil(pData.gravityPulseCooldownSec)}s</span>
                     </>
                   ) : (
                     "PULSE"
@@ -936,52 +1036,55 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               </button>
             )}
 
-            {/* Dodge & Attack Buttons (Combat mode) */}
-            {l2 && l2.hudMode === "combat" && (
-              <>
-                <button
-                  type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    sound.unlock();
-                    touchInputRef.current.dodgePressed = true;
-                  }}
-                  style={{
-                    ...circleBtnStyle,
-                    width: 68,
-                    height: 68,
-                    touchAction: "none",
-                    userSelect: "none",
-                    background: l2.dodgeCooldown > 0 ? "rgba(30, 41, 59, 0.52)" : "rgba(30, 64, 175, 0.82)",
-                    fontSize: 12,
-                  }}
-                >
-                  DODGE
-                </button>
-                <button
-                  type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    sound.unlock();
-                    touchInputRef.current.attackPressed = true;
-                  }}
-                  style={{
-                    ...circleBtnStyle,
-                    width: 82,
-                    height: 82,
-                    touchAction: "none",
-                    userSelect: "none",
-                    background: "#dc2626",
-                    borderColor: "#fecaca",
-                    fontSize: 14,
-                  }}
-                >
-                  ATTACK
-                </button>
-              </>
-            )}
+            {/* Dodge & Attack Buttons (Combat mode — Level 2 & Level 3) */}
+            {(l2?.hudMode === "combat" || l3?.hudMode === "combat") && (() => {
+              const dodgeCd = l2 ? l2.dodgeCooldown : l3!.dodgeCooldown;
+              return (
+                <>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      sound.unlock();
+                      touchInputRef.current.dodgePressed = true;
+                    }}
+                    style={{
+                      ...circleBtnStyle,
+                      width: 68,
+                      height: 68,
+                      touchAction: "none",
+                      userSelect: "none",
+                      background: dodgeCd > 0 ? "rgba(30, 41, 59, 0.52)" : "rgba(30, 64, 175, 0.82)",
+                      fontSize: 12,
+                    }}
+                  >
+                    DODGE
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      sound.unlock();
+                      touchInputRef.current.attackPressed = true;
+                    }}
+                    style={{
+                      ...circleBtnStyle,
+                      width: 82,
+                      height: 82,
+                      touchAction: "none",
+                      userSelect: "none",
+                      background: "#dc2626",
+                      borderColor: "#fecaca",
+                      fontSize: 14,
+                    }}
+                  >
+                    ATTACK
+                  </button>
+                </>
+              );
+            })()}
 
             {/* Primary Jump Button */}
             <button
@@ -994,8 +1097,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               }}
               style={{
                 ...circleBtnStyle,
-                width: l2?.hudMode === "combat" ? 66 : 80,
-                height: l2?.hudMode === "combat" ? 66 : 80,
+                width: l2?.hudMode === "combat" || l3?.hudMode === "combat" ? 66 : 80,
+                height: l2?.hudMode === "combat" || l3?.hudMode === "combat" ? 66 : 80,
                 touchAction: "none",
                 userSelect: "none",
               }}
@@ -1035,7 +1138,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             }}
           >
             <div style={{ fontSize: 17, fontWeight: 900, textAlign: "center", marginBottom: 4 }}>
-              {hud.activeLevel === 2 ? "Level 2 · Paused" : "Level 1 · Paused"}
+              {hud.activeLevel === 3 ? "Level 3 · Paused" : hud.activeLevel === 2 ? "Level 2 · Paused" : "Level 1 · Paused"}
             </div>
             <button onClick={onTogglePause} style={{ ...menuBtnStyle, background: "#0284c7", borderColor: "#38bdf8" }}>
               Resume
@@ -1049,55 +1152,116 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             >
               Respawn at Checkpoint
             </button>
-            {hud.activeLevel === 2 ? (
+            {hud.activeLevel === 3 ? (
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
                 <button
                   onClick={() => {
-                    onJumpLevel2("TOWN_EXPLORE");
+                    onJumpLevel3("TOWER_COURTYARD");
                     onTogglePause();
                   }}
                   style={smallMenuBtnStyle}
                 >
-                  Town Square
+                  Courtyard
                 </button>
                 <button
                   onClick={() => {
-                    onJumpLevel2("SLIDE_CHASE", 1);
+                    onJumpLevel3("CLOCKWORK_ASCENT");
                     onTogglePause();
                   }}
                   style={smallMenuBtnStyle}
                 >
-                  Tunnel Chase
+                  Clockwork Ascent
                 </button>
                 <button
                   onClick={() => {
-                    onJumpLevel2("THIEF_COMBAT");
+                    onJumpLevel3("GIANT_AWAKENING");
                     onTogglePause();
                   }}
                   style={smallMenuBtnStyle}
                 >
-                  Thief Fight
+                  Awakening
                 </button>
                 <button
                   onClick={() => {
-                    onJumpLevel2("BOSS_COMBAT");
+                    onJumpLevel3("GIANT_BOSS");
                     onTogglePause();
                   }}
                   style={smallMenuBtnStyle}
                 >
-                  Guardian Boss
+                  Sleeping Giant
                 </button>
               </div>
+            ) : hud.activeLevel === 2 ? (
+              <>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                  <button
+                    onClick={() => {
+                      onJumpLevel2("TOWN_EXPLORE");
+                      onTogglePause();
+                    }}
+                    style={smallMenuBtnStyle}
+                  >
+                    Town Square
+                  </button>
+                  <button
+                    onClick={() => {
+                      onJumpLevel2("SLIDE_CHASE", 1);
+                      onTogglePause();
+                    }}
+                    style={smallMenuBtnStyle}
+                  >
+                    Tunnel Chase
+                  </button>
+                  <button
+                    onClick={() => {
+                      onJumpLevel2("THIEF_COMBAT");
+                      onTogglePause();
+                    }}
+                    style={smallMenuBtnStyle}
+                  >
+                    Thief Fight
+                  </button>
+                  <button
+                    onClick={() => {
+                      onJumpLevel2("BOSS_COMBAT");
+                      onTogglePause();
+                    }}
+                    style={smallMenuBtnStyle}
+                  >
+                    Guardian Boss
+                  </button>
+                </div>
+                <button
+                  onClick={() => {
+                    onTogglePause();
+                    onStartLevel3();
+                  }}
+                  style={menuBtnStyle}
+                >
+                  Switch to Level 3: The Sleeping Giant
+                </button>
+              </>
             ) : (
-              <button
-                onClick={() => {
-                  onTogglePause();
-                  onStartLevel2();
-                }}
-                style={menuBtnStyle}
-              >
-                Switch to Level 2: Underground Pursuit
-              </button>
+              <>
+                <button
+                  onClick={() => {
+                    onTogglePause();
+                    onStartLevel2();
+                  }}
+                  style={menuBtnStyle}
+                >
+                  Switch to Level 2: Underground Pursuit
+                </button>
+                <button
+                  onClick={() => {
+                    onTogglePause();
+                    onStartLevel3();
+                  }}
+                  style={menuBtnStyle}
+                >
+                  Switch to Level 3: The Sleeping Giant
+                </button>
+              </>
             )}
             <button onClick={onCycleGraphicsQuality} style={menuBtnStyle}>
               Graphics: {getPresetDisplayName(graphicsQuality)}
@@ -1111,7 +1275,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             <button
               onClick={() => {
                 onTogglePause();
-                if (hud.activeLevel === 2) onStartLevel2();
+                if (hud.activeLevel === 3) onStartLevel3();
+                else if (hud.activeLevel === 2) onStartLevel2();
                 else onReplay();
               }}
               style={menuBtnStyle}
@@ -1131,7 +1296,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
         </div>
       )}
 
-      {/* ================= LEVEL COMPLETE OVERLAY (LEVEL 1 & LEVEL 2) ================= */}
+      {/* ================= LEVEL COMPLETE OVERLAY (LEVEL 1, LEVEL 2 & LEVEL 3) ================= */}
       {hud.phase === "complete" && (
         <div
           style={{
@@ -1148,7 +1313,75 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             padding: 24,
           }}
         >
-          {hud.activeLevel === 2 && l2 ? (
+          {hud.activeLevel === 3 && l3 ? (
+            <>
+              <div style={{ fontSize: 12, fontWeight: 800, color: "#38bdf8", letterSpacing: 2.5 }}>
+                LEVEL 3 COMPLETE · CHAPTER FINALE
+              </div>
+              <h2 style={{ margin: "6px 0 8px", fontSize: "clamp(26px, 4.5vw, 44px)", fontWeight: 900 }}>
+                The Sleeping Giant Pacified!
+              </h2>
+              <p style={{ margin: "0 0 20px", maxWidth: 520, color: "#cbd5e1", fontSize: 15, lineHeight: 1.5 }}>
+                The Gravity Stabilizer Core shines atop the Grand Clock Pedestal. The skies clear, gravity settles, and the Broken World breathes again.
+              </p>
+              <div style={{ display: "flex", gap: 14, marginBottom: 24, flexWrap: "wrap", justifyContent: "center" }}>
+                <div style={statCardStyle}>
+                  <div style={{ fontSize: 11, color: "#94a3b8" }}>CLEAR TIME</div>
+                  <div style={{ fontSize: 20, fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>
+                    {formatTime(hud.elapsedSec)}
+                  </div>
+                </div>
+                <div style={statCardStyle}>
+                  <div style={{ fontSize: 11, color: "#94a3b8" }}>ASCENT HITS</div>
+                  <div style={{ fontSize: 20, fontWeight: 900, color: "#38bdf8", fontVariantNumeric: "tabular-nums" }}>
+                    {l3.ascentHitsTaken}
+                  </div>
+                </div>
+                <div style={statCardStyle}>
+                  <div style={{ fontSize: 11, color: "#94a3b8" }}>BOSS RETRIES</div>
+                  <div style={{ fontSize: 20, fontWeight: 900, color: "#fde047", fontVariantNumeric: "tabular-nums" }}>
+                    {l3.bossRetries}
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", justifyContent: "center" }}>
+                <button
+                  data-start="true"
+                  onClick={() => {
+                    sound.unlock();
+                    onStartLevel3();
+                  }}
+                  style={{
+                    background: "#0284c7",
+                    color: "#fff",
+                    border: "2px solid #7dd3fc",
+                    borderRadius: 12,
+                    padding: "13px 28px",
+                    fontSize: 15,
+                    fontWeight: 800,
+                    cursor: "pointer",
+                  }}
+                >
+                  Replay Level 3
+                </button>
+                <button
+                  onClick={onReturnTitle}
+                  style={{
+                    background: "rgba(30, 41, 59, 0.9)",
+                    color: "#f1f5f9",
+                    border: "1.5px solid rgba(255,255,255,0.28)",
+                    borderRadius: 12,
+                    padding: "13px 24px",
+                    fontSize: 15,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Title Screen
+                </button>
+              </div>
+            </>
+          ) : hud.activeLevel === 2 && l2 ? (
             <>
               <div style={{ fontSize: 12, fontWeight: 800, color: "#f87171", letterSpacing: 2.5 }}>
                 LEVEL 2 COMPLETE
@@ -1184,18 +1417,38 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", justifyContent: "center" }}>
                 <button
                   data-start="true"
+                  data-testid="continue-level3-btn"
+                  onClick={() => {
+                    sound.unlock();
+                    onStartLevel3();
+                  }}
+                  style={{
+                    background: "#dc2626",
+                    color: "#fff",
+                    border: "2px solid #fca5a5",
+                    borderRadius: 12,
+                    padding: "13px 28px",
+                    fontSize: 16,
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    boxShadow: "0 8px 24px rgba(220, 38, 38, 0.42)",
+                  }}
+                >
+                  Continue to Level 3: The Sleeping Giant →
+                </button>
+                <button
                   onClick={() => {
                     sound.unlock();
                     onStartLevel2();
                   }}
                   style={{
-                    background: "#0284c7",
-                    color: "#fff",
-                    border: "2px solid #7dd3fc",
+                    background: "rgba(30, 41, 59, 0.9)",
+                    color: "#f1f5f9",
+                    border: "1.5px solid rgba(255,255,255,0.28)",
                     borderRadius: 12,
-                    padding: "13px 28px",
+                    padding: "13px 22px",
                     fontSize: 15,
-                    fontWeight: 800,
+                    fontWeight: 700,
                     cursor: "pointer",
                   }}
                 >
@@ -1204,12 +1457,12 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 <button
                   onClick={onReturnTitle}
                   style={{
-                    background: "rgba(30, 41, 59, 0.9)",
-                    color: "#f1f5f9",
-                    border: "1.5px solid rgba(255,255,255,0.28)",
+                    background: "rgba(30, 41, 59, 0.78)",
+                    color: "#cbd5e1",
+                    border: "1.5px solid rgba(255,255,255,0.22)",
                     borderRadius: 12,
-                    padding: "13px 24px",
-                    fontSize: 15,
+                    padding: "13px 20px",
+                    fontSize: 14,
                     fontWeight: 700,
                     cursor: "pointer",
                   }}

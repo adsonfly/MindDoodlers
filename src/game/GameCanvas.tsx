@@ -4,9 +4,10 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { applyGraphicsProfileToKit } from "../engine/pbr_kit";
+import { applyGraphicsProfileToKit, clearPbrNoiseCache } from "../engine/pbr_kit";
 import { PerfAuditTracker } from "../engine/performanceManager";
 import { StylePostPipeline } from "../engine/post_pipeline";
+import { clearStylizedTextureCache } from "../engine/stylized_kit";
 import {
   STYLE_PRESETS,
   STYLE_UNIFORMS,
@@ -27,6 +28,8 @@ import { GameDoodleActor, HERO_OUTFIT, SHADOW_OUTFIT, applyGraphicsProfileToActo
 import { buildLevel1, type Level1SceneRefs } from "./level1";
 import { Level02Controller } from "./level2/Level02Controller";
 import type { Level2State } from "./level2/types";
+import { Level03Controller } from "./level3/Level03Controller";
+import type { Level3State } from "./level3/types";
 import { buildOpeningStoryWorld, type OpeningStoryRefs } from "./openingStoryWorld";
 import { PHYS, respawnAtCheckpoint, stepPlayerPhysics } from "./physics";
 import { detectRealMobile, setPersistedCurrentLevel } from "./progressStorage";
@@ -43,6 +46,8 @@ interface GameCanvasProps {
   startOpeningSignal: number;
   startLevel2Signal: number;
   level2JumpRequest: { state: Level2State; zone?: number; seq: number } | null;
+  startLevel3Signal: number;
+  level3JumpRequest: { state: Level3State; seq: number } | null;
   skipCutsceneSignal: number;
   respawnSignal: number;
   reviveAdSignal: number;
@@ -124,6 +129,38 @@ function hasHudChanged(prev: HudSnapshot | null, next: HudSnapshot): boolean {
       a.outLocationLabel !== b.outLocationLabel
     );
   }
+  const a3 = prev.level3;
+  const b3 = next.level3;
+  if (Boolean(a3) !== Boolean(b3)) return true;
+  if (a3 && b3) {
+    return (
+      a3.state !== b3.state ||
+      a3.hudMode !== b3.hudMode ||
+      a3.playerHp !== b3.playerHp ||
+      a3.playerMaxHp !== b3.playerMaxHp ||
+      a3.relaysActivated !== b3.relaysActivated ||
+      a3.ascentTier !== b3.ascentTier ||
+      Math.round(a3.ascentProgress * 100) !== Math.round(b3.ascentProgress * 100) ||
+      a3.checkpoint !== b3.checkpoint ||
+      a3.bossName !== b3.bossName ||
+      Math.round(a3.bossHp) !== Math.round(b3.bossHp) ||
+      a3.bossMaxHp !== b3.bossMaxHp ||
+      a3.bossPhase !== b3.bossPhase ||
+      a3.bossStaggered !== b3.bossStaggered ||
+      a3.gravityPulseActive !== b3.gravityPulseActive ||
+      Math.ceil(a3.gravityPulseActiveSec) !== Math.ceil(b3.gravityPulseActiveSec) ||
+      Math.ceil(a3.gravityPulseCooldownSec) !== Math.ceil(b3.gravityPulseCooldownSec) ||
+      a3.gravityPulseRecommended !== b3.gravityPulseRecommended ||
+      Math.round(a3.dodgeCooldown * 10) !== Math.round(b3.dodgeCooldown * 10) ||
+      a3.hasCore !== b3.hasCore ||
+      a3.dialogueSpeaker !== b3.dialogueSpeaker ||
+      a3.dialogueText !== b3.dialogueText ||
+      a3.alertPrompt !== b3.alertPrompt ||
+      a3.outOfHearts !== b3.outOfHearts ||
+      a3.outReason !== b3.outReason ||
+      a3.outLocationLabel !== b3.outLocationLabel
+    );
+  }
   return false;
 }
 
@@ -138,6 +175,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   startOpeningSignal,
   startLevel2Signal,
   level2JumpRequest,
+  startLevel3Signal,
+  level3JumpRequest,
   skipCutsceneSignal,
   respawnSignal,
   reviveAdSignal,
@@ -172,6 +211,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     startOpening: () => void;
     startLevel2: () => void;
     jumpLevel2: (st: Level2State, zone?: number) => void;
+    startLevel3: () => void;
+    jumpLevel3: (st: Level3State) => void;
     skipCutscene: () => void;
     respawn: () => void;
     reviveWithAd: () => void;
@@ -200,6 +241,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       actionsRef.current?.jumpLevel2(level2JumpRequest.state, level2JumpRequest.zone);
     }
   }, [level2JumpRequest]);
+
+  useEffect(() => {
+    if (startLevel3Signal > 0) actionsRef.current?.startLevel3();
+  }, [startLevel3Signal]);
+
+  useEffect(() => {
+    if (level3JumpRequest && level3JumpRequest.seq > 0) {
+      actionsRef.current?.jumpLevel3(level3JumpRequest.state);
+    }
+  }, [level3JumpRequest]);
 
   useEffect(() => {
     if (skipCutsceneSignal > 0) actionsRef.current?.skipCutscene();
@@ -278,6 +329,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     });
     (window as unknown as Record<string, unknown>).__perfAudit = () => {
       const l2Metrics = level2Ctrl ? level2Ctrl.getPerfMetrics() : null;
+      const l3Metrics = level3Ctrl ? level3Ctrl.getPerfMetrics() : null;
       return perfAudit.snapshot({
         targetFps: fpsCapRef.current,
         quality: graphicsQualityRef.current,
@@ -286,7 +338,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         triangles: renderer.info.render.triangles,
         geometries: renderer.info.memory.geometries,
         textures: renderer.info.memory.textures,
-        mountedObstacles: l2Metrics?.mountedObstacles ?? 0,
+        mountedObstacles: l2Metrics?.mountedObstacles ?? l3Metrics?.mountedObstacles ?? 0,
       });
     };
 
@@ -449,6 +501,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     };
 
+    let level3Ctrl: Level03Controller | null = null;
+    const ensureLevel3 = (): Level03Controller => {
+      if (!level3Ctrl) {
+        level3Ctrl = new Level03Controller({
+          onWorldBuilt: () => {
+            if (!isSoftwareGl) renderer.compile(scene, camera);
+          },
+        });
+        level3Ctrl.root.visible = false;
+        scene.add(level3Ctrl.root);
+        if (!isSoftwareGl) renderer.compile(scene, camera);
+      }
+      return level3Ctrl;
+    };
+    const releaseLevel3 = () => {
+      if (level3Ctrl) {
+        scene.remove(level3Ctrl.root);
+        level3Ctrl.dispose();
+        level3Ctrl = null;
+      }
+    };
+
     const hero = new GameDoodleActor(HERO_OUTFIT, { scale: 1.0, seed: 7 });
     scene.add(hero.group);
 
@@ -456,15 +530,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     shadowWatcher.group.visible = false;
     scene.add(shadowWatcher.group);
 
-    // Honor URL deep-links (?level=2 or ?level2At=TOWN_EXPLORE|SLIDE_CHASE|THIEF_COMBAT|BOSS_COMBAT|ELEVATOR_ESCAPE|LEVEL2_COMPLETE)
+    // Honor URL deep-links (?level=2|3, ?level2At=..., ?level3At=TOWER_COURTYARD|CLOCKWORK_ASCENT|GIANT_AWAKENING|GIANT_BOSS|FINALE_RESTORE|LEVEL3_COMPLETE)
     const qs = new URLSearchParams(window.location.search);
     const level2AtParam = qs.get("level2At") as Level2State | null;
     const level2ZoneParam = qs.get("zone") ? Number(qs.get("zone")) : undefined;
     const level2SeekT = qs.get("t") !== null ? Number(qs.get("t")) : undefined;
     const level2NearWell = qs.get("nearWell") === "1";
     const level2OutOfHearts = qs.get("outOfHearts") === "1";
-    const bootLevel2 = qs.get("level") === "2" || Boolean(level2AtParam);
-    if (bootLevel2) {
+    const level3AtParam = qs.get("level3At") as Level3State | null;
+    const bootLevel3 = qs.get("level") === "3" || Boolean(level3AtParam);
+    const bootLevel2 = !bootLevel3 && (qs.get("level") === "2" || Boolean(level2AtParam));
+    if (bootLevel3) {
+      const l3 = ensureLevel3();
+      l3.root.visible = true;
+      hero.group.visible = false;
+      if (level3AtParam) {
+        l3.enterState(level3AtParam, { outOfHearts: level2OutOfHearts });
+      } else {
+        l3.startFresh();
+      }
+    } else if (bootLevel2) {
       const l2 = ensureLevel2();
       l2.root.visible = true;
       hero.group.visible = false;
@@ -622,6 +707,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const resetGame = () => {
       stopVo();
       releaseLevel2();
+      releaseLevel3();
       releaseStoryWorld();
       const lv = ensureLevel1();
       lv.root.visible = true;
@@ -636,6 +722,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const startOpening = () => {
       releaseLevel2();
+      releaseLevel3();
       const sw = ensureStoryWorld();
       const lv = ensureLevel1();
       sw.root.visible = true;
@@ -655,6 +742,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       stopVo();
       releaseStoryWorld();
       releaseLevel1();
+      releaseLevel3();
       hero.group.visible = false;
       shadowWatcher.group.visible = false;
       restoreGameplayAtmosphere();
@@ -671,6 +759,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       stopVo();
       releaseStoryWorld();
       releaseLevel1();
+      releaseLevel3();
       hero.group.visible = false;
       shadowWatcher.group.visible = false;
       restoreGameplayAtmosphere();
@@ -683,7 +772,52 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       onPhaseChangeRef.current(st === "LEVEL2_COMPLETE" ? "complete" : "playing");
     };
 
+    const startLevel3 = () => {
+      stopVo();
+      releaseStoryWorld();
+      releaseLevel1();
+      releaseLevel2();
+      hero.group.visible = false;
+      shadowWatcher.group.visible = false;
+      restoreGameplayAtmosphere();
+      const l3 = ensureLevel3();
+      l3.root.visible = true;
+      l3.startFresh();
+      if (!isSoftwareGl) renderer.compile(scene, camera);
+      activeLevelRef.current = 3;
+      onActiveLevelChangeRef.current(3);
+      onPhaseChangeRef.current("playing");
+    };
+
+    const jumpLevel3 = (st: Level3State) => {
+      stopVo();
+      releaseStoryWorld();
+      releaseLevel1();
+      releaseLevel2();
+      hero.group.visible = false;
+      shadowWatcher.group.visible = false;
+      restoreGameplayAtmosphere();
+      const l3 = ensureLevel3();
+      l3.root.visible = true;
+      l3.enterState(st);
+      if (!isSoftwareGl) renderer.compile(scene, camera);
+      activeLevelRef.current = 3;
+      onActiveLevelChangeRef.current(3);
+      onPhaseChangeRef.current(
+        st === "LEVEL3_COMPLETE"
+          ? "complete"
+          : st === "GIANT_AWAKENING" || st === "FINALE_RESTORE"
+            ? "cutscene"
+            : "playing",
+      );
+    };
+
     const triggerRespawn = () => {
+      if (activeLevelRef.current === 3 && level3Ctrl) {
+        level3Ctrl.respawnAtCheckpoint();
+        sound.playCheckpoint();
+        return;
+      }
       if (activeLevelRef.current === 2 && level2Ctrl) {
         level2Ctrl.respawnAtLatestCheckpoint();
         sound.playCheckpoint();
@@ -697,6 +831,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const skipCutscene = () => {
+      if (activeLevelRef.current === 3 && level3Ctrl) {
+        level3Ctrl.skipCinematic();
+        return;
+      }
       if (activeLevelRef.current === 2 && level2Ctrl) {
         level2Ctrl.skipActiveCinematic();
         return;
@@ -744,6 +882,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const reviveWithAd = () => {
       clearAllTouchInput();
       lastHudSent = null;
+      if (activeLevelRef.current === 3 && level3Ctrl) {
+        level3Ctrl.claimAdRevive();
+        return;
+      }
       if (activeLevelRef.current === 2 && level2Ctrl) {
         level2Ctrl.reviveWithAdHearts();
       }
@@ -752,6 +894,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const declineAdRestart = () => {
       clearAllTouchInput();
       lastHudSent = null;
+      if (activeLevelRef.current === 3 && level3Ctrl) {
+        level3Ctrl.restartFromStartAfterDecliningAd();
+        onPhaseChangeRef.current("playing");
+        return;
+      }
       if (activeLevelRef.current === 2 && level2Ctrl) {
         level2Ctrl.declineAdAndRestartLevel();
         onPhaseChangeRef.current("playing");
@@ -763,6 +910,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       startOpening,
       startLevel2,
       jumpLevel2,
+      startLevel3,
+      jumpLevel3,
       skipCutscene,
       respawn: triggerRespawn,
       reviveWithAd,
@@ -795,7 +944,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         touchInputRef.current.attackPressed = true;
       }
       if (e.code === "KeyK" || e.code === "ShiftLeft" || e.code === "ShiftRight") {
-        if (activeLevelRef.current === 2) touchInputRef.current.dodgePressed = true;
+        if (activeLevelRef.current >= 2) touchInputRef.current.dodgePressed = true;
       }
       if (e.code === "KeyS" || e.code === "ArrowDown" || e.code === "KeyC") {
         touchInputRef.current.duckPressed = true;
@@ -1041,11 +1190,90 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       ti.dodgePressed = false;
       ti.gravityPulsePressed = false;
 
+      // ---- LEVEL 3 ACTIVE BRANCH ----
+      if (activeLevelRef.current === 3 && curPhase !== "title") {
+        const l3 = ensureLevel3();
+        l3.root.visible = true;
+        releaseLevel1();
+        releaseLevel2();
+        releaseStoryWorld();
+        hero.group.visible = false;
+        shadowWatcher.group.visible = false;
+        sky.visible = true;
+        hemi.visible = true;
+        sun.visible = true;
+        scene.fog = fog;
+        scene.background = null;
+
+        const out = l3.step(dt, totalTime, mergedInput, camera, pausedRef.current, measuredFps);
+        applyPresetToScene(out.preset);
+        const isTowerInterior = out.hud.level3?.state === "CLOCKWORK_ASCENT";
+        sky.visible = !isTowerInterior;
+        if (isTowerInterior) {
+          undergroundBg.set(out.preset.skyStops[4] ?? out.preset.fogCol).multiplyScalar(0.32);
+          scene.background = undergroundBg;
+        } else {
+          scene.background = null;
+        }
+        sun.target.position.copy(camera.position);
+        sun.position.set(
+          camera.position.x + STYLE_UNIFORMS.uSunDir.value.x * 28,
+          camera.position.y + STYLE_UNIFORMS.uSunDir.value.y * 28,
+          camera.position.z + STYLE_UNIFORMS.uSunDir.value.z * 28,
+        );
+        if (!isTowerInterior) sky.position.copy(camera.position);
+
+        if (out.hud.phase !== phaseRef.current) {
+          phaseRef.current = out.hud.phase;
+          onPhaseChangeRef.current(out.hud.phase);
+        }
+
+        const isFrozen = pausedRef.current || Boolean(out.hud.level3?.outOfHearts);
+        if (!isFrozen || !frozenRendered) {
+          postPipeline.render(scene, camera, {
+            preset: out.preset,
+            focusDist: out.focusDist,
+            dofScale: out.dofScale,
+          });
+          frozenRendered = isFrozen;
+        }
+        const l3Perf = l3.getPerfMetrics();
+        perfAudit.recordLocation("level3", l3Perf.activeZone);
+        if (!isFrozen) {
+          perfAudit.recordFrame(rawDtMs);
+        }
+        if (!isSoftwareGl && !isFrozen) {
+          thermalGov.setTargetFps(fpsCapRef.current);
+          const nextRes = thermalGov.sampleFrame(rawDtMs);
+          if (nextRes !== null) {
+            renderer.setPixelRatio(Math.max(0.5, basePixelRatio * nextRes));
+            renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight), false);
+          }
+        }
+
+        hudTimer += dt;
+        const urgentL3Flip =
+          lastHudSent?.level3?.gravityPulseActive !== out.hud.level3?.gravityPulseActive ||
+          lastHudSent?.level3?.outOfHearts !== out.hud.level3?.outOfHearts ||
+          lastHudSent?.level3?.playerHp !== out.hud.level3?.playerHp ||
+          lastHudSent?.level3?.state !== out.hud.level3?.state;
+        if (hudTimer >= 0.08 || urgentL3Flip || isSoftwareGl) {
+          hudTimer = 0;
+          if (hasHudChanged(lastHudSent, out.hud)) {
+            lastHudSent = out.hud;
+            onHudUpdateRef.current(out.hud);
+          }
+        }
+        scheduleNext();
+        return;
+      }
+
       // ---- LEVEL 2 ACTIVE BRANCH ----
       if (activeLevelRef.current === 2 && curPhase !== "title") {
         const l2 = ensureLevel2();
         l2.root.visible = true;
         releaseLevel1();
+        releaseLevel3();
         releaseStoryWorld();
         hero.group.visible = false;
         shadowWatcher.group.visible = false;
@@ -1072,6 +1300,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           camera.position.z + STYLE_UNIFORMS.uSunDir.value.z * 28,
         );
         if (!isUnderground) sky.position.copy(camera.position);
+
+        if (out.hud.phase === "complete" && phaseRef.current !== "complete") {
+          setPersistedCurrentLevel(3, { level2Completed: true });
+          phaseRef.current = "complete";
+          onPhaseChangeRef.current("complete");
+        } else if (out.hud.phase !== phaseRef.current && out.hud.phase !== "title") {
+          phaseRef.current = out.hud.phase;
+          onPhaseChangeRef.current(out.hud.phase);
+        }
 
         const isFrozen = pausedRef.current || Boolean(out.hud.level2?.outOfHearts);
         if (!isFrozen || !frozenRendered) {
@@ -1114,6 +1351,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       releaseLevel2();
+      releaseLevel3();
       const lv = ensureLevel1();
 
       let nearbyInter: HudSnapshot["nearbyInteractable"] = null;
@@ -1525,6 +1763,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           gravityFlips,
           fps: measuredFps,
           level2: null,
+          level3: null,
         };
         if (hasHudChanged(lastHudSent, nextHud)) {
           lastHudSent = nextHud;
@@ -1558,6 +1797,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       releaseStoryWorld();
       releaseLevel1();
       releaseLevel2();
+      releaseLevel3();
+      clearStylizedTextureCache();
+      clearPbrNoiseCache();
       postPipeline.dispose();
       envRT?.dispose();
       renderer.dispose();

@@ -17,9 +17,10 @@ import {
 } from "./admob";
 import { sound } from "./audio";
 import { AD_REWARD_HEARTS } from "./progressStorage";
+import type { ActiveLevel } from "./types";
 
 interface AdMobReviveModalProps {
-  levelNumber: 1 | 2;
+  levelNumber: ActiveLevel;
   outReason: string | null;
   outLocationLabel: string | null;
   onClaimRevive: () => void;

@@ -12,6 +12,10 @@ let kitLowPolyGeometry = false;
 let kitTextureScale = 1;
 let kitAnisotropy = 2;
 
+export function getKitTextureScale(): number {
+  return kitTextureScale;
+}
+
 export function applyGraphicsProfileToKit(profile: Pick<GraphicsProfile, "lowPolyGeometry" | "textureScale" | "actorAnisotropy">): void {
   kitLowPolyGeometry = profile.lowPolyGeometry;
   kitTextureScale = Math.max(0.5, Math.min(1, profile.textureScale));
@@ -47,6 +51,13 @@ export function makeCanvasTex(
 }
 
 const noiseTexCache = new Map<string, THREE.CanvasTexture>();
+
+export function clearPbrNoiseCache(): void {
+  for (const tex of noiseTexCache.values()) {
+    tex.dispose();
+  }
+  noiseTexCache.clear();
+}
 
 export function makeRoughnessNoiseTex(seed = 42, base = 138, streakAlpha = 0.42, repeat: [number, number] = [3, 3]): THREE.CanvasTexture {
   const key = `${seed}|${base}|${streakAlpha}|${repeat[0]}|${repeat[1]}|${kitTextureScale}`;

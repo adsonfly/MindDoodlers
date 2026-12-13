@@ -246,6 +246,7 @@ export function buildBunkerWorld(): BunkerWorldBuild {
     }),
   );
   gravityBeam.position.y = 4.0;
+  gravityBeam.visible = false;
   markNoInk(gravityBeam);
   root.add(gravityBeam);
 
@@ -422,6 +423,7 @@ export function buildBunkerWorld(): BunkerWorldBuild {
   ]);
 
   // ---- Per-frame Bunker & Boss Animation ----
+  let lastElevatorPowered: boolean | null = null;
   const update: BunkerWorldBuild["update"] = (timeSec, dt, opts) => {
     // Red emergency alarm pulse
     alarmMat.emissiveIntensity = opts.alarmRed ? 1.55 + Math.sin(timeSec * 6.5) * 0.65 : 0.25;
@@ -431,17 +433,17 @@ export function buildBunkerWorld(): BunkerWorldBuild {
     bossDoorL.position.x += (-gateTarget - bossDoorL.position.x) * Math.min(1, dt * 3.8);
     bossDoorR.position.x += (gateTarget - bossDoorR.position.x) * Math.min(1, dt * 3.8);
 
-    // Gravity device ring pulse + levitation vortex beam
+    // Gravity device ring pulse + levitation vortex beam (hide mesh when inactive to skip alpha overdraw!)
     for (const r of devRings) {
       const s = 1 + Math.sin(timeSec * 4.2) * 0.06;
       r.scale.set(s, s, 1);
     }
-    if (opts.gravityBeamAge >= 0 && opts.gravityBeamAge < 4.2) {
+    const beamActive = opts.gravityBeamAge >= 0 && opts.gravityBeamAge < 4.2;
+    gravityBeam.visible = beamActive;
+    if (beamActive) {
       const fade = opts.gravityBeamAge < 0.4 ? opts.gravityBeamAge / 0.4 : Math.max(0, 1 - (opts.gravityBeamAge - 3.4) / 0.8);
       (gravityBeam.material as THREE.MeshBasicMaterial).opacity = fade * 0.34;
       gravityBeam.rotation.y = timeSec * 3.2;
-    } else {
-      (gravityBeam.material as THREE.MeshBasicMaterial).opacity = 0;
     }
 
     // Dropped Core animation
@@ -451,13 +453,16 @@ export function buildBunkerWorld(): BunkerWorldBuild {
       droppedCore.position.y = 1.25 + Math.sin(timeSec * 3.5) * 0.14;
     }
 
-    // Elevator activation & ascending lift
-    elevLightMat.color.set(opts.elevatorPowered ? "#38bdf8" : "#fbbf24");
-    elevLightMat.emissive.set(opts.elevatorPowered ? "#22d3ee" : "#d97706");
-    elevLightMat.emissiveIntensity = opts.elevatorPowered ? 1.7 : 0.25;
-    socketRingMat.color.set(opts.elevatorPowered ? "#38bdf8" : "#f59e0b");
-    socketRingMat.emissive.set(opts.elevatorPowered ? "#22d3ee" : "#d97706");
-    socketRingMat.emissiveIntensity = opts.elevatorPowered ? 1.9 : 0.65;
+    // Elevator activation & ascending lift (only mutate material colors when powered state transitions)
+    if (lastElevatorPowered !== opts.elevatorPowered) {
+      lastElevatorPowered = opts.elevatorPowered;
+      elevLightMat.color.set(opts.elevatorPowered ? "#38bdf8" : "#fbbf24");
+      elevLightMat.emissive.set(opts.elevatorPowered ? "#22d3ee" : "#d97706");
+      elevLightMat.emissiveIntensity = opts.elevatorPowered ? 1.7 : 0.25;
+      socketRingMat.color.set(opts.elevatorPowered ? "#38bdf8" : "#f59e0b");
+      socketRingMat.emissive.set(opts.elevatorPowered ? "#22d3ee" : "#d97706");
+      socketRingMat.emissiveIntensity = opts.elevatorPowered ? 1.9 : 0.65;
+    }
     const doorSlide = opts.elevatorPowered && opts.elevatorLiftY < 0.2 ? 1.68 : 0.88;
     elevDoorL.position.x += (-doorSlide - elevDoorL.position.x) * Math.min(1, dt * 5);
     elevDoorR.position.x += (doorSlide - elevDoorR.position.x) * Math.min(1, dt * 5);

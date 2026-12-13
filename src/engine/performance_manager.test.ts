@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { LEVEL2_OBSTACLES } from "../game/level2/obstacles";
 import {
+  BoundedAssetCache,
   PerfAuditTracker,
   SceneLifecycleManager,
   computeActiveObstacleRange,
@@ -139,4 +140,38 @@ test("FPS cap defaults to stable 30 FPS on mobile and 60 FPS on desktop and pers
   assert.equal(getPresetDisplayName("low"), "Low (Ultra Cool)");
   assert.equal(getPresetDisplayName("medium"), "Balanced (Smooth)");
   assert.equal(getPresetDisplayName("high"), "High (Ink & Bloom)");
+});
+
+test("BoundedAssetCache reuses shared textures, enforces LRU cap, and disposes evicted and cleared assets", () => {
+  const cache = new BoundedAssetCache<{ id: string; disposed: boolean }>(4);
+  const evicted: string[] = [];
+  const make = (id: string) => ({ id, disposed: false });
+  const dispose = (v: { id: string; disposed: boolean }) => {
+    v.disposed = true;
+    evicted.push(v.id);
+  };
+
+  const a = cache.getOrCreate("grass", () => make("grass"), dispose);
+  const aAgain = cache.getOrCreate("grass", () => make("grass_dup"), dispose);
+  assert.equal(a, aAgain, "Cache hit must return exact shared texture instance");
+  assert.equal(cache.stats.hits, 1);
+  assert.equal(cache.stats.misses, 1);
+
+  cache.getOrCreate("planks", () => make("planks"), dispose);
+  cache.getOrCreate("stone", () => make("stone"), dispose);
+  cache.getOrCreate("roof", () => make("roof"), dispose);
+  // Touch grass so planks becomes least-recently-used
+  cache.getOrCreate("grass", () => make("unused"), dispose);
+
+  // Inserting 5th unique entry evicts LRU ("planks")
+  cache.getOrCreate("cloud", () => make("cloud"), dispose);
+  assert.equal(cache.size, 4);
+  assert.deepEqual(evicted, ["planks"]);
+  assert.equal(a.disposed, false);
+
+  // Full teardown disposes remaining 4 cached assets cleanly
+  cache.clear(dispose);
+  assert.equal(cache.size, 0);
+  assert.equal(evicted.length, 5);
+  assert.equal(a.disposed, true);
 });

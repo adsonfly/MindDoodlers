@@ -11,9 +11,34 @@
  */
 import * as THREE from "three";
 import { applyStylizedToon, markNoInk } from "./style_core";
-import { makeCanvasTex, pbrBox, pbrBrass, pbrCyl, pbrStd } from "./pbr_kit";
+import { getKitTextureScale, makeCanvasTex, pbrBox, pbrBrass, pbrCyl, pbrStd } from "./pbr_kit";
+import { BoundedAssetCache } from "./performanceManager";
 
 export { applyStylizedToon };
+
+const stylizedTexCache = new BoundedAssetCache<THREE.CanvasTexture>(24);
+
+function cachedStylizedTex(key: string, factory: () => THREE.CanvasTexture): THREE.CanvasTexture {
+  const fullKey = `${key}@s${getKitTextureScale()}`;
+  return stylizedTexCache.getOrCreate(
+    fullKey,
+    () => {
+      const tex = factory();
+      tex.userData.shared = true;
+      return tex;
+    },
+    (evicted) => evicted.dispose(),
+  );
+}
+
+/** Dispose all cached shared procedural textures (call on full renderer teardown). */
+export function clearStylizedTextureCache(): void {
+  stylizedTexCache.clear((tex) => tex.dispose());
+}
+
+export function getStylizedTextureCacheStats() {
+  return stylizedTexCache.stats;
+}
 
 /** Painted matcap-sheen metallic material for Ancient Machine gears, pipes, and Tower brass. */
 export function makePaintedMetalMat(color = "#dfa946", _roughness = 0.32): THREE.MeshLambertMaterial {
@@ -33,73 +58,75 @@ export function texPaintedPlanks(
   seed = 17,
   repeat: [number, number] = [3, 3],
 ): THREE.CanvasTexture {
-  return makeCanvasTex(
-    512,
-    512,
-    (g, w, h) => {
-      g.fillStyle = base;
-      g.fillRect(0, 0, w, h);
-      let s = seed >>> 0;
-      const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  return cachedStylizedTex(`planks|${base}|${alt}|${gap}|${seed}|${repeat[0]}x${repeat[1]}`, () =>
+    makeCanvasTex(
+      512,
+      512,
+      (g, w, h) => {
+        g.fillStyle = base;
+        g.fillRect(0, 0, w, h);
+        let s = seed >>> 0;
+        const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 
-      const rows = 6;
-      const rh = h / rows;
-      for (let r = 0; r < rows; r++) {
-        const y0 = r * rh;
-        // Subtle per-plank flat color variation (clean painted field, no dirty noise)
-        g.fillStyle = r % 2 === 0 ? base : alt;
-        g.fillRect(0, y0, w, rh);
-        if (rnd() > 0.55) {
-          g.fillStyle = "rgba(255, 232, 195, 0.12)";
+        const rows = 6;
+        const rh = h / rows;
+        for (let r = 0; r < rows; r++) {
+          const y0 = r * rh;
+          // Subtle per-plank flat color variation (clean painted field, no dirty noise)
+          g.fillStyle = r % 2 === 0 ? base : alt;
           g.fillRect(0, y0, w, rh);
-        }
+          if (rnd() > 0.55) {
+            g.fillStyle = "rgba(255, 232, 195, 0.12)";
+            g.fillRect(0, y0, w, rh);
+          }
 
-        // Sunlit top bevel lip & shaded bottom lip
-        g.fillStyle = "rgba(255, 240, 205, 0.34)";
-        g.fillRect(0, y0 + 4, w, 4);
-        g.fillStyle = "rgba(48, 26, 16, 0.22)";
-        g.fillRect(0, y0 + rh - 6, w, 4);
+          // Sunlit top bevel lip & shaded bottom lip
+          g.fillStyle = "rgba(255, 240, 205, 0.34)";
+          g.fillRect(0, y0 + 4, w, 4);
+          g.fillStyle = "rgba(48, 26, 16, 0.22)";
+          g.fillRect(0, y0 + rh - 6, w, 4);
 
-        // Sparse crisp painted wood grain sweeps (2-3 clean lines per plank)
-        g.strokeStyle = "rgba(72, 42, 24, 0.26)";
-        g.lineWidth = 2;
-        for (let k = 0; k < 3; k++) {
-          const gy = y0 + 16 + k * (rh * 0.26) + (rnd() - 0.5) * 6;
-          g.beginPath();
-          g.moveTo(0, gy);
-          g.bezierCurveTo(w * 0.33, gy + (rnd() - 0.5) * 10, w * 0.66, gy + (rnd() - 0.5) * 10, w, gy);
-          g.stroke();
-        }
+          // Sparse crisp painted wood grain sweeps (2-3 clean lines per plank)
+          g.strokeStyle = "rgba(72, 42, 24, 0.26)";
+          g.lineWidth = 2;
+          for (let k = 0; k < 3; k++) {
+            const gy = y0 + 16 + k * (rh * 0.26) + (rnd() - 0.5) * 6;
+            g.beginPath();
+            g.moveTo(0, gy);
+            g.bezierCurveTo(w * 0.33, gy + (rnd() - 0.5) * 10, w * 0.66, gy + (rnd() - 0.5) * 10, w, gy);
+            g.stroke();
+          }
 
-        // Occasional painted knot oval
-        if (rnd() > 0.45) {
-          const kx = 70 + rnd() * (w - 140);
-          const ky = y0 + rh * (0.35 + rnd() * 0.3);
-          g.strokeStyle = "rgba(62, 34, 20, 0.36)";
-          g.lineWidth = 2.2;
-          g.beginPath();
-          g.ellipse(kx, ky, 16, 6, 0, 0, Math.PI * 2);
-          g.stroke();
-          g.beginPath();
-          g.ellipse(kx, ky, 7, 3, 0, 0, Math.PI * 2);
-          g.stroke();
-        }
+          // Occasional painted knot oval
+          if (rnd() > 0.45) {
+            const kx = 70 + rnd() * (w - 140);
+            const ky = y0 + rh * (0.35 + rnd() * 0.3);
+            g.strokeStyle = "rgba(62, 34, 20, 0.36)";
+            g.lineWidth = 2.2;
+            g.beginPath();
+            g.ellipse(kx, ky, 16, 6, 0, 0, Math.PI * 2);
+            g.stroke();
+            g.beginPath();
+            g.ellipse(kx, ky, 7, 3, 0, 0, Math.PI * 2);
+            g.stroke();
+          }
 
-        // Crisp 4px plank seam + staggered vertical butt joint + iron nail dots
-        g.fillStyle = gap;
-        g.fillRect(0, y0, w, 4);
-        const splitX = Math.round(((r * 179 + 110) % (w - 90)) + 45);
-        g.fillRect(splitX, y0, 4, rh);
-        g.fillStyle = "rgba(38, 24, 20, 0.72)";
-        for (const nx of [splitX - 14, splitX + 18]) {
-          g.beginPath();
-          g.arc(nx, y0 + 18, 3.2, 0, Math.PI * 2);
-          g.arc(nx, y0 + rh - 18, 3.2, 0, Math.PI * 2);
-          g.fill();
+          // Crisp 4px plank seam + staggered vertical butt joint + iron nail dots
+          g.fillStyle = gap;
+          g.fillRect(0, y0, w, 4);
+          const splitX = Math.round(((r * 179 + 110) % (w - 90)) + 45);
+          g.fillRect(splitX, y0, 4, rh);
+          g.fillStyle = "rgba(38, 24, 20, 0.72)";
+          for (const nx of [splitX - 14, splitX + 18]) {
+            g.beginPath();
+            g.arc(nx, y0 + 18, 3.2, 0, Math.PI * 2);
+            g.arc(nx, y0 + rh - 18, 3.2, 0, Math.PI * 2);
+            g.fill();
+          }
         }
-      }
-    },
-    { repeat },
+      },
+      { repeat },
+    ),
   );
 }
 
@@ -111,37 +138,39 @@ export function texAshlarStone(
   seed = 44,
   repeat: [number, number] = [3, 3],
 ): THREE.CanvasTexture {
-  return makeCanvasTex(
-    512,
-    512,
-    (g, w, h) => {
-      g.fillStyle = mortar;
-      g.fillRect(0, 0, w, h);
-      let s = seed >>> 0;
-      const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  return cachedStylizedTex(`ashlar|${light}|${mid}|${mortar}|${seed}|${repeat[0]}x${repeat[1]}`, () =>
+    makeCanvasTex(
+      512,
+      512,
+      (g, w, h) => {
+        g.fillStyle = mortar;
+        g.fillRect(0, 0, w, h);
+        let s = seed >>> 0;
+        const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 
-      const rows = 6;
-      const rh = h / rows;
-      for (let r = 0; r < rows; r++) {
-        let x = r % 2 === 0 ? 0 : -48;
-        while (x < w) {
-          const bw = 96 + Math.floor(rnd() * 44);
-          g.fillStyle = rnd() > 0.45 ? light : mid;
-          g.beginPath();
-          g.roundRect(x + 3, r * rh + 3, bw - 6, rh - 6, 5);
-          g.fill();
+        const rows = 6;
+        const rh = h / rows;
+        for (let r = 0; r < rows; r++) {
+          let x = r % 2 === 0 ? 0 : -48;
+          while (x < w) {
+            const bw = 96 + Math.floor(rnd() * 44);
+            g.fillStyle = rnd() > 0.45 ? light : mid;
+            g.beginPath();
+            g.roundRect(x + 3, r * rh + 3, bw - 6, rh - 6, 5);
+            g.fill();
 
-          // Sunlit top highlight strip & soft shaded bottom edge
-          g.fillStyle = "rgba(255, 252, 244, 0.36)";
-          g.fillRect(x + 6, r * rh + 5, bw - 12, 4);
-          g.fillStyle = "rgba(62, 54, 68, 0.16)";
-          g.fillRect(x + 6, (r + 1) * rh - 9, bw - 12, 4);
+            // Sunlit top highlight strip & soft shaded bottom edge
+            g.fillStyle = "rgba(255, 252, 244, 0.36)";
+            g.fillRect(x + 6, r * rh + 5, bw - 12, 4);
+            g.fillStyle = "rgba(62, 54, 68, 0.16)";
+            g.fillRect(x + 6, (r + 1) * rh - 9, bw - 12, 4);
 
-          x += bw;
+            x += bw;
+          }
         }
-      }
-    },
-    { repeat },
+      },
+      { repeat },
+    ),
   );
 }
 
@@ -152,47 +181,49 @@ export function texTerracottaRoof(
   line = "#2c1816",
   repeat: [number, number] = [3, 3],
 ): THREE.CanvasTexture {
-  return makeCanvasTex(
-    512,
-    512,
-    (g, w, h) => {
-      g.fillStyle = base;
-      g.fillRect(0, 0, w, h);
-      const rows = 8;
-      const cols = 8;
-      const rh = h / rows;
-      const cw = w / cols;
+  return cachedStylizedTex(`roof|${base}|${shade}|${line}|${repeat[0]}x${repeat[1]}`, () =>
+    makeCanvasTex(
+      512,
+      512,
+      (g, w, h) => {
+        g.fillStyle = base;
+        g.fillRect(0, 0, w, h);
+        const rows = 8;
+        const cols = 8;
+        const rh = h / rows;
+        const cw = w / cols;
 
-      for (let r = 0; r < rows; r++) {
-        const y0 = r * rh;
-        const xOff = (r % 2) * (cw * 0.5);
-        for (let c = -1; c <= cols; c++) {
-          const x0 = c * cw + xOff;
-          g.fillStyle = (c + r) % 3 === 0 ? shade : base;
-          g.beginPath();
-          g.moveTo(x0, y0);
-          g.lineTo(x0 + cw, y0);
-          g.lineTo(x0 + cw, y0 + rh * 0.72);
-          g.quadraticCurveTo(x0 + cw * 0.5, y0 + rh * 1.08, x0, y0 + rh * 0.72);
-          g.closePath();
-          g.fill();
+        for (let r = 0; r < rows; r++) {
+          const y0 = r * rh;
+          const xOff = (r % 2) * (cw * 0.5);
+          for (let c = -1; c <= cols; c++) {
+            const x0 = c * cw + xOff;
+            g.fillStyle = (c + r) % 3 === 0 ? shade : base;
+            g.beginPath();
+            g.moveTo(x0, y0);
+            g.lineTo(x0 + cw, y0);
+            g.lineTo(x0 + cw, y0 + rh * 0.72);
+            g.quadraticCurveTo(x0 + cw * 0.5, y0 + rh * 1.08, x0, y0 + rh * 0.72);
+            g.closePath();
+            g.fill();
 
-          // Crisp ink tile seam
-          g.strokeStyle = line;
-          g.lineWidth = 3;
-          g.stroke();
+            // Crisp ink tile seam
+            g.strokeStyle = line;
+            g.lineWidth = 3;
+            g.stroke();
 
-          // Subtle sunlit rim on tile crown
-          g.strokeStyle = "rgba(255, 232, 200, 0.28)";
-          g.lineWidth = 2;
-          g.beginPath();
-          g.moveTo(x0 + 6, y0 + 6);
-          g.lineTo(x0 + cw - 6, y0 + 6);
-          g.stroke();
+            // Subtle sunlit rim on tile crown
+            g.strokeStyle = "rgba(255, 232, 200, 0.28)";
+            g.lineWidth = 2;
+            g.beginPath();
+            g.moveTo(x0 + 6, y0 + 6);
+            g.lineTo(x0 + cw - 6, y0 + 6);
+            g.stroke();
+          }
         }
-      }
-    },
-    { repeat },
+      },
+      { repeat },
+    ),
   );
 }
 
@@ -202,53 +233,55 @@ export function texTimberPlaster(
   beam = "#754728",
   ink = "#241720",
 ): THREE.CanvasTexture {
-  return makeCanvasTex(512, 512, (g, w, h) => {
-    g.fillStyle = plaster;
-    g.fillRect(0, 0, w, h);
-    // Subtle sunlit plaster patch warmth
-    const gr = g.createLinearGradient(0, 0, 0, h);
-    gr.addColorStop(0, "rgba(255,252,240,0.22)");
-    gr.addColorStop(1, "rgba(180,152,126,0.22)");
-    g.fillStyle = gr;
-    g.fillRect(0, 0, w, h);
+  return cachedStylizedTex(`timber|${plaster}|${beam}|${ink}`, () =>
+    makeCanvasTex(512, 512, (g, w, h) => {
+      g.fillStyle = plaster;
+      g.fillRect(0, 0, w, h);
+      // Subtle sunlit plaster patch warmth
+      const gr = g.createLinearGradient(0, 0, 0, h);
+      gr.addColorStop(0, "rgba(255,252,240,0.22)");
+      gr.addColorStop(1, "rgba(180,152,126,0.22)");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, w, h);
 
-    // Stone plinth at base
-    g.fillStyle = "#b8ab9a";
-    g.fillRect(0, h - 86, w, 86);
+      // Stone plinth at base
+      g.fillStyle = "#b8ab9a";
+      g.fillRect(0, h - 86, w, 86);
 
-    // Timber beams (posts, sill, header, diagonal braces)
-    const drawBeam = (x: number, y: number, bw: number, bh: number) => {
-      g.fillStyle = beam;
-      g.fillRect(x, y, bw, bh);
+      // Timber beams (posts, sill, header, diagonal braces)
+      const drawBeam = (x: number, y: number, bw: number, bh: number) => {
+        g.fillStyle = beam;
+        g.fillRect(x, y, bw, bh);
+        g.strokeStyle = ink;
+        g.lineWidth = 4;
+        g.strokeRect(x, y, bw, bh);
+      };
+      drawBeam(0, 0, w, 30);
+      drawBeam(0, h - 102, w, 24);
+      drawBeam(0, h * 0.46, w, 24);
+      drawBeam(0, 0, 32, h - 86);
+      drawBeam(w - 32, 0, 32, h - 86);
+      drawBeam(w * 0.5 - 14, 0, 28, h - 86);
+
+      // Diagonal timber cross-braces in lower corners
+      g.strokeStyle = beam;
+      g.lineWidth = 20;
+      g.beginPath();
+      g.moveTo(26, h - 98);
+      g.lineTo(w * 0.28, h * 0.48);
+      g.moveTo(w - 26, h - 98);
+      g.lineTo(w * 0.72, h * 0.48);
+      g.stroke();
       g.strokeStyle = ink;
-      g.lineWidth = 4;
-      g.strokeRect(x, y, bw, bh);
-    };
-    drawBeam(0, 0, w, 30);
-    drawBeam(0, h - 102, w, 24);
-    drawBeam(0, h * 0.46, w, 24);
-    drawBeam(0, 0, 32, h - 86);
-    drawBeam(w - 32, 0, 32, h - 86);
-    drawBeam(w * 0.5 - 14, 0, 28, h - 86);
-
-    // Diagonal timber cross-braces in lower corners
-    g.strokeStyle = beam;
-    g.lineWidth = 20;
-    g.beginPath();
-    g.moveTo(26, h - 98);
-    g.lineTo(w * 0.28, h * 0.48);
-    g.moveTo(w - 26, h - 98);
-    g.lineTo(w * 0.72, h * 0.48);
-    g.stroke();
-    g.strokeStyle = ink;
-    g.lineWidth = 3.5;
-    g.beginPath();
-    g.moveTo(16, h - 98);
-    g.lineTo(w * 0.28 - 10, h * 0.48);
-    g.moveTo(36, h - 98);
-    g.lineTo(w * 0.28 + 10, h * 0.48);
-    g.stroke();
-  });
+      g.lineWidth = 3.5;
+      g.beginPath();
+      g.moveTo(16, h - 98);
+      g.lineTo(w * 0.28 - 10, h * 0.48);
+      g.moveTo(36, h - 98);
+      g.lineTo(w * 0.28 + 10, h * 0.48);
+      g.stroke();
+    }),
+  );
 }
 
 /** Broad-patch lush painted grass (`#71b038`) with crisp V-tufts and sparse wild daisies (`textures.md`, `short13`). */
@@ -259,53 +292,55 @@ export function texPaintedGrass(
   seed = 109,
   repeat: [number, number] = [4, 4],
 ): THREE.CanvasTexture {
-  return makeCanvasTex(
-    512,
-    512,
-    (g, w, h) => {
-      g.fillStyle = base;
-      g.fillRect(0, 0, w, h);
-      let s = seed >>> 0;
-      const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  return cachedStylizedTex(`grass|${base}|${lightPatch}|${darkPatch}|${seed}|${repeat[0]}x${repeat[1]}`, () =>
+    makeCanvasTex(
+      512,
+      512,
+      (g, w, h) => {
+        g.fillStyle = base;
+        g.fillRect(0, 0, w, h);
+        let s = seed >>> 0;
+        const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 
-      // Broad low-frequency sunlit & shaded meadow patches (zero noisy grain)
-      for (let i = 0; i < 24; i++) {
-        g.fillStyle = i % 2 === 0 ? lightPatch : darkPatch;
-        g.globalAlpha = 0.32;
-        g.beginPath();
-        g.ellipse(rnd() * w, rnd() * h, 42 + rnd() * 72, 26 + rnd() * 48, rnd() * Math.PI, 0, Math.PI * 2);
-        g.fill();
-      }
-      g.globalAlpha = 1;
+        // Broad low-frequency sunlit & shaded meadow patches (zero noisy grain)
+        for (let i = 0; i < 24; i++) {
+          g.fillStyle = i % 2 === 0 ? lightPatch : darkPatch;
+          g.globalAlpha = 0.32;
+          g.beginPath();
+          g.ellipse(rnd() * w, rnd() * h, 42 + rnd() * 72, 26 + rnd() * 48, rnd() * Math.PI, 0, Math.PI * 2);
+          g.fill();
+        }
+        g.globalAlpha = 1;
 
-      // Crisp hand-painted V-tufts
-      g.strokeStyle = "#3b6e22";
-      g.lineWidth = 3;
-      g.lineCap = "round";
-      for (let i = 0; i < 64; i++) {
-        const tx = 14 + rnd() * (w - 28);
-        const ty = 18 + rnd() * (h - 24);
-        const sz = 7 + rnd() * 6;
-        g.beginPath();
-        g.moveTo(tx - sz * 0.7, ty - sz);
-        g.lineTo(tx, ty);
-        g.lineTo(tx + sz * 0.7, ty - sz * 0.9);
-        g.moveTo(tx, ty);
-        g.lineTo(tx + (rnd() - 0.5) * 4, ty - sz * 1.15);
-        g.stroke();
-      }
+        // Crisp hand-painted V-tufts
+        g.strokeStyle = "#3b6e22";
+        g.lineWidth = 3;
+        g.lineCap = "round";
+        for (let i = 0; i < 64; i++) {
+          const tx = 14 + rnd() * (w - 28);
+          const ty = 18 + rnd() * (h - 24);
+          const sz = 7 + rnd() * 6;
+          g.beginPath();
+          g.moveTo(tx - sz * 0.7, ty - sz);
+          g.lineTo(tx, ty);
+          g.lineTo(tx + sz * 0.7, ty - sz * 0.9);
+          g.moveTo(tx, ty);
+          g.lineTo(tx + (rnd() - 0.5) * 4, ty - sz * 1.15);
+          g.stroke();
+        }
 
-      // Sparse tiny cream & yellow meadow wildflowers
-      for (let i = 0; i < 16; i++) {
-        const fx = 12 + rnd() * (w - 24);
-        const fy = 12 + rnd() * (h - 24);
-        g.fillStyle = i % 3 === 0 ? "#fde047" : "#fff9e6";
-        g.beginPath();
-        g.arc(fx, fy, 3.6, 0, Math.PI * 2);
-        g.fill();
-      }
-    },
-    { repeat },
+        // Sparse tiny cream & yellow meadow wildflowers
+        for (let i = 0; i < 16; i++) {
+          const fx = 12 + rnd() * (w - 24);
+          const fy = 12 + rnd() * (h - 24);
+          g.fillStyle = i % 3 === 0 ? "#fde047" : "#fff9e6";
+          g.beginPath();
+          g.arc(fx, fy, 3.6, 0, Math.PI * 2);
+          g.fill();
+        }
+      },
+      { repeat },
+    ),
   );
 }
 
@@ -315,6 +350,7 @@ export function texStylizedWater(
   deep = "#1d7cb8",
   repeat: [number, number] = [3, 6],
 ): THREE.CanvasTexture {
+  // Unshared because river & waterfall meshes animate `.offset` independently every frame
   return makeCanvasTex(
     512,
     512,
@@ -343,32 +379,34 @@ export function texStylizedWater(
 
 /** 3-tone painted puffy cloud sprite with bright cream crown and cool lavender underside (`depth.md`, `short04`). */
 export function texPuffyCloud(): THREE.CanvasTexture {
-  return makeCanvasTex(512, 256, (g, w, h) => {
-    g.clearRect(0, 0, w, h);
-    const drawPuffs = (ox: number, oy: number, col: string) => {
-      g.fillStyle = col;
-      const puffs: [number, number, number][] = [
-        [120, 152, 54],
-        [192, 118, 72],
-        [278, 108, 82],
-        [362, 134, 62],
-        [412, 162, 42],
-        [150, 168, 52],
-        [258, 168, 62],
-        [345, 170, 52],
-      ];
-      for (const [x, y, r] of puffs) {
-        g.beginPath();
-        g.arc(x + ox, y + oy, r, 0, Math.PI * 2);
-        g.fill();
-      }
-      g.fillRect(110 + ox, 154 + oy, 304, 52);
-    };
-    // Underside cool lavender shadow -> soft cream mid -> bright sunlit crown
-    drawPuffs(0, 10, "#c8d2ec");
-    drawPuffs(0, 2, "#eef4fc");
-    drawPuffs(0, -6, "#ffffff");
-  });
+  return cachedStylizedTex("puffy_cloud", () =>
+    makeCanvasTex(512, 256, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      const drawPuffs = (ox: number, oy: number, col: string) => {
+        g.fillStyle = col;
+        const puffs: [number, number, number][] = [
+          [120, 152, 54],
+          [192, 118, 72],
+          [278, 108, 82],
+          [362, 134, 62],
+          [412, 162, 42],
+          [150, 168, 52],
+          [258, 168, 62],
+          [345, 170, 52],
+        ];
+        for (const [x, y, r] of puffs) {
+          g.beginPath();
+          g.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+          g.fill();
+        }
+        g.fillRect(110 + ox, 154 + oy, 304, 52);
+      };
+      // Underside cool lavender shadow -> soft cream mid -> bright sunlit crown
+      drawPuffs(0, 10, "#c8d2ec");
+      drawPuffs(0, 2, "#eef4fc");
+      drawPuffs(0, -6, "#ffffff");
+    }),
+  );
 }
 
 // =========================================================================

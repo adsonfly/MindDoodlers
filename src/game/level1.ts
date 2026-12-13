@@ -719,6 +719,7 @@ export function buildLevel1(): Level1SceneRefs {
   const machineGears = [g1, g2, g3];
   chamber.visible = false;
   root.add(chamber);
+  machineLight.visible = false;
   machineLight.intensity = 0;
 
   // ---- 10. Sky Rift, Floating Rocks & 3-Tone Painted Puffy Clouds (NOINK) ----
@@ -845,14 +846,23 @@ export function buildLevel1(): Level1SceneRefs {
     restore.group.children[4].rotation.y = -timeSec * 0.9;
     restore.mat.emissiveIntensity = 1.45 + Math.sin(timeSec * 3.1) * 0.2;
 
-    const gearSpeed = 0.6 + openingAnomaly * 2.8;
-    machineGears[0].rotation.z = timeSec * gearSpeed;
-    machineGears[1].rotation.z = -timeSec * gearSpeed * 1.4;
-    machineGears[2].rotation.z = timeSec * gearSpeed * 0.75;
-    machineCoreMat.emissiveIntensity = 1.8 + Math.sin(timeSec * 4.0) * 0.45 + openingAnomaly * 2.0;
-    machineLight.intensity = 6.0 + openingAnomaly * 8.0;
+    if (chamber.visible) {
+      const gearSpeed = 0.6 + openingAnomaly * 2.8;
+      machineGears[0].rotation.z = timeSec * gearSpeed;
+      machineGears[1].rotation.z = -timeSec * gearSpeed * 1.4;
+      machineGears[2].rotation.z = timeSec * gearSpeed * 0.75;
+      machineCoreMat.emissiveIntensity = 1.8 + Math.sin(timeSec * 4.0) * 0.45 + openingAnomaly * 2.0;
+      machineLight.visible = true;
+      machineLight.intensity = 6.0 + openingAnomaly * 8.0;
+    } else if (machineLight.visible) {
+      machineLight.visible = false;
+      machineLight.intensity = 0;
+    }
 
-    skyCrackMat.opacity = Math.max(0.18, openingAnomaly * 0.92);
+    const targetCrackOpacity = Math.max(0.18, openingAnomaly * 0.92);
+    if (Math.abs(skyCrackMat.opacity - targetCrackOpacity) > 0.001) {
+      skyCrackMat.opacity = targetCrackOpacity;
+    }
     floatingRocks.forEach((fr, idx) => {
       const lift = openingAnomaly * 3.2;
       fr.mesh.position.y = fr.basePos[1] + lift + Math.sin(timeSec * fr.speed + idx) * 0.45;

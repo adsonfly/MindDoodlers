@@ -11,7 +11,7 @@
  */
 import type { GraphicsQuality } from "./style_core";
 
-export type ChapterId = "story" | "level1" | "level2";
+export type ChapterId = "story" | "level1" | "level2" | "level3";
 
 export interface StorageAdapter {
   getItem(key: string): string | null;
@@ -105,6 +105,68 @@ export class SceneLifecycleManager<TKey extends string, TWorld> {
       this.activeKey = null;
       this.disposalCount++;
     }
+  }
+}
+
+/**
+ * Bounded LRU cache for shared procedural textures/materials across levels.
+ * Prevents duplicate canvas rasterization & duplicate WebGL texture uploads while
+ * guaranteeing memory never grows without bound across quality switches or chapters.
+ */
+export class BoundedAssetCache<T> {
+  private readonly entries = new Map<string, T>();
+  private readonly maxEntries: number;
+  private hitCount = 0;
+  private missCount = 0;
+  private evictCount = 0;
+
+  constructor(maxEntries = 24) {
+    this.maxEntries = Math.max(4, maxEntries);
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get stats(): { size: number; hits: number; misses: number; evictions: number } {
+    return {
+      size: this.entries.size,
+      hits: this.hitCount,
+      misses: this.missCount,
+      evictions: this.evictCount,
+    };
+  }
+
+  getOrCreate(key: string, factory: () => T, onEvict?: (value: T) => void): T {
+    const existing = this.entries.get(key);
+    if (existing !== undefined) {
+      // Refresh recency order for LRU eviction
+      this.entries.delete(key);
+      this.entries.set(key, existing);
+      this.hitCount++;
+      return existing;
+    }
+    this.missCount++;
+    const created = factory();
+    this.entries.set(key, created);
+    while (this.entries.size > this.maxEntries) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldestVal = this.entries.get(oldestKey);
+      this.entries.delete(oldestKey);
+      this.evictCount++;
+      if (oldestVal !== undefined && onEvict) onEvict(oldestVal);
+    }
+    return created;
+  }
+
+  clear(onDispose?: (value: T) => void): void {
+    if (onDispose) {
+      for (const value of this.entries.values()) {
+        onDispose(value);
+      }
+    }
+    this.entries.clear();
   }
 }
 
