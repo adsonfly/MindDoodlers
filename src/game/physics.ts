@@ -4,7 +4,10 @@
  * with responsive coyote time (0.12s), jump buffering (0.15s), and AABB collision resolution.
  */
 import * as THREE from "three";
+import { filterNearbyColliders } from "../engine/performanceManager";
 import type { BoxCollider, Checkpoint, InputState, PlayerState } from "./types";
+
+const nearbyColliderScratch: BoxCollider[] = [];
 
 export const PHYS = {
   walkSpeed: 3.5,
@@ -105,12 +108,22 @@ export function stepPlayerPhysics(
   const ySpan = (feetY: number): [number, number] =>
     player.gravDir < 0 ? [feetY, feetY + h] : [feetY - h, feetY];
 
+  // Proximity broadphase: only resolve AABBs near the player (zero per-frame allocations)
+  const nearColliders = filterNearbyColliders(
+    player.pos.x,
+    player.pos.y,
+    player.pos.z,
+    6.5,
+    colliders,
+    nearbyColliderScratch,
+  );
+
   // Resolve X axis
   player.pos.x += player.vel.x * clampedDt;
   {
     const [botY, topY] = ySpan(player.pos.y);
-    for (const c of colliders) {
-      if (c.active === false) continue;
+    for (let i = 0; i < nearColliders.length; i++) {
+      const c = nearColliders[i];
       if (topY <= c.minY + 0.04 || botY >= c.maxY - 0.04) continue;
       if (player.pos.z + r <= c.minZ + 0.01 || player.pos.z - r >= c.maxZ - 0.01) continue;
       if (player.pos.x + r > c.minX && player.pos.x - r < c.maxX) {
@@ -129,8 +142,8 @@ export function stepPlayerPhysics(
   player.pos.z += player.vel.z * clampedDt;
   {
     const [botY, topY] = ySpan(player.pos.y);
-    for (const c of colliders) {
-      if (c.active === false) continue;
+    for (let i = 0; i < nearColliders.length; i++) {
+      const c = nearColliders[i];
       if (topY <= c.minY + 0.04 || botY >= c.maxY - 0.04) continue;
       if (player.pos.x + r <= c.minX + 0.01 || player.pos.x - r >= c.maxX - 0.01) continue;
       if (player.pos.z + r > c.minZ && player.pos.z - r < c.maxZ) {
@@ -151,8 +164,8 @@ export function stepPlayerPhysics(
   const prevFeetY = player.pos.y;
   player.pos.y += player.vel.y * clampedDt;
 
-  for (const c of colliders) {
-    if (c.active === false) continue;
+  for (let i = 0; i < nearColliders.length; i++) {
+    const c = nearColliders[i];
     if (player.pos.x + r * 0.88 <= c.minX || player.pos.x - r * 0.88 >= c.maxX) continue;
     if (player.pos.z + r * 0.88 <= c.minZ || player.pos.z - r * 0.88 >= c.maxZ) continue;
 

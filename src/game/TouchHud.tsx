@@ -10,6 +10,7 @@
  *  - Level 2 Complete Overlay (Mastery Metrics & Level 3 — The Sleeping Giant unlock)
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { getPresetDisplayName } from "../engine/performanceManager";
 import type { GraphicsQuality } from "../engine/style_core";
 import { sound } from "./audio";
 import type { Level2State } from "./level2/types";
@@ -1099,12 +1100,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               </button>
             )}
             <button onClick={onCycleGraphicsQuality} style={menuBtnStyle}>
-              Graphics:{" "}
-              {graphicsQuality === "low"
-                ? "Low (Ultra Fast)"
-                : graphicsQuality === "medium"
-                  ? "Medium (Smooth)"
-                  : "High (Ink & Bloom)"}
+              Graphics: {getPresetDisplayName(graphicsQuality)}
             </button>
             <button onClick={onToggleFps} style={menuBtnStyle}>
               Frame Cap: {fpsCap} FPS

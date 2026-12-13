@@ -3,6 +3,7 @@
  * Connects Level 1 and Level 2 — The Underground Pursuit with unified state & URL test hooks.
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { loadFpsCap, saveFpsCap } from "../engine/performanceManager";
 import type { GraphicsQuality } from "../engine/style_core";
 import { initializeAdMob } from "./admob";
 import { AdMobReviveModal } from "./AdMobReviveModal";
@@ -68,7 +69,7 @@ export const App: React.FC = () => {
           : "title",
   );
   const [paused, setPaused] = useState(false);
-  const [fpsCap, setFpsCap] = useState<30 | 60>(60);
+  const [fpsCap, setFpsCap] = useState<30 | 60>(() => loadFpsCap(isMobile));
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() => {
     const qParam = qs.get("quality");
     if (qParam === "low" || qParam === "medium" || qParam === "high") return qParam;
@@ -89,7 +90,10 @@ export const App: React.FC = () => {
   const [declineAdRestartSignal, setDeclineAdRestartSignal] = useState(0);
 
   useEffect(() => {
-    void initializeAdMob();
+    const timer = window.setTimeout(() => {
+      void initializeAdMob();
+    }, 1500);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const touchInputRef = useRef<InputState>({
@@ -217,7 +221,13 @@ export const App: React.FC = () => {
         onSkipCutscene={() => setSkipCutsceneSignal((s) => s + 1)}
         onRespawn={() => setRespawnSignal((s) => s + 1)}
         onTogglePause={() => setPaused((p) => !p)}
-        onToggleFps={() => setFpsCap((c) => (c === 60 ? 30 : 60))}
+        onToggleFps={() =>
+          setFpsCap((c) => {
+            const next: 30 | 60 = c === 60 ? 30 : 60;
+            saveFpsCap(next);
+            return next;
+          })
+        }
         onCycleGraphicsQuality={() =>
           setGraphicsQuality((cur) => {
             const next: GraphicsQuality = cur === "low" ? "medium" : cur === "medium" ? "high" : "low";

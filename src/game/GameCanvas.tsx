@@ -5,6 +5,7 @@ import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { applyGraphicsProfileToKit } from "../engine/pbr_kit";
+import { PerfAuditTracker } from "../engine/performanceManager";
 import { StylePostPipeline } from "../engine/post_pipeline";
 import {
   STYLE_PRESETS,
@@ -242,6 +243,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     applyGraphicsProfileToActors(initialProfile);
     let basePixelRatio = initialProfile.pixelRatio;
     const thermalGov = new ThermalResolutionGovernor({ targetFps: fpsCapRef.current });
+    const perfAudit = new PerfAuditTracker(180);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isMobile && !isSoftwareGl && initialProfile.quality === "high",
@@ -270,9 +272,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     (window as unknown as Record<string, unknown>).__renderStats = () => ({
       calls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
       pixelRatio: renderer.getPixelRatio(),
     });
+    (window as unknown as Record<string, unknown>).__perfAudit = () => {
+      const l2Metrics = level2Ctrl ? level2Ctrl.getPerfMetrics() : null;
+      return perfAudit.snapshot({
+        targetFps: fpsCapRef.current,
+        quality: graphicsQualityRef.current,
+        pixelRatio: renderer.getPixelRatio(),
+        calls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures,
+        mountedObstacles: l2Metrics?.mountedObstacles ?? 0,
+      });
+    };
 
     const postPipeline = new StylePostPipeline(
       renderer,
@@ -1066,6 +1082,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           });
           frozenRendered = isFrozen;
         }
+        const l2Perf = l2.getPerfMetrics();
+        perfAudit.recordLocation("level2", l2Perf.activeZone);
+        if (!isFrozen) {
+          perfAudit.recordFrame(rawDtMs);
+        }
         if (!isSoftwareGl && !isFrozen) {
           thermalGov.setTargetFps(fpsCapRef.current);
           const nextRes = thermalGov.sampleFrame(rawDtMs);
@@ -1461,6 +1482,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (!isFrozenL1 || !frozenRendered) {
         postPipeline.render(scene, camera, { preset: activePreset, focusDist, dofScale });
         frozenRendered = isFrozenL1;
+      }
+      perfAudit.recordLocation(
+        curPhase === "title" ? "title" : curPhase === "opening" && openingT < 66 ? "story" : "level1",
+        curPhase === "title" ? "title" : curPhase === "opening" ? "opening_story" : "forest",
+      );
+      if (!isFrozenL1) {
+        perfAudit.recordFrame(rawDtMs);
       }
       if (!isSoftwareGl && !isFrozenL1) {
         thermalGov.setTargetFps(fpsCapRef.current);

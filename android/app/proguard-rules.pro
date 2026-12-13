@@ -1,21 +1,39 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# ProGuard / R8 keep rules for MindDoodlers: The Broken World (Capacitor 9 + AdMob Next-Gen SDK)
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-keepattributes Signature,*Annotation*,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# App entry activity
+-keep class com.minddoodlers.brokenworld.MainActivity { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Capacitor core bridge, annotations, WebView JS interface & plugins
+-keep class com.getcapacitor.** { *; }
+-keep @interface com.getcapacitor.** { *; }
+-keep public class * extends com.getcapacitor.Plugin { *; }
+-keep @com.getcapacitor.annotation.CapacitorPlugin public class * { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# @capacitor-community/admob plugin & WebView Native UI Engine (called during AdMob.load() on startup)
+-keep class com.getcapacitor.community.admob.** { *; }
+-keep class io.github.webview_native_ui.** { *; }
+
+# Google Mobile Ads Next-Gen SDK, Play Services Ads, UMP Consent & Mediation
+-keep class com.google.android.libraries.ads.mobile.sdk.** { *; }
+-keep class com.google.android.gms.ads.** { *; }
+-keep public class com.google.android.gms.ads.internal.** { *; }
+-keep class com.google.android.ump.** { *; }
+-keep class com.google.ads.** { *; }
+
+# Jetpack Startup, WorkManager & Room reflection classes used by Mobile Ads initialization providers
+-keep class androidx.startup.** { *; }
+-keep class * implements androidx.startup.Initializer { *; }
+-keep class androidx.work.impl.WorkDatabase_Impl { <init>(); }
+-keep class * extends androidx.work.Worker { *; }
+-keep class * extends androidx.work.ListenableWorker { *; }
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+
+-dontwarn com.google.android.libraries.ads.mobile.sdk.**
+-dontwarn com.google.android.gms.ads.**
+-dontwarn io.github.webview_native_ui.**
+-dontwarn sun.misc.**

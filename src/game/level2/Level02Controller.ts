@@ -9,6 +9,7 @@
  *   ELEVATOR_ESCAPE -> LEVEL2_COMPLETE (unlocks Level 3 — The Sleeping Giant)
  */
 import * as THREE from "three";
+import { computeActiveObstacleRange } from "../../engine/performanceManager";
 import {
   STYLE_PRESETS,
   STYLE_UNIFORMS,
@@ -1493,7 +1494,9 @@ export class Level02Controller {
         pulseActive: this.pulseShield.activeSec > 0,
       };
 
-      for (const obs of LEVEL2_OBSTACLES) {
+      const obsRange = computeActiveObstacleRange(LEVEL2_OBSTACLES, this.slideDist, 5, 48);
+      for (let oi = obsRange.start; oi < obsRange.end; oi++) {
+        const obs = LEVEL2_OBSTACLES[oi];
         const ahead = obs.distance - this.slideDist;
         if (!this.shatteredObsIds.has(obs.id) && ahead > 0 && ahead < obs.warningSeconds * this.slideSpeed) {
           if (obs.type === "crystal_barrier") {
@@ -2204,6 +2207,19 @@ export class Level02Controller {
     }
     this.camPos.lerp(this.desiredCamPos, Math.min(1, 5.2 * dt));
     this.camLook.lerp(this.desiredCamLook, Math.min(1, 7.5 * dt));
+  }
+
+  getPerfMetrics(): { activeZone: string; mountedObstacles: number } {
+    if (this._tunnel?.root.visible) {
+      return {
+        activeZone: `tunnel_zone_${getZoneForDistance(this.slideDist)}`,
+        mountedObstacles: this._tunnel.getActiveObstacleCount(),
+      };
+    }
+    if (this._bunker?.root.visible) {
+      return { activeZone: "bunker", mountedObstacles: 0 };
+    }
+    return { activeZone: "town", mountedObstacles: 0 };
   }
 
   dispose(): void {

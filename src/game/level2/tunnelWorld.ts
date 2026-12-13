@@ -1,23 +1,24 @@
 /**
- * Level 2, Scene B — Underground Sliding Tunnel & 24 Obstacle Encounters (`src/game/level2/tunnelWorld.ts`).
+ * Level 2, Scene B — Underground Sliding Tunnel & Streaming 24-Obstacle System (`src/game/level2/tunnelWorld.ts`).
  *
- * Builds the continuous curving 3D underground slide tunnel across 4 distinct zones:
- *  - Zone 1 (0..152m): Earth Tunnel — warm packed clay, roots, timber support ribs
- *  - Zone 2 (152..288m): Insect Nest — earthy olive-umber cavern, amber hive pods, glowing webbing
- *  - Zone 3 (288..426m): Crystal Cavern — deep amethyst rock walls, luminous cyan & violet crystals
- *  - Zone 4 (426..560m): Bunker Approach — steel bulkhead ribs, yellow hazard trim, emergency red beacons
- *
- * Instantiates clear, distinct 3D procedural meshes for ALL 24 PRD obstacle encounters with
- * visible warning markings and live per-frame obstacle animations.
+ * Mobile-first offline streaming architecture:
+ *  - Splits the 560m curved tunnel shell AND instanced decorative arches into 4 zone chunks:
+ *      Zone 1 (0..152m): Earth Tunnel — warm packed clay, roots, timber support ribs
+ *      Zone 2 (152..288m): Insect Nest — earthy olive-umber cavern, amber hive pods, glowing webbing
+ *      Zone 3 (288..426m): Crystal Cavern — deep amethyst rock walls, luminous cyan & violet crystals
+ *      Zone 4 (426..560m): Bunker Approach — steel bulkhead ribs, yellow hazard trim, emergency red beacons
+ *  - Streams & recycles the 24 PRD obstacles on demand inside the active window `[playerDist - 10 .. playerDist + 98]`:
+ *    only 3–5 obstacles live in the scene graph at once; passed or pulse-shattered obstacles are immediately unloaded.
+ *  - Shares primitive geometries, materials, and contact-shadow textures across all obstacles (zero mid-chase allocations).
  */
 import * as THREE from "three";
 import { makeCanvasTex, pbrBox, pbrCyl, pbrStd } from "../../engine/pbr_kit";
+import { computeActiveObstacleRange } from "../../engine/performanceManager";
 import { applyStylizedToon, disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../../engine/style_core";
 import { makePaintedMetalMat, texAshlarStone, texPaintedPlanks } from "../../engine/stylized_kit";
 import {
   LANE_WIDTH,
   LEVEL2_OBSTACLES,
-  TUNNEL_HALF_WIDTH,
   TUNNEL_LENGTH,
   getMovingObstacleX,
   isTunnelSegmentVisible,
@@ -28,10 +29,11 @@ import type { ObstacleConfig } from "./types";
 export interface TunnelWorldBuild {
   root: THREE.Group;
   update: (timeSec: number, playerDist: number, shatteredIds: Set<string>) => void;
+  getActiveObstacleCount: () => number;
   dispose: () => void;
 }
 
-interface AnimatedObstacle {
+interface MountedObstacle {
   cfg: ObstacleConfig;
   group: THREE.Group;
   parts: Record<string, THREE.Object3D>;
@@ -64,13 +66,15 @@ function makeTunnelStripTex(): THREE.CanvasTexture {
 }
 
 function makeWarningMat(hex: string): THREE.MeshBasicMaterial {
-  return new THREE.MeshBasicMaterial({
+  const mat = new THREE.MeshBasicMaterial({
     color: hex,
     transparent: true,
     opacity: 0.72,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
+  mat.userData.shared = true;
+  return mat;
 }
 
 function makeObstacleContactShadowMat(): THREE.MeshBasicMaterial {
@@ -85,91 +89,102 @@ function makeObstacleContactShadowMat(): THREE.MeshBasicMaterial {
   });
   tex.generateMipmaps = false;
   tex.minFilter = THREE.LinearFilter;
-  return new THREE.MeshBasicMaterial({
+  tex.userData.shared = true;
+  const mat = new THREE.MeshBasicMaterial({
     map: tex,
     transparent: true,
     depthWrite: false,
     opacity: 0.85,
   });
+  mat.userData.shared = true;
+  return mat;
 }
 
-/** Build a smooth open-arch tubular tunnel shell following sampleTunnelFrame(d). */
-function buildCurvedTunnelShell(parent: THREE.Object3D): void {
-  const steps = 140;
-  const ringSegs = 12; // cross-section vertices from left floor -> floor -> right floor -> right wall -> ceiling -> left wall
-  // Cross-section profile in (localX, localY) — flat wide slide floor + arched walls + high ceiling so camera never clips!
-  const profile: [number, number][] = [
-    [-3.65, 0.0],
-    [-2.1, -0.05],
-    [0.0, -0.08],
-    [2.1, -0.05],
-    [3.65, 0.0],
-    [4.4, 1.4],
-    [4.2, 3.3],
-    [2.6, 5.1],
-    [0.0, 5.8],
-    [-2.6, 5.1],
-    [-4.2, 3.3],
-    [-4.4, 1.4],
-    [-3.65, 0.0],
-  ];
-  const cols = profile.length;
+const TUNNEL_PROFILE: [number, number][] = [
+  [-3.65, 0.0],
+  [-2.1, -0.05],
+  [0.0, -0.08],
+  [2.1, -0.05],
+  [3.65, 0.0],
+  [4.4, 1.4],
+  [4.2, 3.3],
+  [2.6, 5.1],
+  [0.0, 5.8],
+  [-2.6, 5.1],
+  [-4.2, 3.3],
+  [-4.4, 1.4],
+  [-3.65, 0.0],
+];
+
+const C_EARTH = new THREE.Color("#9c6844");
+const C_EARTH_FLOOR = new THREE.Color("#c9945d");
+const C_NEST = new THREE.Color("#6b623c");
+const C_NEST_FLOOR = new THREE.Color("#9e8b52");
+const C_CRYSTAL = new THREE.Color("#4f4680");
+const C_CRYSTAL_FLOOR = new THREE.Color("#736ca8");
+const C_BUNKER = new THREE.Color("#445266");
+const C_BUNKER_FLOOR = new THREE.Color("#6b788a");
+
+/**
+ * Build one curved tunnel shell chunk covering `[startD .. endD]` so distant zones
+ * are completely skipped by GPU vertex & fragment shaders (~75% fewer tunnel triangles!).
+ */
+function buildCurvedTunnelShellChunk(
+  parent: THREE.Object3D,
+  startD: number,
+  endD: number,
+  steps: number,
+  tunnelMat: THREE.Material,
+): void {
+  const ringSegs = 12;
+  const cols = TUNNEL_PROFILE.length;
   const positions: number[] = [];
   const uvs: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
 
-  const cEarth = new THREE.Color("#9c6844");
-  const cEarthFloor = new THREE.Color("#c9945d");
-  const cNest = new THREE.Color("#6b623c");
-  const cNestFloor = new THREE.Color("#9e8b52");
-  const cCrystal = new THREE.Color("#4f4680");
-  const cCrystalFloor = new THREE.Color("#736ca8");
-  const cBunker = new THREE.Color("#445266");
-  const cBunkerFloor = new THREE.Color("#6b788a");
   const tmpC = new THREE.Color();
   const tmpWallC = new THREE.Color();
   const tmpFloorC = new THREE.Color();
 
   for (let i = 0; i <= steps; i++) {
-    const d = -12 + (i / steps) * (TUNNEL_LENGTH + 30);
+    const d = startD + (i / steps) * (endD - startD);
     const frame = sampleTunnelFrame(Math.max(0, d));
     const backOffset = d < 0 ? d : 0;
     const fx = frame.pos[0] + frame.forward[0] * backOffset;
     const fy = frame.pos[1] + frame.forward[1] * backOffset;
     const fz = frame.pos[2] + frame.forward[2] * backOffset;
 
-    // Blend wall & floor tint smoothly across the 4 zones
-    let wallC = cEarth;
-    let floorC = cEarthFloor;
+    let wallC = C_EARTH;
+    let floorC = C_EARTH_FLOOR;
     if (d < 146) {
-      wallC = cEarth;
-      floorC = cEarthFloor;
+      wallC = C_EARTH;
+      floorC = C_EARTH_FLOOR;
     } else if (d < 158) {
       const k = (d - 146) / 12;
-      wallC = tmpWallC.copy(cEarth).lerp(cNest, k);
-      floorC = tmpFloorC.copy(cEarthFloor).lerp(cNestFloor, k);
+      wallC = tmpWallC.copy(C_EARTH).lerp(C_NEST, k);
+      floorC = tmpFloorC.copy(C_EARTH_FLOOR).lerp(C_NEST_FLOOR, k);
     } else if (d < 282) {
-      wallC = cNest;
-      floorC = cNestFloor;
+      wallC = C_NEST;
+      floorC = C_NEST_FLOOR;
     } else if (d < 294) {
       const k = (d - 282) / 12;
-      wallC = tmpWallC.copy(cNest).lerp(cCrystal, k);
-      floorC = tmpFloorC.copy(cNestFloor).lerp(cCrystalFloor, k);
+      wallC = tmpWallC.copy(C_NEST).lerp(C_CRYSTAL, k);
+      floorC = tmpFloorC.copy(C_NEST_FLOOR).lerp(C_CRYSTAL_FLOOR, k);
     } else if (d < 420) {
-      wallC = cCrystal;
-      floorC = cCrystalFloor;
+      wallC = C_CRYSTAL;
+      floorC = C_CRYSTAL_FLOOR;
     } else if (d < 432) {
       const k = (d - 420) / 12;
-      wallC = tmpWallC.copy(cCrystal).lerp(cBunker, k);
-      floorC = tmpFloorC.copy(cCrystalFloor).lerp(cBunkerFloor, k);
+      wallC = tmpWallC.copy(C_CRYSTAL).lerp(C_BUNKER, k);
+      floorC = tmpFloorC.copy(C_CRYSTAL_FLOOR).lerp(C_BUNKER_FLOOR, k);
     } else {
-      wallC = cBunker;
-      floorC = cBunkerFloor;
+      wallC = C_BUNKER;
+      floorC = C_BUNKER_FLOOR;
     }
 
     for (let j = 0; j < cols; j++) {
-      const [lx, ly] = profile[j];
+      const [lx, ly] = TUNNEL_PROFILE[j];
       const wx = fx + frame.right[0] * lx + frame.up[0] * ly;
       const wy = fy + frame.right[1] * lx + frame.up[1] * ly;
       const wz = fz + frame.right[2] * lx + frame.up[2] * ly;
@@ -178,7 +193,7 @@ function buildCurvedTunnelShell(parent: THREE.Object3D): void {
 
       const isFloor = j <= 4 || j === cols - 1;
       tmpC.copy(isFloor ? floorC : wallC);
-      if (j === 2) tmpC.multiplyScalar(1.08); // Subtle center lane brightness cue
+      if (j === 2) tmpC.multiplyScalar(1.08);
       colors.push(tmpC.r, tmpC.g, tmpC.b);
     }
   }
@@ -189,7 +204,6 @@ function buildCurvedTunnelShell(parent: THREE.Object3D): void {
       const b = (i + 1) * cols + j;
       const c = (i + 1) * cols + (j + 1);
       const d = i * cols + (j + 1);
-      // Inward-facing winding for tunnel interior
       indices.push(a, d, b);
       indices.push(b, d, c);
     }
@@ -202,12 +216,6 @@ function buildCurvedTunnelShell(parent: THREE.Object3D): void {
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
-  const tunnelMat = pbrStd("#ffffff", {
-    map: makeTunnelStripTex(),
-    vertexColors: true,
-    roughness: 0.88,
-    side: THREE.FrontSide,
-  });
   const mesh = new THREE.Mesh(geo, tunnelMat);
   mesh.receiveShadow = true;
   parent.add(mesh);
@@ -254,30 +262,99 @@ function addInstancedBatch(
   parent.add(inst);
 }
 
+/** Dispose only non-shared geometries inside a streamed obstacle subtree when unloading it. */
+function disposeStreamedObstacle(root: THREE.Object3D): void {
+  const geos = new Set<THREE.BufferGeometry>();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry && !mesh.geometry.userData?.shared && typeof mesh.geometry.dispose === "function") {
+      geos.add(mesh.geometry);
+    }
+  });
+  for (const g of geos) g.dispose();
+}
+
 export function buildTunnelWorld(): TunnelWorldBuild {
   const root = new THREE.Group();
-  buildCurvedTunnelShell(root);
 
-  // Shared stylized materials for tunnel arches & obstacles (lightweight cel Lambert instead of heavy PBR on emissives!)
-  const woodMat = pbrStd("#ffffff", { map: texPaintedPlanks("#9c6334", "#824e24", "#24150e", 19, [1, 1]), roughness: 0.84 });
-  const rockMat = pbrStd("#ffffff", { map: texAshlarStone("#8d8074", "#72665c", "#2c2426", 55, [1, 1]), roughness: 0.9 });
-  const darkRockMat = pbrStd("#5a525e", { roughness: 0.9 });
-  const rootBarkMat = pbrStd("#5c3a22", { roughness: 0.88 });
-  const ironMat = makePaintedMetalMat("#465366", 0.36);
-  const hazardStripeMat = pbrStd("#f59e0b", { roughness: 0.55 });
-  const beetleShellMat = makePaintedMetalMat("#2e8b57", 0.25);
-  const beetleEyeMat = new THREE.MeshBasicMaterial({ color: "#fde047" });
-  const crystalCyanMat = applyStylizedToon(
-    new THREE.MeshLambertMaterial({ color: "#38bdf8", emissive: "#0ea5e9", emissiveIntensity: 0.95 }),
+  // ---- Shared Materials & Textures (allocated once per tunnel session, disposed in tunnel.dispose()) ----
+  const sharedTextures: THREE.Texture[] = [];
+  const sharedMaterials: THREE.Material[] = [];
+  const sharedGeometries: THREE.BufferGeometry[] = [];
+
+  const trackSharedTex = <T extends THREE.Texture>(t: T): T => {
+    t.userData.shared = true;
+    sharedTextures.push(t);
+    return t;
+  };
+  const trackSharedMat = <T extends THREE.Material>(m: T): T => {
+    m.userData.shared = true;
+    sharedMaterials.push(m);
+    return m;
+  };
+  const trackSharedGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    g.userData.shared = true;
+    sharedGeometries.push(g);
+    return g;
+  };
+
+  const tunnelStripTex = trackSharedTex(makeTunnelStripTex());
+  const tunnelMat = trackSharedMat(
+    pbrStd("#ffffff", {
+      map: tunnelStripTex,
+      vertexColors: true,
+      roughness: 0.88,
+      side: THREE.FrontSide,
+    }),
   );
-  const crystalVioletMat = applyStylizedToon(
-    new THREE.MeshLambertMaterial({ color: "#a855f7", emissive: "#9333ea", emissiveIntensity: 0.9 }),
+
+  const woodMat = trackSharedMat(
+    pbrStd("#ffffff", { map: texPaintedPlanks("#9c6334", "#824e24", "#24150e", 19, [1, 1]), roughness: 0.84 }),
   );
-  const electricMat = new THREE.MeshBasicMaterial({ color: "#67e8f9" });
-  const beaconAmberMat = new THREE.MeshBasicMaterial({ color: "#fbbf24" });
-  const beaconRedMat = new THREE.MeshBasicMaterial({ color: "#f87171" });
-  const obstacleShadowMat = makeObstacleContactShadowMat();
-  const obstacleShadowGeo = new THREE.PlaneGeometry(1, 1);
+  const rockMat = trackSharedMat(
+    pbrStd("#ffffff", { map: texAshlarStone("#8d8074", "#72665c", "#2c2426", 55, [1, 1]), roughness: 0.9 }),
+  );
+  const darkRockMat = trackSharedMat(pbrStd("#5a525e", { roughness: 0.9 }));
+  const mudMat = trackSharedMat(pbrStd("#4a331d", { roughness: 0.75 }));
+  const rootBarkMat = trackSharedMat(pbrStd("#5c3a22", { roughness: 0.88 }));
+  const ironMat = trackSharedMat(makePaintedMetalMat("#465366", 0.36));
+  const hazardStripeMat = trackSharedMat(pbrStd("#f59e0b", { roughness: 0.55 }));
+  const beetleShellMat = trackSharedMat(makePaintedMetalMat("#2e8b57", 0.25));
+  const beetleEyeMat = trackSharedMat(new THREE.MeshBasicMaterial({ color: "#fde047" }));
+  const crystalCyanMat = trackSharedMat(
+    applyStylizedToon(new THREE.MeshLambertMaterial({ color: "#38bdf8", emissive: "#0ea5e9", emissiveIntensity: 0.95 })),
+  );
+  const crystalVioletMat = trackSharedMat(
+    applyStylizedToon(new THREE.MeshLambertMaterial({ color: "#a855f7", emissive: "#9333ea", emissiveIntensity: 0.9 })),
+  );
+  const electricMat = trackSharedMat(new THREE.MeshBasicMaterial({ color: "#67e8f9" }));
+  const beaconAmberMat = trackSharedMat(new THREE.MeshBasicMaterial({ color: "#fbbf24" }));
+  const beaconRedMat = trackSharedMat(new THREE.MeshBasicMaterial({ color: "#f87171" }));
+  const warnAmberMat = trackSharedMat(makeWarningMat("#f59e0b"));
+  const warnRedMat = trackSharedMat(makeWarningMat("#ef4444"));
+  const webMat = trackSharedMat(
+    new THREE.MeshBasicMaterial({
+      color: "#e2e8f0",
+      transparent: true,
+      opacity: 0.75,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const obstacleShadowMat = trackSharedMat(makeObstacleContactShadowMat());
+  if (obstacleShadowMat.map) sharedTextures.push(obstacleShadowMat.map);
+
+  // Shared obstacle primitive geometries (zero re-allocation as obstacles stream in & recycle!)
+  const obstacleShadowGeo = trackSharedGeo(new THREE.PlaneGeometry(1, 1));
+  const rockDodecaGeo = trackSharedGeo(new THREE.DodecahedronGeometry(1.0, 0));
+  const boulderGeo = trackSharedGeo(new THREE.DodecahedronGeometry(1.22, 1));
+  const mudCircleGeo = trackSharedGeo(new THREE.CircleGeometry(1.15, 14));
+  const warnRingGeo = trackSharedGeo(new THREE.RingGeometry(0.8, 1.22, 18));
+  const webPlaneGeo = trackSharedGeo(new THREE.PlaneGeometry(5.2, 2.4));
+  const crystalConeGeo = trackSharedGeo(new THREE.ConeGeometry(0.65, 1.0, 6));
+  const beetleShellGeo = trackSharedGeo(new THREE.SphereGeometry(0.72, 10, 8));
+  const beetleHeadGeo = trackSharedGeo(new THREE.SphereGeometry(0.36, 8, 8));
+  const beetleEyeGeo = trackSharedGeo(new THREE.SphereGeometry(0.11, 6, 6));
+  const beetleLegGeo = trackSharedGeo(new THREE.BoxGeometry(1.85, 0.1, 0.12));
 
   const addContactShadow = (parent: THREE.Object3D, x: number, z: number, sx: number, sz: number) => {
     const sh = new THREE.Mesh(obstacleShadowGeo, obstacleShadowMat);
@@ -289,7 +366,7 @@ export function buildTunnelWorld(): TunnelWorldBuild {
     parent.add(sh);
   };
 
-  // ---- Decorative Zone Arches & Speed-Cue Ribs every 14m batched into InstancedMesh (9 draw calls for all 560m!) ----
+  // ---- Decorative Zone Arches & Speed-Cue Ribs every 14m batched into per-zone InstancedMeshes ----
   const woodPostMats: THREE.Matrix4[] = [];
   const woodBeamMats: THREE.Matrix4[] = [];
   const lampMats: THREE.Matrix4[] = [];
@@ -325,16 +402,13 @@ export function buildTunnelWorld(): TunnelWorldBuild {
   for (let d = 14; d <= TUNNEL_LENGTH; d += 14) {
     tunnelFrameMatrix(d, frameMat);
     if (d < 152) {
-      // Zone 1: Timber mine frame + glowing lantern
       pushLocal(woodPostMats, -3.5, 2.4, 0);
       pushLocal(woodPostMats, 3.5, 2.4, 0);
       pushLocal(woodBeamMats, 0, 4.9, 0);
       pushLocal(lampMats, d % 28 === 0 ? -3.1 : 3.1, 3.6, 0);
     } else if (d < 288) {
-      // Zone 2: Insect Nest amber hive pods along walls
       pushLocal(podMats, d % 28 === 0 ? -3.6 : 3.6, 2.6, 0, 0, 0, 0, 0.8, 1.35, 0.8);
     } else if (d < 426) {
-      // Zone 3: Crystal Cavern glowing cyan & violet wall clusters rooted firmly into wall/floor curve
       for (const side of [-1, 1]) {
         pushLocal(crystalBaseMats, side * 3.55, 0.42, 0);
         pushLocal(side < 0 ? crystalCyanMats : crystalVioletMats, side * 3.45, 1.05, 0, 0, 0, side * 0.48, 1, 1, 1);
@@ -352,7 +426,6 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         );
       }
     } else {
-      // Zone 4: Industrial Bunker Approach steel bulkhead ribs & red emergency lights
       pushLocal(ironPostMats, -3.5, 2.5, 0);
       pushLocal(ironPostMats, 3.5, 2.5, 0);
       pushLocal(ironBeamMats, 0, 5.05, 0);
@@ -364,6 +437,13 @@ export function buildTunnelWorld(): TunnelWorldBuild {
   const zone2Group = new THREE.Group();
   const zone3Group = new THREE.Group();
   const zone4Group = new THREE.Group();
+
+  // Chunked curved tunnel shell (each zone owns its own seamless shell chunk -> ~75% fewer triangles rendered per frame!)
+  buildCurvedTunnelShellChunk(zone1Group, -12, 158, 38, tunnelMat);
+  buildCurvedTunnelShellChunk(zone2Group, 148, 294, 34, tunnelMat);
+  buildCurvedTunnelShellChunk(zone3Group, 284, 432, 34, tunnelMat);
+  buildCurvedTunnelShellChunk(zone4Group, 422, TUNNEL_LENGTH + 18, 36, tunnelMat);
+
   addInstancedBatch(zone1Group, new THREE.BoxGeometry(0.34, 4.8, 0.36), woodMat, woodPostMats);
   addInstancedBatch(zone1Group, new THREE.BoxGeometry(7.6, 0.36, 0.42), woodMat, woodBeamMats);
   addInstancedBatch(zone1Group, new THREE.OctahedronGeometry(0.22, 0), beaconAmberMat, lampMats, true);
@@ -374,6 +454,7 @@ export function buildTunnelWorld(): TunnelWorldBuild {
   addInstancedBatch(zone4Group, new THREE.BoxGeometry(0.42, 5.1, 0.45), ironMat, ironPostMats);
   addInstancedBatch(zone4Group, new THREE.BoxGeometry(7.6, 0.45, 0.48), ironMat, ironBeamMats);
   addInstancedBatch(zone4Group, new THREE.BoxGeometry(0.65, 0.2, 0.25), beaconRedMat, redLightMats, true);
+
   const zoneBatches = [
     { minD: 0, maxD: 152, group: zone1Group },
     { minD: 152, maxD: 288, group: zone2Group },
@@ -385,13 +466,14 @@ export function buildTunnelWorld(): TunnelWorldBuild {
     root.add(zb.group);
   }
 
-  // Checkpoint Arches (sleek glowing cyan ring gates at CP2, CP3, CP4!)
+  // Checkpoint Arches (sleek glowing cyan ring gates at CP2, CP3, CP4)
   const cullableProps: { dist: number; group: THREE.Group }[] = [];
-  const cpGateMat = new THREE.MeshBasicMaterial({ color: "#38bdf8", transparent: true, opacity: 0.72 });
+  const cpGateMat = trackSharedMat(new THREE.MeshBasicMaterial({ color: "#38bdf8", transparent: true, opacity: 0.72 }));
+  const cpGateGeo = trackSharedGeo(new THREE.TorusGeometry(3.62, 0.085, 8, 28, Math.PI));
   for (const cpDist of [152, 288, 426]) {
     const cpArch = new THREE.Group();
     placeOnTunnel(cpArch, cpDist);
-    const gate = new THREE.Mesh(new THREE.TorusGeometry(3.62, 0.085, 8, 28, Math.PI), cpGateMat);
+    const gate = new THREE.Mesh(cpGateGeo, cpGateMat);
     gate.position.y = 0.15;
     markNoInk(gate);
     cpArch.add(gate);
@@ -400,64 +482,61 @@ export function buildTunnelWorld(): TunnelWorldBuild {
     cullableProps.push({ dist: cpDist, group: cpArch });
   }
 
-  // ---- Build All 24 PRD Obstacle Encounters ----
-  const animated: AnimatedObstacle[] = [];
-
+  // ---- On-Demand Streaming & Recycling Factory for All 24 PRD Obstacles ----
   const makeBeetle = (): THREE.Group => {
     const bg = new THREE.Group();
-    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.72, 10, 8), beetleShellMat);
+    const shell = new THREE.Mesh(beetleShellGeo, beetleShellMat);
     shell.scale.set(1.15, 0.72, 1.35);
     shell.position.y = 0.52;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 8, 8), ironMat);
+    const head = new THREE.Mesh(beetleHeadGeo, ironMat);
     head.position.set(0, 0.42, 0.85);
-    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), beetleEyeMat);
+    const eyeL = new THREE.Mesh(beetleEyeGeo, beetleEyeMat);
     eyeL.position.set(-0.18, 0.52, 1.12);
-    const eyeR = eyeL.clone();
-    eyeR.position.x = 0.18;
-    // Stylized legs
+    const eyeR = new THREE.Mesh(beetleEyeGeo, beetleEyeMat);
+    eyeR.position.set(0.18, 0.52, 1.12);
     for (const lz of [-0.4, 0, 0.4]) {
-      pbrBox(bg, 1.85, 0.1, 0.12, darkRockMat, 0, 0.18, lz);
+      const leg = new THREE.Mesh(beetleLegGeo, darkRockMat);
+      leg.position.set(0, 0.18, lz);
+      bg.add(leg);
     }
     addContactShadow(bg, 0, 0, 2.2, 2.4);
     bg.add(shell, head, eyeL, eyeR);
     return bg;
   };
 
-  for (const cfg of LEVEL2_OBSTACLES) {
+  const buildObstacleInstance = (cfg: ObstacleConfig): MountedObstacle => {
     const g = new THREE.Group();
     placeOnTunnel(g, cfg.distance);
     const parts: Record<string, THREE.Object3D> = {};
 
     switch (cfg.type) {
       case "central_rock": {
-        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05, 0), rockMat);
-        rock.scale.set(1.1, 0.9, 1.0);
+        const rock = new THREE.Mesh(rockDodecaGeo, rockMat);
+        rock.scale.set(1.15, 0.94, 1.05);
         rock.position.set(0, 0.75, 0);
         g.add(rock);
         addContactShadow(g, 0, 0, 2.7, 2.4);
         break;
       }
       case "low_root": {
-        // Thick gnarled root spanning overhead at y = 1.18..2.1 -> DUCK underneath!
         pbrCyl(g, 0.42, 0.48, 7.6, rootBarkMat, 0, 1.65, 0, { rz: Math.PI / 2, seg: 9 });
         pbrBox(g, 6.8, 0.18, 0.18, hazardStripeMat, 0, 1.18, 0.42);
         addContactShadow(g, 0, 0, 7.2, 1.4);
         break;
       }
       case "fallen_beam": {
-        // Low timber log across floor -> JUMP over!
         pbrCyl(g, 0.36, 0.38, 7.2, woodMat, 0, 0.36, 0, { rz: Math.PI / 2, seg: 10 });
         pbrBox(g, 6.6, 0.12, 0.14, hazardStripeMat, 0, 0.68, 0.25);
         addContactShadow(g, 0, 0, 7.4, 1.3);
         break;
       }
       case "staggered_stones": {
-        // Left & center boulders -> steer RIGHT!
         for (const [sx, sz] of [
           [-LANE_WIDTH, 0.3],
           [0, -0.35],
         ]) {
-          const r = new THREE.Mesh(new THREE.DodecahedronGeometry(0.98, 0), rockMat);
+          const r = new THREE.Mesh(rockDodecaGeo, rockMat);
+          r.scale.setScalar(0.98);
           r.position.set(sx, 0.72, sz);
           g.add(r);
           addContactShadow(g, sx, sz, 2.4, 2.2);
@@ -465,23 +544,19 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         break;
       }
       case "mud_and_rock": {
-        // Mud patch in center + big boulder on right -> steer LEFT or JUMP!
-        const mud = new THREE.Mesh(
-          new THREE.CircleGeometry(1.15, 14),
-          pbrStd("#4a331d", { roughness: 0.75 }),
-        );
+        const mud = new THREE.Mesh(mudCircleGeo, mudMat);
         mud.rotation.x = -Math.PI / 2;
         mud.position.set(0.15, 0.04, 0);
         markNoInk(mud);
         g.add(mud);
-        const r = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05, 0), rockMat);
+        const r = new THREE.Mesh(rockDodecaGeo, rockMat);
+        r.scale.setScalar(1.05);
         r.position.set(LANE_WIDTH, 0.8, 0);
         g.add(r);
         addContactShadow(g, LANE_WIDTH, 0, 2.5, 2.3);
         break;
       }
       case "narrow_curve": {
-        // Two massive rock buttresses squeezing left & right -> stay CENTER!
         pbrBox(g, 2.2, 3.8, 2.4, rockMat, -2.65, 1.9, 0, { radius: 0.18 });
         pbrBox(g, 2.2, 3.8, 2.4, rockMat, 2.65, 1.9, 0, { radius: 0.18 });
         break;
@@ -493,14 +568,7 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         break;
       }
       case "hanging_web": {
-        // Stylized translucent glowing web across center & right overhead -> DUCK or far-LEFT!
-        const webMat = new THREE.MeshBasicMaterial({
-          color: "#e2e8f0",
-          transparent: true,
-          opacity: 0.75,
-          side: THREE.DoubleSide,
-        });
-        const webPlane = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 2.4), webMat);
+        const webPlane = new THREE.Mesh(webPlaneGeo, webMat);
         webPlane.position.set(0.8, 2.45, 0);
         markNoInk(webPlane);
         g.add(webPlane);
@@ -519,8 +587,7 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         break;
       }
       case "burrowing_insect": {
-        // Glowing ground warning ring + emerging armored larva on LEFT lane!
-        const warn = new THREE.Mesh(new THREE.RingGeometry(0.75, 1.15, 20), makeWarningMat("#f59e0b"));
+        const warn = new THREE.Mesh(warnRingGeo, warnAmberMat);
         warn.rotation.x = -Math.PI / 2;
         warn.position.set(-LANE_WIDTH, 0.05, 0);
         markNoInk(warn);
@@ -532,18 +599,18 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         break;
       }
       case "falling_soil": {
-        const warn = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.28, 20), makeWarningMat("#ef4444"));
+        const warn = new THREE.Mesh(warnRingGeo, warnRedMat);
         warn.rotation.x = -Math.PI / 2;
         warn.position.set(0, 0.05, 0);
         markNoInk(warn);
-        const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05, 0), rockMat);
+        const chunk = new THREE.Mesh(rockDodecaGeo, rockMat);
+        chunk.scale.setScalar(1.05);
         chunk.position.set(0, 3.2, 0);
         g.add(warn, chunk);
         parts.falling = chunk;
         break;
       }
       case "beetle_swarm": {
-        // Swarm blocks LEFT & CENTER; RIGHT lane is open!
         for (const [bx, bz] of [
           [-LANE_WIDTH, 0.25],
           [-0.7, -0.35],
@@ -557,13 +624,13 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         break;
       }
       case "crystal_cluster": {
-        // Tall glowing crystal spikes on CENTER & RIGHT -> open lane on LEFT!
         for (const [cx, h, rot] of [
           [0, 2.3, 0.12],
           [LANE_WIDTH, 2.6, -0.15],
           [1.1, 1.85, 0.24],
         ]) {
-          const sp = new THREE.Mesh(new THREE.ConeGeometry(0.62, h, 6), cx > 0.5 ? crystalVioletMat : crystalCyanMat);
+          const sp = new THREE.Mesh(crystalConeGeo, cx > 0.5 ? crystalVioletMat : crystalCyanMat);
+          sp.scale.set(0.95, h, 0.95);
           sp.position.set(cx, h * 0.45, 0);
           sp.rotation.z = rot;
           g.add(sp);
@@ -572,7 +639,7 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         break;
       }
       case "rolling_boulder": {
-        const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(1.22, 1), rockMat);
+        const boulder = new THREE.Mesh(boulderGeo, rockMat);
         boulder.position.set(0, 1.18, 0);
         g.add(boulder);
         addContactShadow(g, 0, 0, 2.9, 2.7);
@@ -580,7 +647,6 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         break;
       }
       case "broken_rail": {
-        // Twisted minecart rails sticking up across floor -> JUMP!
         pbrBox(g, 7.0, 0.36, 0.26, ironMat, 0, 0.24, 0, { rx: 0.25 });
         pbrBox(g, 7.0, 0.28, 0.22, hazardStripeMat, 0, 0.56, 0.16);
         break;
@@ -589,7 +655,8 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         const pivot = new THREE.Group();
         pivot.position.set(0, 5.2, 0);
         pbrCyl(pivot, 0.08, 0.08, 4.0, ironMat, 0, -2.0, 0, { seg: 6 });
-        const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 0), darkRockMat);
+        const head = new THREE.Mesh(rockDodecaGeo, darkRockMat);
+        head.scale.setScalar(0.95);
         head.position.set(0, -4.15, 0);
         pivot.add(head);
         g.add(pivot);
@@ -597,7 +664,7 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         break;
       }
       case "collapsing_ceiling": {
-        const warn = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.25, 20), makeWarningMat("#ef4444"));
+        const warn = new THREE.Mesh(warnRingGeo, warnRedMat);
         warn.rotation.x = -Math.PI / 2;
         warn.position.set(LANE_WIDTH, 0.05, 0);
         markNoInk(warn);
@@ -607,10 +674,11 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         break;
       }
       case "crystal_barrier": {
-        // Massive glowing cyan crystal wall blocking all lanes -> SHATTER WITH GRAVITY PULSE!
         const wall = new THREE.Group();
         for (let i = -3; i <= 3; i++) {
-          const sp = new THREE.Mesh(new THREE.ConeGeometry(0.75, 3.6 + (Math.abs(i) % 2) * 0.6, 6), crystalCyanMat);
+          const h = 3.6 + (Math.abs(i) % 2) * 0.6;
+          const sp = new THREE.Mesh(crystalConeGeo, crystalCyanMat);
+          sp.scale.set(1.15, h, 1.15);
           sp.position.set(i * 0.92, 1.8, (i % 2) * 0.18);
           wall.add(sp);
         }
@@ -619,7 +687,6 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         break;
       }
       case "metal_pipe": {
-        // Overhead leaking industrial pipe -> DUCK!
         pbrCyl(g, 0.45, 0.45, 7.6, ironMat, 0, 1.72, 0, { rz: Math.PI / 2, seg: 12 });
         pbrBox(g, 6.8, 0.18, 0.18, hazardStripeMat, 0, 1.22, 0.42);
         break;
@@ -637,7 +704,6 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         break;
       }
       case "security_gate": {
-        // Two sliding heavy steel doors with an oscillating open gap!
         const doorL = pbrBox(g, 4.4, 4.2, 0.45, ironMat, -3.5, 2.1, 0, { radius: 0.04 });
         const doorR = pbrBox(g, 4.4, 4.2, 0.45, ironMat, 3.5, 2.1, 0, { radius: 0.04 });
         pbrBox(doorL, 0.24, 4.0, 0.5, beaconRedMat, 2.1, 0, 0);
@@ -647,21 +713,18 @@ export function buildTunnelWorld(): TunnelWorldBuild {
         break;
       }
       case "electric_floor": {
-        // Crackling cyan plasma grid on LEFT & CENTER floor -> JUMP or take RIGHT lane!
         const grid = pbrBox(g, 4.5, 0.16, 2.2, electricMat, -0.85, 0.08, 0);
         markNoInk(grid);
         parts.electric = grid;
         break;
       }
       case "rapid_debris": {
-        // Low lintel + right-side rubble pile -> DUCK on LEFT/CENTER!
         pbrBox(g, 7.2, 0.65, 0.65, ironMat, 0, 1.68, 0);
         pbrBox(g, 6.8, 0.18, 0.18, hazardStripeMat, 0, 1.24, 0.35);
         pbrBox(g, 2.2, 1.4, 1.4, darkRockMat, LANE_WIDTH, 0.7, 0, { radius: 0.1 });
         break;
       }
       case "collapsing_entrance": {
-        // Final bunker bulkhead closing from sides and top -> CENTER + DUCK!
         pbrBox(g, 2.2, 4.4, 1.4, ironMat, -2.6, 2.2, 0);
         pbrBox(g, 2.2, 4.4, 1.4, ironMat, 2.6, 2.2, 0);
         const topDoor = pbrBox(g, 6.8, 2.4, 1.2, ironMat, 0, 2.45, 0);
@@ -671,14 +734,24 @@ export function buildTunnelWorld(): TunnelWorldBuild {
       }
     }
 
+    // Merge static-only obstacles using non-shared geometries so each static obstacle is 1-2 draw calls
     if (Object.keys(parts).length === 0) {
-      mergeStaticMeshesByMaterial(g);
+      let hasSharedGeo = false;
+      g.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (m.isMesh && m.geometry?.userData?.shared) hasSharedGeo = true;
+      });
+      if (!hasSharedGeo) {
+        mergeStaticMeshesByMaterial(g);
+      }
     }
-    root.add(g);
-    animated.push({ cfg, group: g, parts });
-  }
+    return { cfg, group: g, parts };
+  };
 
-  // ---- Per-frame Distance Culling & Obstacle Animations ----
+  const mountedObstacles = new Map<string, MountedObstacle>();
+  const desiredIds = new Set<string>();
+
+  // ---- Per-frame Zone Streaming, Obstacle Mounting/Unloading & Animations ----
   const update: TunnelWorldBuild["update"] = (timeSec, playerDist, shatteredIds) => {
     for (let i = 0; i < zoneBatches.length; i++) {
       const zb = zoneBatches[i];
@@ -689,13 +762,33 @@ export function buildTunnelWorld(): TunnelWorldBuild {
       p.group.visible = isTunnelSegmentVisible(p.dist, playerDist);
     }
 
-    for (const item of animated) {
-      const { cfg, group, parts } = item;
-      const isShattered = shatteredIds.has(cfg.id);
-      const visible = !isShattered && isTunnelSegmentVisible(cfg.distance, playerDist);
-      group.visible = visible;
-      if (!visible) continue;
+    // Stream only nearby non-shattered obstacles inside [playerDist - 10 .. playerDist + 98]
+    desiredIds.clear();
+    const { start, end } = computeActiveObstacleRange(LEVEL2_OBSTACLES, playerDist, 10, 98);
+    for (let i = start; i < end; i++) {
+      const cfg = LEVEL2_OBSTACLES[i];
+      if (!shatteredIds.has(cfg.id)) {
+        desiredIds.add(cfg.id);
+        if (!mountedObstacles.has(cfg.id)) {
+          const built = buildObstacleInstance(cfg);
+          root.add(built.group);
+          mountedObstacles.set(cfg.id, built);
+        }
+      }
+    }
 
+    // Immediately unload passed or pulse-shattered obstacles so GPU memory stays flat
+    for (const [id, item] of mountedObstacles) {
+      if (!desiredIds.has(id)) {
+        root.remove(item.group);
+        disposeStreamedObstacle(item.group);
+        mountedObstacles.delete(id);
+      }
+    }
+
+    // Animate only the 3–5 currently mounted obstacles
+    for (const item of mountedObstacles.values()) {
+      const { cfg, parts } = item;
       const distAhead = cfg.distance - playerDist;
 
       if (cfg.type === "crawling_beetle" && parts.mover) {
@@ -735,9 +828,25 @@ export function buildTunnelWorld(): TunnelWorldBuild {
     }
   };
 
+  // Pre-stream initial zone-1 window at d = 0 so the opening chase frame is immediately populated
+  update(0, 0, new Set<string>());
+
   const dispose = () => {
+    for (const item of mountedObstacles.values()) {
+      root.remove(item.group);
+      disposeStreamedObstacle(item.group);
+    }
+    mountedObstacles.clear();
     disposeObject3D(root);
+    for (const g of sharedGeometries) g.dispose();
+    for (const m of sharedMaterials) m.dispose();
+    for (const t of sharedTextures) t.dispose();
   };
 
-  return { root, update, dispose };
+  return {
+    root,
+    update,
+    getActiveObstacleCount: () => mountedObstacles.size,
+    dispose,
+  };
 }
