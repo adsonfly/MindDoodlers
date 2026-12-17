@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import {
+  FramePacer,
   STYLE_PRESETS,
   SpriteAtlasAllocator,
   ThermalResolutionGovernor,
@@ -179,6 +180,46 @@ test("resolveFrameIntervalMs prevents 90Hz/120Hz runaway on both 30 and 60 FPS c
   assert.ok(resolveFrameIntervalMs(60, false) >= 15 && resolveFrameIntervalMs(60, false) < 16.5);
   assert.equal(resolveFrameIntervalMs(30, true), 0);
   assert.equal(resolveFrameIntervalMs(60, true), 0);
+});
+
+test("FramePacer sustains 60 FPS on jittery 60Hz panels and paces 90Hz/120Hz panels cleanly", () => {
+  // 1) Jittery 60Hz Android rAF timestamps (e.g. 20ms followed by 13ms): NEVER drops to 30 FPS!
+  const p60 = new FramePacer();
+  const jittery60Hz = [0, 20.1, 33.0, 50.2, 66.7, 85.4, 99.8, 116.7];
+  let rendered60 = 0;
+  for (const t of jittery60Hz) {
+    if (p60.shouldRender(t, 60, false).render) rendered60++;
+  }
+  assert.equal(rendered60, jittery60Hz.length, "60Hz display with vsync jitter must never skip frames under 60 FPS cap");
+
+  // 2) 120Hz display (8.333ms ticks) with 60 FPS cap renders ~60 frames across 1 second
+  const p120 = new FramePacer();
+  let rendered120 = 0;
+  for (let i = 0; i < 120; i++) {
+    if (p120.shouldRender(i * (1000 / 120), 60, false).render) rendered120++;
+  }
+  assert.ok(rendered120 >= 58 && rendered120 <= 62, `expected ~60 FPS on 120Hz panel, got ${rendered120}`);
+
+  // 3) 90Hz display (11.111ms ticks) with 60 FPS cap renders ~60 frames across 1 second
+  const p90 = new FramePacer();
+  let rendered90 = 0;
+  for (let i = 0; i < 90; i++) {
+    if (p90.shouldRender(i * (1000 / 90), 60, false).render) rendered90++;
+  }
+  assert.ok(rendered90 >= 58 && rendered90 <= 62, `expected ~60 FPS on 90Hz panel, got ${rendered90}`);
+
+  // 4) 60Hz display with 30 FPS battery-saver cap renders ~30 frames across 1 second
+  const p30 = new FramePacer();
+  let rendered30 = 0;
+  for (let i = 0; i < 60; i++) {
+    if (p30.shouldRender(i * (1000 / 60), 30, false).render) rendered30++;
+  }
+  assert.ok(rendered30 >= 29 && rendered30 <= 31, `expected ~30 FPS on 60Hz in saver mode, got ${rendered30}`);
+
+  // 5) Software WebGL always renders immediately on callback
+  const pSw = new FramePacer();
+  assert.equal(pSw.shouldRender(10, 60, true).render, true);
+  assert.equal(pSw.shouldRender(15, 60, true).render, true);
 });
 
 test("ThermalResolutionGovernor steps down under sustained lag, clamps at 0.65 floor, and recovers with headroom", () => {

@@ -9,6 +9,7 @@ import { PerfAuditTracker } from "../engine/performanceManager";
 import { StylePostPipeline } from "../engine/post_pipeline";
 import { clearStylizedTextureCache } from "../engine/stylized_kit";
 import {
+  FramePacer,
   STYLE_PRESETS,
   STYLE_UNIFORMS,
   ThermalResolutionGovernor,
@@ -16,7 +17,6 @@ import {
   blendStylePresets,
   markNoInk,
   raycastCameraColliders,
-  resolveFrameIntervalMs,
   resolveGraphicsProfile,
   type GraphicsProfile,
   type GraphicsQuality,
@@ -298,7 +298,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isMobile && !isSoftwareGl && initialProfile.quality === "high",
-      powerPreference: isMobile ? "low-power" : "high-performance",
+      powerPreference: "high-performance",
       stencil: false,
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1006,7 +1006,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let rafId = 0;
     let timeoutId = 0;
     let disposed = false;
-    let lastTime = performance.now();
+    const framePacer = new FramePacer();
+    let pacedFpsCap: 30 | 60 = fpsCapRef.current;
     let hudTimer = 0;
     let lastHudSent: HudSnapshot | null = null;
     let fpsCounter = 0;
@@ -1097,7 +1098,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       contextLost = false;
       applyGraphicsQuality(graphicsQualityRef.current, true);
       if (!document.hidden && !disposed) {
-        lastTime = performance.now();
+        framePacer.reset();
         scheduleNext();
       }
     };
@@ -1106,7 +1107,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const onVisibilityChange = () => {
       if (!document.hidden && !disposed && !contextLost) {
-        lastTime = performance.now();
+        framePacer.reset();
         cancelAnimationFrame(rafId);
         clearTimeout(timeoutId);
         scheduleNext();
@@ -1121,16 +1122,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         return;
       }
 
-      // Enforce 30/60 FPS ceiling with vsync-jitter tolerance on 60Hz displays (never drops 14.8ms vsync to 30 FPS)
-      const minStepMs = resolveFrameIntervalMs(fpsCapRef.current, isSoftwareGl);
-      const rawDtMs = Math.max(0, now - lastTime);
-      const effectiveMinStepMs =
-        !isSoftwareGl && fpsCapRef.current === 60 && rawDtMs >= 13.5 ? 13.5 : minStepMs;
-      if (rawDtMs < effectiveMinStepMs) {
+      // Deterministic deadline pacing: locked 60 FPS on 60Hz/90Hz/120Hz phones without jitter-halving
+      if (fpsCapRef.current !== pacedFpsCap) {
+        pacedFpsCap = fpsCapRef.current;
+        framePacer.reset();
+      }
+      const pace = framePacer.shouldRender(now, pacedFpsCap, isSoftwareGl);
+      if (!pace.render) {
         scheduleNext();
         return;
       }
-      lastTime = now;
+      const rawDtMs = pace.dtMs;
 
       const dt = Math.min(rawDtMs / 1000, 0.05);
       totalTime += dt;
@@ -1741,6 +1743,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (hudTimer >= 0.1 || isSoftwareGl) {
         hudTimer = 0;
         const { objective, hint } = getObjective();
+        let orbsCollectedCount = 0;
+        for (let oi = 0; oi < lv.orbs.length; oi++) {
+          if (lv.orbs[oi].collected) orbsCollectedCount++;
+        }
         const nextHud: HudSnapshot = {
           activeLevel: 1,
           phase: curPhase,
@@ -1748,7 +1754,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           hint,
           nearbyInteractable: nearbyInter,
           gravDir: player.gravDir,
-          orbsCollected: lv.orbs.filter((o) => o.collected).length,
+          orbsCollected: orbsCollectedCount,
           orbsTotal: lv.orbs.length,
           checkpointToast: toastText,
           cutsceneSubtitle: subtitle,

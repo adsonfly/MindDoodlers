@@ -758,13 +758,14 @@ export function buildTownWorld(): TownWorldBuild {
       const s = 1 + Math.sin(timeSec * 4.5) * 0.07;
       wellGuideRing.scale.set(s, s, 1);
     }
-    wellDepthRings.forEach((dr, idx) => {
+    for (let idx = 0; idx < wellDepthRings.length; idx++) {
+      const dr = wellDepthRings[idx];
       dr.visible = opts.wellOpen;
       if (opts.wellOpen) {
         const pulse = 0.92 + Math.sin(timeSec * 4.2 - idx * 1.1) * 0.08;
         dr.scale.set(pulse, pulse, 1);
       }
-    });
+    }
     wellDownArrow.visible = Boolean(opts.showWellArrow && opts.wellOpen);
     if (wellDownArrow.visible) {
       wellDownArrow.position.y = 2.15 + Math.sin(timeSec * 5.2) * 0.34;

@@ -156,16 +156,22 @@ function makeGlowingFlower(
   petalHex: string,
   emissiveHex: string,
   upsideDown = false,
+  shared?: {
+    stoneMat?: THREE.Material;
+    stemMat?: THREE.Material;
+    coreMat?: THREE.Material;
+  },
 ): {
   group: THREE.Group;
+  head: THREE.Group;
   mat: THREE.MeshLambertMaterial;
 } {
   const g = new THREE.Group();
   g.position.set(x, y, z);
   if (upsideDown) g.rotation.x = Math.PI;
 
-  const stoneMat = pbrStd("#d8cbb8", { roughness: 0.82 });
-  const stemMat = pbrStd("#349452", { roughness: 0.68 });
+  const stoneMat = shared?.stoneMat ?? pbrStd("#d8cbb8", { roughness: 0.82 });
+  const stemMat = shared?.stemMat ?? pbrStd("#349452", { roughness: 0.68 });
   // Emissive > 1.2 triggers clean selective HDR bloom on magical petals!
   const petalMat = applyStylizedToon(
     new THREE.MeshLambertMaterial({
@@ -178,7 +184,6 @@ function makeGlowingFlower(
   pbrCyl(g, 0.56, 0.74, 0.26, stoneMat, 0, 0.13, 0, { seg: 10 });
   const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.085, 0.78, 8), stemMat);
   stem.position.y = 0.58;
-  stem.castShadow = true;
   g.add(stem);
 
   // Stylized leaves along stem
@@ -192,7 +197,10 @@ function makeGlowingFlower(
 
   const head = new THREE.Group();
   head.position.y = 0.98;
-  const core = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), pbrGold("#ffe478", 0.25));
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(0.19, 12, 10),
+    shared?.coreMat ?? pbrGold("#ffe478", 0.25),
+  );
   head.add(core);
 
   for (let i = 0; i < 6; i++) {
@@ -207,7 +215,7 @@ function makeGlowingFlower(
   g.add(head);
 
   parent.add(g);
-  return { group: g, mat: petalMat };
+  return { group: g, head, mat: petalMat };
 }
 
 function addLanternPost(
@@ -684,10 +692,15 @@ export function buildLevel1(): Level1SceneRefs {
     activated: false,
   });
 
-  const f1 = makeGlowingFlower(root, -3.6, 0, -14.2, "#60a5fa", "#38bdf8", false);
-  const f2 = makeGlowingFlower(root, 3.6, 0, -14.2, "#60a5fa", "#38bdf8", false);
-  const f3 = makeGlowingFlower(root, -3.2, 0, -16.8, "#60a5fa", "#38bdf8", false);
-  const f4 = makeGlowingFlower(root, 3.2, 0, -16.8, "#60a5fa", "#38bdf8", false);
+  const sharedFlowerMats = {
+    stoneMat: pbrStd("#d8cbb8", { roughness: 0.82 }),
+    stemMat: pbrStd("#349452", { roughness: 0.68 }),
+    coreMat: pbrGold("#ffe478", 0.25),
+  };
+  const f1 = makeGlowingFlower(root, -3.6, 0, -14.2, "#60a5fa", "#38bdf8", false, sharedFlowerMats);
+  const f2 = makeGlowingFlower(root, 3.6, 0, -14.2, "#60a5fa", "#38bdf8", false, sharedFlowerMats);
+  const f3 = makeGlowingFlower(root, -3.2, 0, -16.8, "#60a5fa", "#38bdf8", false, sharedFlowerMats);
+  const f4 = makeGlowingFlower(root, 3.2, 0, -16.8, "#60a5fa", "#38bdf8", false, sharedFlowerMats);
   const courtyardFlowers = [f1, f2, f3, f4].map((cf) => {
     cf.mat.emissiveIntensity = 0.4;
     return cf;
@@ -754,7 +767,6 @@ export function buildLevel1(): Level1SceneRefs {
   rockCoords.forEach((bp, idx) => {
     const rMesh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65 + (idx % 3) * 0.3, 0), mountainRockMat);
     rMesh.position.set(...bp);
-    rMesh.castShadow = true;
     root.add(rMesh);
     floatingRocks.push({ mesh: rMesh, basePos: bp, speed: 0.9 + (idx % 4) * 0.35 });
   });
@@ -784,7 +796,6 @@ export function buildLevel1(): Level1SceneRefs {
   for (const orb of orbs) {
     const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.3, 1), orbMat);
     m.position.set(...orb.pos);
-    m.castShadow = true;
     root.add(m);
     orbMeshes.set(orb.id, m);
   }
@@ -808,7 +819,7 @@ export function buildLevel1(): Level1SceneRefs {
     towerBeam,
     hatchMesh,
     runeRing,
-    ...courtyardFlowers.map((cf) => cf.group),
+    ...courtyardFlowers.map((cf) => cf.head),
     chamber,
     skyCrackGroup,
     ...floatingRocks.map((fr) => fr.mesh),
@@ -832,13 +843,14 @@ export function buildLevel1(): Level1SceneRefs {
     flower.mat.emissiveIntensity = 1.35 + Math.sin(timeSec * 2.8) * 0.2;
 
     // Animate rising holographic rings & upward arrow above Gravity Reversal Pad
-    gravityLiftRings.forEach((gr, idx) => {
+    for (let idx = 0; idx < gravityLiftRings.length; idx++) {
+      const gr = gravityLiftRings[idx];
       const cyc = (timeSec * 0.65 + idx * 0.5) % 1;
       gr.position.y = 0.22 + cyc * 1.45;
       const sc = 1.0 - cyc * 0.26;
       gr.scale.setScalar(sc);
       (gr.material as THREE.MeshBasicMaterial).opacity = Math.sin(cyc * Math.PI) * 0.78;
-    });
+    }
     gravityUpArrow.position.y = 1.35 + Math.sin(timeSec * 3.4) * 0.18;
     gravityUpArrow.rotation.y = timeSec * 1.6;
     padHaloMat.emissiveIntensity = 1.55 + Math.sin(timeSec * 3.6) * 0.35;
@@ -863,16 +875,17 @@ export function buildLevel1(): Level1SceneRefs {
     if (Math.abs(skyCrackMat.opacity - targetCrackOpacity) > 0.001) {
       skyCrackMat.opacity = targetCrackOpacity;
     }
-    floatingRocks.forEach((fr, idx) => {
-      const lift = openingAnomaly * 3.2;
+    const lift = openingAnomaly * 3.2;
+    for (let idx = 0; idx < floatingRocks.length; idx++) {
+      const fr = floatingRocks[idx];
       fr.mesh.position.y = fr.basePos[1] + lift + Math.sin(timeSec * fr.speed + idx) * 0.45;
       fr.mesh.rotation.y = timeSec * 0.35 + idx;
       fr.mesh.rotation.x = timeSec * 0.18;
-    });
+    }
 
-    clouds.forEach((cg, idx) => {
-      cg.position.x += Math.sin(timeSec * 0.08 + idx) * 0.005;
-    });
+    for (let idx = 0; idx < clouds.length; idx++) {
+      clouds[idx].position.x += Math.sin(timeSec * 0.08 + idx) * 0.005;
+    }
 
     if (pulseAge >= 0 && pulseAge < 0.75) {
       const t = pulseAge / 0.75;
@@ -883,22 +896,23 @@ export function buildLevel1(): Level1SceneRefs {
       pulseRing.visible = false;
     }
 
-    orbs.forEach((orb, idx) => {
+    for (let idx = 0; idx < orbs.length; idx++) {
+      const orb = orbs[idx];
       const m = orbMeshes.get(orb.id);
-      if (!m) return;
+      if (!m) continue;
       m.visible = !orb.collected;
       if (!orb.collected) {
         m.position.y = orb.pos[1] + Math.sin(timeSec * 2.6 + idx * 1.4) * 0.14;
         m.rotation.y = timeSec * 1.8 + idx;
       }
-    });
+    }
 
     if (cutsceneT > 0) {
-      courtyardFlowers.forEach((cf, idx) => {
+      for (let idx = 0; idx < courtyardFlowers.length; idx++) {
         const start = 1.8 + idx * 0.45;
         const k = Math.max(0, Math.min(1, (cutsceneT - start) / 0.6));
-        cf.mat.emissiveIntensity = 0.4 + k * 1.35;
-      });
+        courtyardFlowers[idx].mat.emissiveIntensity = 0.4 + k * 1.35;
+      }
       const beamK = Math.max(0, Math.min(1, (cutsceneT - 3.8) / 0.8));
       towerBeam.visible = beamK > 0.01;
       (towerBeam.material as THREE.MeshBasicMaterial).opacity = beamK * 0.75;

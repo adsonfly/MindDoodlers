@@ -748,16 +748,16 @@ export function addPuffyCloudCluster(
   spots: [number, number, number, number][],
 ): THREE.Sprite[] {
   const tex = texPuffyCloud();
+  const sharedMat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    opacity: 0.94,
+    depthWrite: false,
+    fog: false,
+  });
   const sprites: THREE.Sprite[] = [];
   for (const [cx, cy, cz, scale] of spots) {
-    const mat = new THREE.SpriteMaterial({
-      map: tex,
-      transparent: true,
-      opacity: 0.94,
-      depthWrite: false,
-      fog: false,
-    });
-    const sp = new THREE.Sprite(mat);
+    const sp = new THREE.Sprite(sharedMat);
     sp.position.set(cx, cy, cz);
     sp.scale.set(scale * 2.1, scale * 1.05, 1);
     markNoInk(sp);

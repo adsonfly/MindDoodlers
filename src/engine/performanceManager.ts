@@ -7,7 +7,7 @@
  *  B. Streaming window & recycling scheduler for Level 2's 4 underground zones & 24 obstacles
  *  C. Proximity broadphase physics filter (zero per-frame allocations)
  *  D. Sustained frame-time audit ring buffer & draw-call / VRAM snapshot (`window.__perfAudit`)
- *  E. Mobile-first 30 FPS baseline & Low / Balanced / High preset storage helpers
+ *  E. Mobile 60 FPS default & Low / Balanced / High preset storage helpers
  */
 import type { GraphicsQuality } from "./style_core";
 
@@ -20,9 +20,9 @@ export interface StorageAdapter {
 
 export const FPS_CAP_STORAGE_KEY = "minddoodlers_fps_cap_v1";
 
-/** Stable 30 FPS baseline on mobile phones to prevent thermal throttling; 60 FPS on desktop. */
-export function getDefaultFpsCap(isMobile: boolean): 30 | 60 {
-  return isMobile ? 30 : 60;
+/** Default 60 FPS target on both mobile phones and desktop (Pause menu still offers 30 FPS saver). */
+export function getDefaultFpsCap(_isMobile: boolean): 30 | 60 {
+  return 60;
 }
 
 export function loadFpsCap(isMobile: boolean, storage?: StorageAdapter): 30 | 60 {

@@ -841,6 +841,7 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
   root.add(hero.group, shadow.group, villager1.group, villager2.group, kid.group);
 
   const actorFogCol = new THREE.Color();
+  const actorPosScratch = new THREE.Vector3();
   const mk = (
     x: number,
     y: number,
@@ -856,7 +857,7 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
     fogFar: number,
   ): ActorFrame =>
     ({
-      pos: new THREE.Vector3(x, y, z),
+      pos: actorPosScratch.set(x, y, z),
       yaw,
       visualRoll: 0,
       gravDir: -1,
@@ -1170,11 +1171,12 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
     }
   };
 
-  // ---- Atmosphere + Camera Shots
+  // ---- Atmosphere + Camera Shots (zero per-frame Vector3 / Color allocations)
+  const atmoFogColor = new THREE.Color();
   const atmosphere = (t: number): StoryAtmosphere => {
     const L = sampleLook(t);
     return {
-      fogColor: new THREE.Color(L.fog[0], L.fog[1], L.fog[2]),
+      fogColor: atmoFogColor.setRGB(L.fog[0], L.fog[1], L.fog[2]),
       fogDensity: L.fogD,
       preset: sampleStoryPreset(t),
     };
@@ -1200,6 +1202,8 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
     { t: 70, p: [47.6, 2.2, -1.5], l: [48, 3.9, -13.5], fov: 34 },
   ];
 
+  const shotPos = new THREE.Vector3();
+  const shotTarget = new THREE.Vector3();
   const cameraShot = (t: number): StoryCameraShot => {
     const tt = Math.min(Math.max(t, 0), 70);
     let i = 0;
@@ -1214,8 +1218,8 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
     const sx = Math.sin(t * 61) * sh,
       sy = Math.sin(t * 73 + 1) * sh;
     return {
-      position: new THREE.Vector3(lerp(a.p[0], b.p[0], k) + hx + sx, lerp(a.p[1], b.p[1], k) + hy + sy, lerp(a.p[2], b.p[2], k)),
-      target: new THREE.Vector3(lerp(a.l[0], b.l[0], k) + sx * 0.5, lerp(a.l[1], b.l[1], k) + sy * 0.5, lerp(a.l[2], b.l[2], k)),
+      position: shotPos.set(lerp(a.p[0], b.p[0], k) + hx + sx, lerp(a.p[1], b.p[1], k) + hy + sy, lerp(a.p[2], b.p[2], k)),
+      target: shotTarget.set(lerp(a.l[0], b.l[0], k) + sx * 0.5, lerp(a.l[1], b.l[1], k) + sy * 0.5, lerp(a.l[2], b.l[2], k)),
       fov: lerp(a.fov, b.fov, k),
     };
   };

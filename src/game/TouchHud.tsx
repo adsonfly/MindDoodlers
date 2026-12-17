@@ -41,7 +41,7 @@ interface TouchHudProps {
 
 const JOY_RADIUS = 56;
 
-const HeartPip: React.FC<{ filled: boolean }> = ({ filled }) => (
+const HeartPip: React.FC<{ filled: boolean }> = React.memo(({ filled }) => (
   <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
     <path
       d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
@@ -51,7 +51,7 @@ const HeartPip: React.FC<{ filled: boolean }> = ({ filled }) => (
     />
     {filled && <circle cx="8.5" cy="7.5" r="1.6" fill="#fecaca" />}
   </svg>
-);
+));
 
 export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   hud,
@@ -75,13 +75,10 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   onReturnTitle,
 }) => {
   const [muted, setMuted] = useState(sound.isMuted());
-  const [joyKnob, setJoyKnob] = useState<{ x: number; y: number; active: boolean; sprint: boolean }>({
-    x: 0,
-    y: 0,
-    active: false,
-    sprint: false,
-  });
 
+  const joyPadRef = useRef<HTMLDivElement | null>(null);
+  const joyKnobRef = useRef<HTMLDivElement | null>(null);
+  const joyVisualRef = useRef<{ active: boolean; sprint: boolean }>({ active: false, sprint: false });
   const joyPointerId = useRef<number | null>(null);
   const joyOrigin = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const camPointerId = useRef<number | null>(null);
@@ -93,13 +90,34 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   const isOutOfHearts = Boolean(l2?.outOfHearts || l3?.outOfHearts);
   const controlsVisible = hud.phase === "playing" && !isOutOfHearts && !paused;
 
+  const syncJoyDom = useCallback((kx: number, ky: number, active: boolean, sprint: boolean) => {
+    const knob = joyKnobRef.current;
+    if (knob) {
+      knob.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
+      if (joyVisualRef.current.active !== active) {
+        knob.style.background = active ? "#38bdf8" : "rgba(255, 255, 255, 0.78)";
+      }
+    }
+    const pad = joyPadRef.current;
+    if (pad) {
+      if (joyVisualRef.current.active !== active) {
+        pad.dataset.active = active ? "true" : "false";
+      }
+      if (joyVisualRef.current.sprint !== sprint) {
+        pad.style.border = sprint ? "2.5px solid #38bdf8" : "2px solid rgba(255,255,255,0.38)";
+      }
+    }
+    joyVisualRef.current.active = active;
+    joyVisualRef.current.sprint = sprint;
+  }, []);
+
   const resetJoy = useCallback(() => {
     joyPointerId.current = null;
     touchInputRef.current.moveX = 0;
     touchInputRef.current.moveY = 0;
     touchInputRef.current.sprint = false;
-    setJoyKnob((prev) => (prev.active || prev.x !== 0 || prev.y !== 0 ? { x: 0, y: 0, active: false, sprint: false } : prev));
-  }, [touchInputRef]);
+    syncJoyDom(0, 0, false, false);
+  }, [syncJoyDom, touchInputRef]);
 
   const resetAllTouchControls = useCallback(() => {
     resetJoy();
@@ -131,9 +149,9 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
       touchInputRef.current.moveX = normX;
       touchInputRef.current.moveY = normY;
       touchInputRef.current.sprint = sprint;
-      setJoyKnob({ x: kx, y: ky, active: true, sprint });
+      syncJoyDom(kx, ky, true, sprint);
     },
-    [touchInputRef],
+    [syncJoyDom, touchInputRef],
   );
 
   useEffect(() => {
@@ -840,13 +858,14 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
 
           {/* LEFT VIRTUAL JOYSTICK (360° Free-Move in Explore, Hole Chase & Combat) */}
           <div
+            ref={joyPadRef}
             onPointerDown={onJoyDown}
             onPointerMove={onJoyMove}
             onPointerUp={onJoyUp}
             onPointerCancel={onJoyUp}
             onLostPointerCapture={resetJoy}
             aria-label="Movement Joystick"
-            data-active={joyKnob.active ? "true" : "false"}
+            data-active="false"
             style={{
               position: "absolute",
               left: "max(24px, env(safe-area-inset-left))",
@@ -855,7 +874,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               height: 128,
               borderRadius: "50%",
               background: "rgba(18, 22, 36, 0.48)",
-              border: joyKnob.sprint ? "2.5px solid #38bdf8" : "2px solid rgba(255,255,255,0.38)",
+              border: "2px solid rgba(255,255,255,0.38)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -869,13 +888,15 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             <span style={{ position: "absolute", left: 8, fontSize: 10, color: "rgba(255,255,255,0.42)", pointerEvents: "none" }}>◀</span>
             <span style={{ position: "absolute", right: 8, fontSize: 10, color: "rgba(255,255,255,0.42)", pointerEvents: "none" }}>▶</span>
             <div
+              ref={joyKnobRef}
               style={{
                 width: 48,
                 height: 48,
                 borderRadius: "50%",
-                background: joyKnob.active ? "#38bdf8" : "rgba(255, 255, 255, 0.78)",
+                background: "rgba(255, 255, 255, 0.78)",
                 border: "2px solid #1e1424",
-                transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)`,
+                transform: "translate3d(0px, 0px, 0)",
+                willChange: "transform",
                 pointerEvents: "none",
               }}
             />
@@ -1129,11 +1150,13 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               background: "#121726",
               border: "2px solid #2d364d",
               borderRadius: 16,
-              padding: 22,
-              width: 330,
+              padding: "16px 18px",
+              width: "min(330px, 90vw)",
+              maxHeight: "90vh",
+              overflowY: "auto",
               display: "flex",
               flexDirection: "column",
-              gap: 9,
+              gap: 7,
               color: "#f8fafc",
             }}
           >

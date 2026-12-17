@@ -341,6 +341,59 @@ export function resolveFrameIntervalMs(fpsCap: 30 | 60, isSoftwareGl: boolean): 
   return fpsCap === 30 ? 28 : 15.2;
 }
 
+/**
+ * Deterministic deadline-based frame pacer for 60Hz/90Hz/120Hz displays.
+ * Unlike a naive `rawDtMs < 15.2` check (which halves 60Hz -> 30 FPS whenever vsync jitter
+ * produces a 13ms delta after a 20ms frame), advancing a fixed cadence deadline tolerates
+ * normal ~4.5ms vsync jitter at 60Hz while cleanly skipping excess frames on 90Hz/120Hz panels.
+ */
+export class FramePacer {
+  private nextDueMs = -1;
+  private lastRenderMs = -1;
+
+  reset(): void {
+    this.nextDueMs = -1;
+    this.lastRenderMs = -1;
+  }
+
+  shouldRender(
+    nowMs: number,
+    fpsCap: 30 | 60,
+    isSoftwareGl: boolean,
+  ): { render: boolean; dtMs: number } {
+    if (this.lastRenderMs < 0) {
+      this.lastRenderMs = nowMs;
+      this.nextDueMs = nowMs + 1000 / fpsCap;
+      return { render: true, dtMs: 1000 / fpsCap };
+    }
+
+    const dtMs = Math.max(0, nowMs - this.lastRenderMs);
+    if (isSoftwareGl) {
+      this.lastRenderMs = nowMs;
+      this.nextDueMs = nowMs;
+      return { render: true, dtMs };
+    }
+
+    const intervalMs = 1000 / fpsCap;
+    const jitterGraceMs = fpsCap === 60 ? 4.5 : 5.0;
+
+    if (nowMs + jitterGraceMs < this.nextDueMs) {
+      return { render: false, dtMs: 0 };
+    }
+
+    // Advance deadline by fixed cadence step, resetting if browser paused or tab lagged badly
+    let nextDue = this.nextDueMs + intervalMs;
+    if (nextDue < nowMs - intervalMs * 0.5) {
+      nextDue = nowMs + intervalMs;
+    } else if (nextDue > nowMs + intervalMs + jitterGraceMs) {
+      nextDue = nowMs + intervalMs;
+    }
+    this.nextDueMs = nextDue;
+    this.lastRenderMs = nowMs;
+    return { render: true, dtMs };
+  }
+}
+
 export interface AtlasUvRect {
   slot: number;
   col: number;

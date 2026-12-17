@@ -125,17 +125,18 @@ test("PerfAuditTracker records sustained frame times, p95 latency, and level tra
   assert.equal(snap.mountedObstacles, 4);
 });
 
-test("FPS cap defaults to stable 30 FPS on mobile and 60 FPS on desktop and persists overrides", () => {
+test("FPS cap defaults to 60 FPS on both mobile and desktop and persists 30/60 overrides", () => {
   const store = makeMemStorage();
-  assert.equal(getDefaultFpsCap(true), 30);
+  assert.equal(getDefaultFpsCap(true), 60);
   assert.equal(getDefaultFpsCap(false), 60);
-  assert.equal(loadFpsCap(true, store), 30);
+  assert.equal(loadFpsCap(true, store), 60);
   assert.equal(loadFpsCap(false, store), 60);
 
+  saveFpsCap(30, store);
+  assert.equal(loadFpsCap(true, store), 30);
+  assert.equal(loadFpsCap(false, store), 30);
   saveFpsCap(60, store);
   assert.equal(loadFpsCap(true, store), 60);
-  saveFpsCap(30, store);
-  assert.equal(loadFpsCap(false, store), 30);
 
   assert.equal(getPresetDisplayName("low"), "Low (Ultra Cool)");
   assert.equal(getPresetDisplayName("medium"), "Balanced (Smooth)");

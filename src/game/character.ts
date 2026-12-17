@@ -492,6 +492,8 @@ export class GameDoodleActor {
         bakePrewarm(`B|1|walk|neutral|0|${i}|0|0|0|0|0`, "walk", i / steps);
       }
       bakePrewarm("B|1|stand|neutral|0|0|0|0|0|0|0", "stand", 0);
+      bakePrewarm("B|1|shock|neutral|0|0|0|0|0|0|0", "shock", 0);
+      bakePrewarm("B|1|point|neutral|0|0|0|0|0|0|0", "point", 0);
       atlasTex.needsUpdate = true;
       if (atlasHooks) {
         atlasHooks.initTexture(atlasTex);
