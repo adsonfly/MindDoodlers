@@ -9,6 +9,7 @@ android {
 
 dependencies {
     implementation project(':capacitor-community-admob')
+    implementation project(':capgo-capacitor-updater')
 
 }
 

@@ -1,0 +1,108 @@
+name: Publish Capacitor OTA Update
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/**"
+      - "public/**"
+      - "index.html"
+      - "package.json"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional OTA version (e.g. 2.0.3). Leave blank to auto-increment patch from ota/manifest.json."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-ota-main
+  cancel-in-progress: false
+
+jobs:
+  publish-ota:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & build web bundle
+        run: |
+          npm run lint
+          npm run build
+
+      - name: Package OTA bundle zip & compute SHA-256
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && zip -r ../minddoodlers-bundle.zip .)
+          CHECKSUM=$(sha256sum minddoodlers-bundle.zip | awk '{print $1}')
+
+          INPUT_VER="${{ github.event.inputs.version }}"
+          if [ -n "$INPUT_VER" ]; then
+            NEXT_VER="$INPUT_VER"
+          else
+            CUR_VER=$(node -e "console.log(require('./ota/manifest.json').version || '2.0.2')")
+            IFS='.' read -r MAJ MIN PAT <<< "$CUR_VER"
+            PAT=${PAT:-0}
+            NEXT_VER="${MAJ}.${MIN}.$((PAT + 1))"
+          fi
+
+          MIN_NATIVE=$(node -e "console.log(require('./ota/manifest.json').minNativeVersion || '2.0.2')")
+          TAG="ota-v${NEXT_VER}"
+          URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/minddoodlers-bundle.zip"
+
+          echo "version=${NEXT_VER}" >> "$GITHUB_OUTPUT"
+          echo "min_native=${MIN_NATIVE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "url=${URL}" >> "$GITHUB_OUTPUT"
+          echo "checksum=${CHECKSUM}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release with OTA zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.pack.outputs.tag }}" minddoodlers-bundle.zip \
+            --title "OTA Update ${{ steps.pack.outputs.version }}" \
+            --notes "Automated MindDoodlers Capacitor OTA bundle (SHA-256: ${{ steps.pack.outputs.checksum }})"
+
+      - name: Update ota/manifest.json
+        run: |
+          node -e '
+            const fs = require("fs");
+            const manifest = {
+              version: process.env.OTA_VERSION,
+              minNativeVersion: process.env.MIN_NATIVE,
+              url: process.env.OTA_URL,
+              checksum: process.env.OTA_CHECKSUM,
+              publishedAt: new Date().toISOString()
+            };
+            fs.writeFileSync("ota/manifest.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ota/manifest.json
+          git commit -m "chore(ota): publish bundle ${{ steps.pack.outputs.version }} [skip ci]"
+          git pull --rebase origin main
+          git push origin main
+        env:
+          OTA_VERSION: ${{ steps.pack.outputs.version }}
+          MIN_NATIVE: ${{ steps.pack.outputs.min_native }}
+          OTA_URL: ${{ steps.pack.outputs.url }}
+          OTA_CHECKSUM: ${{ steps.pack.outputs.checksum }}
