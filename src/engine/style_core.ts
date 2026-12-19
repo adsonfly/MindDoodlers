@@ -276,6 +276,8 @@ export const STYLE_UNIFORMS = {
   uCharAccentIntensity: { value: 0.0 },
   /** 0.0 = HDR offscreen post-pipeline (linear output); 1.0 = single-pass direct-to-screen (sRGB output) */
   uDirectOutput: { value: 0.0 },
+  /** Global wind clock (seconds) for instanced stylized foliage sway */
+  uWindTime: { value: 0.0 },
 };
 
 /** Tag an Object3D subtree so the 3D World InkPass skips it (characters, sky, clouds, beams, particles). */
@@ -1037,7 +1039,9 @@ export function applyStylizedToon<T extends THREE.MeshStandardMaterial | THREE.M
 
         vec3 albedo = diffuseColor.rgb;
         vec3 shadeTint = max(uStyleShadeCol * 0.76, vec3(${shadeFloor.toFixed(2)} * 0.32));
-        vec3 stylizedLit = albedo * mix(shadeTint, uStyleLitCol * 1.02, sunTerm);
+        vec3 stylizedLit = albedo * mix(shadeTint, uStyleLitCol * 1.04, sunTerm);
+        // Subtle sky-hemisphere lift preserves crisp storybook separation even when IBL is disabled on mobile
+        stylizedLit += albedo * uStyleLitCol * (0.09 * (0.5 + 0.5 * wn.y));
 
         float ndv = 1.0 - max(dot(wn, viewDirW), 0.0);
         float fresnel = ndv * ndv * ndv;

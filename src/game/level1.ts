@@ -20,9 +20,13 @@ import {
 import { addBoulderCluster, addTimberFence } from "../engine/ref_props";
 import { applyStylizedToon, disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../engine/style_core";
 import {
+  addContactShadowDisc,
   addDistantFloatingPillars,
+  addGlowHalo,
+  addInkHull,
   addIronChest,
   addPuffyCloudCluster,
+  addStylizedGrassField,
   addStylizedTree,
   createStylizedPool,
   makePaintedMetalMat,
@@ -235,6 +239,8 @@ function addLanternPost(
   const bulb = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), bulbMat);
   bulb.position.set(0.32, 1.24, 0);
   g.add(bulb);
+  addGlowHalo(g, 0.32, 1.24, 0, "#fbbf24", 1.35, 0.55);
+  addContactShadowDisc(g, 0, 0, 0, 0.45);
   parent.add(g);
 }
 
@@ -472,6 +478,8 @@ export function buildLevel1(): Level1SceneRefs {
 
   // ---- 4. Checkpoint A: Blue Gravity Flower + Raised Glowing Gravity Reversal Pad ----
   const flower = makeGlowingFlower(root, -2.6, 0.0, 4.0, "#38bdf8", "#0ea5e9", false);
+  addGlowHalo(root, -2.6, 1.0, 4.0, "#38bdf8", 2.4, 0.65);
+  addInkHull(flower.group.children[0] as THREE.Mesh, 1.05, pool);
 
   // Raised beveled stone plinth + glowing cyan halo ring sitting proudly ABOVE the cobble floor (top = 0.045)
   pbrCyl(root, 1.18, 1.32, 0.08, ruinStoneMat, -1.4, 0.08, 3.6, { seg: 20, cast: false });
@@ -588,6 +596,7 @@ export function buildLevel1(): Level1SceneRefs {
 
   // ---- 6. Checkpoint B: Golden Gravity Restore Crystal ----
   const restore = makeGlowingFlower(root, 0.0, 6.2, -9.6, "#fde047", "#f59e0b", true);
+  addGlowHalo(root, 0.0, 5.2, -9.6, "#fde047", 2.3, 0.62);
   interactables.push({
     id: "restore_crystal_1",
     kind: "restore_crystal",
@@ -796,9 +805,20 @@ export function buildLevel1(): Level1SceneRefs {
   for (const orb of orbs) {
     const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.3, 1), orbMat);
     m.position.set(...orb.pos);
+    addGlowHalo(m, 0, 0, 0, "#fde047", 1.3, 0.65);
     root.add(m);
     orbMeshes.set(orb.id, m);
   }
+
+  // Lush 3D wind-swaying grass tufts & meadow wildflowers (2 InstancedMesh draw calls!)
+  addStylizedGrassField(
+    root,
+    [
+      { minX: -7.8, maxX: 7.8, minZ: 3.2, maxZ: 15.2, y: 0.0, avoidX: [-1.8, 1.8] },
+      { minX: -7.8, maxX: 7.8, minZ: -22.5, maxZ: -7.4, y: 0.0, avoidX: [-2.4, 2.4] },
+    ],
+    { count: 210, flowerCount: 54, seed: 101 },
+  );
 
   // ---- 12. Checkpoints ----
   const checkpoints: Checkpoint[] = [

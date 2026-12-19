@@ -12,9 +12,11 @@ import { makeCanvasTex, pbrBox, pbrCyl, pbrStd } from "../../engine/pbr_kit";
 import { disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../../engine/style_core";
 import {
   addDistantFloatingPillars,
+  addGlowHalo,
   addIronChest,
   addPuffyCloudCluster,
   addReferenceCottage,
+  addStylizedGrassField,
   addStylizedTree,
   createStylizedPool,
   makePaintedMetalMat,
@@ -201,9 +203,20 @@ export function buildCourtyardWorld(): CourtyardWorldBuild {
     markNoInk(beam);
 
     rg.add(crystal, ring, beam);
+    addGlowHalo(crystal, 0, 0, 0, "#fbbf24", 1.85, 0.62);
     root.add(rg);
     relayVisuals.push({ id: relay.id, ring, crystal, mat: rMat, beam });
   }
+
+  // Stylized 3D wind-swaying grass & wildflowers on the flanking courtyard lawns (y = 0.28)
+  addStylizedGrassField(
+    root,
+    [
+      { minX: -13.8, maxX: -7.6, minZ: 0.6, maxZ: 11.6, y: 0.28 },
+      { minX: 7.6, maxX: 13.8, minZ: 0.6, maxZ: 11.6, y: 0.28 },
+    ],
+    { count: 110, flowerCount: 32, seed: 303 },
+  );
 
   // ---- 3. Fractured 4-Slab Floating Gravity Bridge (z = -6.5 .. -19.5) ----
   const bridgeSlabs: { group: THREE.Group; baseZ: number; idx: number; glowMat: THREE.MeshLambertMaterial }[] = [];

@@ -1191,6 +1191,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       ti.attackPressed = false;
       ti.dodgePressed = false;
       ti.gravityPulsePressed = false;
+      STYLE_UNIFORMS.uWindTime.value = totalTime;
 
       // ---- LEVEL 3 ACTIVE BRANCH ----
       if (activeLevelRef.current === 3 && curPhase !== "title") {

@@ -15,9 +15,11 @@ import * as THREE from "three";
 import { makeCanvasTex, pbrBox, pbrBrass, pbrCyl, pbrStd } from "../../engine/pbr_kit";
 import { disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../../engine/style_core";
 import {
+  addGlowHalo,
   addIronChest,
   addPuffyCloudCluster,
   addReferenceCottage,
+  addStylizedGrassField,
   addStylizedTree,
   createStylizedPool,
   makePaintedMetalMat,
@@ -690,6 +692,21 @@ export function buildTownWorld(): TownWorldBuild {
     root.add(actor.group);
     return { ...sp, actor, pos: new THREE.Vector3(sp.home[0], 0, sp.home[1]), lastDrawTime: -10 };
   });
+
+  // Glow halos on Gravity Core machine & Abandoned Well portal for mobile bloom parity
+  addGlowHalo(coreMesh, 0, 0, 0, "#38bdf8", 2.2, 0.72);
+  addGlowHalo(root, wellPos.x, 1.15, wellPos.z, "#38bdf8", 2.4, 0.55);
+
+  // Lush 3D wind-swaying grass tufts & wildflowers framing the cobblestone plaza
+  addStylizedGrassField(
+    root,
+    [
+      { minX: -24, maxX: -5, minZ: -12, maxZ: 30, y: 0.0 },
+      { minX: 5, maxX: 28, minZ: 8, maxZ: 30, y: 0.0 },
+      { minX: -22, maxX: 16, minZ: -32, maxZ: -14, y: 0.0 },
+    ],
+    { count: 190, flowerCount: 50, seed: 202 },
+  );
 
   // Batch all static cottages, trees, stalls, barrels, fences, hills & architecture by material (~550 -> ~30 draw calls!)
   mergeStaticMeshesByMaterial(root, [

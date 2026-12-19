@@ -201,6 +201,19 @@ function getSharedBlobTex(): THREE.CanvasTexture {
 const SHARED_BLOB_GEO = new THREE.PlaneGeometry(1.02, 0.68);
 const SHARED_SHADOW_CAPSULE_GEO = new THREE.CapsuleGeometry(0.17, 0.88, 3, 6);
 const SHARED_SHADOW_CAPSULE_MAT = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+const SHARED_DUST_GEO = new THREE.SphereGeometry(0.11, 7, 5);
+const SHARED_RING_GEO = new THREE.RingGeometry(0.26, 0.42, 18);
+
+interface DustPuff {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  velY: number;
+  age: number;
+  life: number;
+}
 
 const CARD_SHADE_VERT = `
 uniform vec4 uUvRect;
@@ -208,9 +221,11 @@ varying vec2 vUv;
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
 varying float vFogDepth;
+varying float vLocalY;
 
 void main() {
   vUv = uv * uUvRect.zw + uUvRect.xy;
+  vLocalY = clamp((position.y + 0.05) / 1.55, 0.0, 1.0);
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vWorldPos = wp.xyz;
   vWorldNormal = normalize(mat3(modelMatrix) * normal);
@@ -226,6 +241,7 @@ varying vec2 vUv;
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
 varying float vFogDepth;
+varying float vLocalY;
 
 uniform sampler2D uMap;
 uniform vec3 uSunDir;
@@ -255,15 +271,16 @@ void main() {
   vec3 viewDir = normalize(cameraPosition - vWorldPos);
   if (!gl_FrontFacing) wn = -wn;
 
-  // Smooth directional scene ramp across curved billboard normal (uSunDir is pre-normalized)
+  // Crisp curved-normal cel ramp + subtle boot/ground ambient occlusion
   float ndl = dot(wn, uSunDir);
-  float litMask = smoothstep(-0.35, 0.45, ndl);
-  vec3 sceneTint = mix(uCharShadeCol, uCharLitCol, litMask);
+  float litMask = smoothstep(-0.24, 0.36, ndl);
+  float footAo = mix(0.76, 1.0, smoothstep(0.0, 0.24, vLocalY));
+  vec3 sceneTint = mix(uCharShadeCol, uCharLitCol, litMask) * mix(1.0, footAo, inkProtect);
 
-  // Subtle top/edge rim light matching reference character integration
+  // Crisp Fresnel rim highlight for 3D character separation against terrain
   float ndv = 1.0 - max(dot(wn, viewDir), 0.0);
   float fresnel = ndv * ndv;
-  vec3 rim = uCharRimCol * fresnel * uCharRimStrength * inkProtect;
+  vec3 rim = uCharRimCol * fresnel * (uCharRimStrength * 1.35) * inkProtect;
 
   // Dramatic practical point-light split (Glowing Flower / Ancient Machine Core)
   vec3 accentLift = vec3(0.0);
@@ -334,6 +351,15 @@ export class GameDoodleActor {
   private seed: number;
   private scale: number;
   private isNpc: boolean;
+  private dustPuffs: DustPuff[] = [];
+  private dustCursor = 0;
+  private landRing: THREE.Mesh | null = null;
+  private landRingMat: THREE.MeshBasicMaterial | null = null;
+  private landRingWorld = new THREE.Vector3();
+  private landRingAge = -1;
+  private prevStepHalf = -1;
+  private prevGrounded = true;
+  private prevUpdateTime = -1;
 
   constructor(outfit: Outfit = HERO_OUTFIT, opts: { scale?: number; seed?: number; isNpc?: boolean } = {}) {
     this.outfit = outfit;
@@ -373,9 +399,61 @@ export class GameDoodleActor {
 
     this.pivot.add(this.mesh, this.shadowCapsule, this.blob);
     this.group.add(this.pivot);
+
+    // Lightweight pooled footstep dust & landing ring VFX for main characters (0ms GC per frame)
+    if (!this.isNpc) {
+      for (let i = 0; i < 6; i++) {
+        const dMat = new THREE.MeshBasicMaterial({
+          color: "#f4efe6",
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        });
+        const dMesh = new THREE.Mesh(SHARED_DUST_GEO, dMat);
+        dMesh.visible = false;
+        dMesh.renderOrder = 1;
+        this.group.add(dMesh);
+        this.dustPuffs.push({
+          mesh: dMesh,
+          mat: dMat,
+          worldX: 0,
+          worldY: 0,
+          worldZ: 0,
+          velY: 0.45,
+          age: -1,
+          life: 0.42,
+        });
+      }
+      this.landRingMat = new THREE.MeshBasicMaterial({
+        color: "#e0f2fe",
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.landRing = new THREE.Mesh(SHARED_RING_GEO, this.landRingMat);
+      this.landRing.rotation.x = -Math.PI / 2;
+      this.landRing.visible = false;
+      this.landRing.renderOrder = 1;
+      this.group.add(this.landRing);
+    }
+
     // CRITICAL: Tag entire character group NOINK so the 3D World InkPass never boxes or double-outlines them!
     markNoInk(this.group);
     liveActors.add(this);
+  }
+
+  private spawnDustPuff(wx: number, wy: number, wz: number, life = 0.42): void {
+    if (this.dustPuffs.length === 0) return;
+    const p = this.dustPuffs[this.dustCursor % this.dustPuffs.length];
+    this.dustCursor++;
+    p.worldX = wx + (Math.random() - 0.5) * 0.22;
+    p.worldY = wy + 0.08;
+    p.worldZ = wz + (Math.random() - 0.5) * 0.22;
+    p.velY = 0.45 + Math.random() * 0.25;
+    p.age = 0;
+    p.life = life;
+    p.mesh.visible = true;
   }
 
   /** Called automatically when Graphics Quality changes to free old VRAM immediately. */
@@ -404,7 +482,12 @@ export class GameDoodleActor {
    */
   private ensureAtlas(rawScaleK: number): AtlasState {
     const isSingleSlot = actorPerf.singleCanvas;
-    const effectiveK = isSingleSlot ? rawScaleK : this.isNpc ? Math.min(rawScaleK, 0.34) : rawScaleK;
+    // Keep main characters (Hero / Thief) razor-sharp on mobile while NPCs stay ultra-compact
+    const effectiveK = isSingleSlot
+      ? rawScaleK
+      : this.isNpc
+        ? Math.min(rawScaleK, 0.34)
+        : Math.max(rawScaleK, 0.64);
     if (this.atlas && this.atlas.scaleK === effectiveK) {
       return this.atlas;
     }
@@ -433,7 +516,7 @@ export class GameDoodleActor {
     atlasTex.generateMipmaps = false;
     atlasTex.minFilter = THREE.LinearFilter;
     atlasTex.magFilter = THREE.LinearFilter;
-    atlasTex.anisotropy = actorPerf.anisotropy;
+    atlasTex.anisotropy = Math.max(2, actorPerf.anisotropy);
 
     const scratchCv = document.createElement("canvas");
     scratchCv.width = cellW;
@@ -733,6 +816,65 @@ export class GameDoodleActor {
     } else {
       this.blob.visible = false;
     }
+
+    // Update footstep dust puffs & landing ring VFX
+    if (this.dustPuffs.length > 0) {
+      const dtVfx = this.prevUpdateTime < 0 ? 0.016 : Math.min(0.05, Math.max(0, timeSec - this.prevUpdateTime));
+      this.prevUpdateTime = timeSec;
+
+      if (!this.prevGrounded && grounded) {
+        this.spawnDustPuff(pos.x - 0.16, pos.y, pos.z, 0.45);
+        this.spawnDustPuff(pos.x + 0.16, pos.y, pos.z, 0.45);
+        if (this.landRing) {
+          this.landRingWorld.set(pos.x, pos.y + (gravDir < 0 ? 0.03 : -0.03), pos.z);
+          this.landRingAge = 0;
+          this.landRing.visible = true;
+        }
+      }
+      this.prevGrounded = grounded;
+
+      if (mode === "walk" && grounded) {
+        const stepHalf = Math.floor(cyc * 2);
+        if (stepHalf !== this.prevStepHalf) {
+          this.prevStepHalf = stepHalf;
+          this.spawnDustPuff(pos.x, pos.y, pos.z, 0.36);
+        }
+      } else {
+        this.prevStepHalf = -1;
+      }
+
+      const gx = this.group.position.x;
+      const gy = this.group.position.y;
+      const gz = this.group.position.z;
+      for (let i = 0; i < this.dustPuffs.length; i++) {
+        const p = this.dustPuffs[i];
+        if (p.age < 0) continue;
+        p.age += dtVfx;
+        if (p.age >= p.life) {
+          p.age = -1;
+          p.mesh.visible = false;
+          continue;
+        }
+        const k = p.age / p.life;
+        p.worldY += p.velY * dtVfx * (gravDir < 0 ? 1 : -1);
+        p.mesh.position.set(p.worldX - gx, p.worldY - gy, p.worldZ - gz);
+        p.mesh.scale.setScalar((0.75 + k * 1.15) * this.scale);
+        p.mat.opacity = (1 - k) * (1 - k) * 0.42;
+      }
+
+      if (this.landRing && this.landRingMat && this.landRingAge >= 0) {
+        this.landRingAge += dtVfx;
+        const rk = this.landRingAge / 0.34;
+        if (rk >= 1) {
+          this.landRingAge = -1;
+          this.landRing.visible = false;
+        } else {
+          this.landRing.position.set(this.landRingWorld.x - gx, this.landRingWorld.y - gy, this.landRingWorld.z - gz);
+          this.landRing.scale.setScalar((0.65 + rk * 1.75) * this.scale);
+          this.landRingMat.opacity = (1 - rk) * 0.55;
+        }
+      }
+    }
   }
 
   dispose(): void {
@@ -740,5 +882,7 @@ export class GameDoodleActor {
     this.clearTextureCaches();
     this.mat.dispose();
     (this.blob.material as THREE.Material).dispose();
+    for (const p of this.dustPuffs) p.mat.dispose();
+    this.landRingMat?.dispose();
   }
 }

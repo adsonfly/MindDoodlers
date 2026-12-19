@@ -10,7 +10,7 @@
  *    3-tone puffy NOINK clouds, and hazy distant floating cliff spires
  */
 import * as THREE from "three";
-import { applyStylizedToon, markNoInk } from "./style_core";
+import { STYLE_UNIFORMS, applyStylizedToon, markNoInk } from "./style_core";
 import { getKitTextureScale, makeCanvasTex, pbrBox, pbrBrass, pbrCyl, pbrStd } from "./pbr_kit";
 import { BoundedAssetCache } from "./performanceManager";
 
@@ -428,6 +428,8 @@ export interface StylizedPool {
   chestWood?: THREE.Material;
   chestIron?: THREE.Material;
   chestGold?: THREE.Material;
+  contactShadowMat?: THREE.Material;
+  inkHullMat?: THREE.Material;
 }
 
 export function createStylizedPool(): StylizedPool {
@@ -435,6 +437,261 @@ export function createStylizedPool(): StylizedPool {
     awningMats: new Map(),
     leafMats: new Map(),
   };
+}
+
+let sharedContactTex: THREE.CanvasTexture | null = null;
+function getSharedContactTex(): THREE.CanvasTexture {
+  if (!sharedContactTex) {
+    sharedContactTex = makeCanvasTex(96, 96, (g) => {
+      g.clearRect(0, 0, 96, 96);
+      const gr = g.createRadialGradient(48, 48, 6, 48, 48, 46);
+      gr.addColorStop(0, "rgba(22, 16, 38, 0.56)");
+      gr.addColorStop(0.55, "rgba(22, 16, 38, 0.22)");
+      gr.addColorStop(1, "rgba(22, 16, 38, 0.0)");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 96, 96);
+    });
+    sharedContactTex.generateMipmaps = false;
+    sharedContactTex.minFilter = THREE.LinearFilter;
+    sharedContactTex.userData.shared = true;
+  }
+  return sharedContactTex;
+}
+
+let sharedGlowTex: THREE.CanvasTexture | null = null;
+function getSharedGlowTex(): THREE.CanvasTexture {
+  if (!sharedGlowTex) {
+    sharedGlowTex = makeCanvasTex(96, 96, (g) => {
+      g.clearRect(0, 0, 96, 96);
+      const gr = g.createRadialGradient(48, 48, 2, 48, 48, 46);
+      gr.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+      gr.addColorStop(0.32, "rgba(255, 255, 255, 0.45)");
+      gr.addColorStop(0.7, "rgba(255, 255, 255, 0.12)");
+      gr.addColorStop(1, "rgba(255, 255, 255, 0.0)");
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 96, 96);
+    });
+    sharedGlowTex.generateMipmaps = false;
+    sharedGlowTex.minFilter = THREE.LinearFilter;
+    sharedGlowTex.userData.shared = true;
+  }
+  return sharedGlowTex;
+}
+
+/** Add a soft ground-contact AO shadow disc so props feel planted even when real-time shadows are off on mobile. */
+export function addContactShadowDisc(
+  parent: THREE.Object3D,
+  x: number,
+  y: number,
+  z: number,
+  radius = 1.0,
+  pool?: StylizedPool,
+): THREE.Mesh {
+  const mat =
+    pool?.contactShadowMat ??
+    (() => {
+      const m = new THREE.MeshBasicMaterial({
+        map: getSharedContactTex(),
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      if (pool) pool.contactShadowMat = m;
+      return m;
+    })();
+  const disc = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2), mat);
+  disc.rotation.x = -Math.PI / 2;
+  disc.position.set(x, y + 0.015, z);
+  disc.renderOrder = 0;
+  markNoInk(disc);
+  parent.add(disc);
+  return disc;
+}
+
+/** Add a mobile-cheap BackSide inverted-hull plum ink outline around a hero prop mesh. */
+export function addInkHull(srcMesh: THREE.Mesh, thicknessScale = 1.05, pool?: StylizedPool): THREE.Mesh {
+  const mat =
+    pool?.inkHullMat ??
+    (() => {
+      const m = new THREE.MeshBasicMaterial({
+        color: "#241726",
+        side: THREE.BackSide,
+      });
+      if (pool) pool.inkHullMat = m;
+      return m;
+    })();
+  const hull = new THREE.Mesh(srcMesh.geometry.clone(), mat);
+  hull.position.copy(srcMesh.position);
+  hull.rotation.copy(srcMesh.rotation);
+  hull.scale.copy(srcMesh.scale).multiplyScalar(thicknessScale);
+  hull.castShadow = false;
+  hull.receiveShadow = false;
+  markNoInk(hull);
+  srcMesh.parent?.add(hull);
+  return hull;
+}
+
+/** Add a soft additive radial glow billboard for mobile Bloom parity around flowers, orbs, lanterns & relays. */
+export function addGlowHalo(
+  parent: THREE.Object3D,
+  x: number,
+  y: number,
+  z: number,
+  colorHex: string,
+  size = 1.8,
+  opacity = 0.65,
+): THREE.Sprite {
+  const mat = new THREE.SpriteMaterial({
+    map: getSharedGlowTex(),
+    color: colorHex,
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const sp = new THREE.Sprite(mat);
+  sp.position.set(x, y, z);
+  sp.scale.set(size, size, 1);
+  markNoInk(sp);
+  parent.add(sp);
+  return sp;
+}
+
+export interface GrassPatchRect {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  y?: number;
+  /** Optional exclusion box (e.g. cobble path) where grass won't spawn */
+  avoidX?: [number, number];
+}
+
+/**
+ * Scatter stylized 3D wind-swaying grass tufts & colorful meadow wildflowers in 2 InstancedMesh draw calls!
+ */
+export function addStylizedGrassField(
+  parent: THREE.Object3D,
+  patches: GrassPatchRect[],
+  opts: { count?: number; flowerCount?: number; seed?: number } = {},
+): void {
+  const tuftCount = opts.count ?? 180;
+  const flowerCount = opts.flowerCount ?? 48;
+  let s = ((opts.seed ?? 77) * 9301 + 49297) >>> 0;
+  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+
+  const samplePoint = (): [number, number, number] | null => {
+    for (let tries = 0; tries < 8; tries++) {
+      const p = patches[Math.floor(rnd() * patches.length)];
+      const x = p.minX + rnd() * (p.maxX - p.minX);
+      const z = p.minZ + rnd() * (p.maxZ - p.minZ);
+      if (p.avoidX && x >= p.avoidX[0] && x <= p.avoidX[1]) continue;
+      return [x, p.y ?? 0, z];
+    }
+    return null;
+  };
+
+  // Sculpted 3-blade stylized grass tuft geometry with dark-root -> sunny-tip vertex colors
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colors: number[] = [];
+  const rootCol = new THREE.Color("#3b7324");
+  const tipCol = new THREE.Color("#9be05a");
+  const bladeAngles = [0, 2.094, 4.188];
+
+  for (const ang of bladeAngles) {
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const lean = 0.08;
+    const h = 0.34;
+    const w = 0.075;
+    const p0 = [-sa * w + ca * 0.03, 0, ca * w + sa * 0.03];
+    const p1 = [sa * w + ca * 0.03, 0, -ca * w + sa * 0.03];
+    const p2 = [ca * (0.03 + lean), h, sa * (0.03 + lean)];
+    positions.push(...p0, ...p1, ...p2);
+    normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    colors.push(rootCol.r, rootCol.g, rootCol.b, rootCol.r, rootCol.g, rootCol.b, tipCol.r, tipCol.g, tipCol.b);
+  }
+  const tuftGeo = new THREE.BufferGeometry();
+  tuftGeo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  tuftGeo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  tuftGeo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+
+  const tuftMat = new THREE.MeshLambertMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+  });
+  applyStylizedToon(tuftMat, { shadeFloor: 0.52, rimBoost: 0.7 });
+  const prevGrassCompile = tuftMat.onBeforeCompile;
+  tuftMat.onBeforeCompile = (shader, renderer) => {
+    prevGrassCompile?.(shader, renderer);
+    shader.uniforms.uWindTime = STYLE_UNIFORMS.uWindTime;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nuniform float uWindTime;")
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        float tipW = smoothstep(0.05, 0.34, position.y);
+        vec4 instW = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float sway = sin(uWindTime * 2.4 + instW.x * 0.7 + instW.z * 0.55) * 0.09 * tipW;
+        transformed.x += sway;
+        transformed.z += sway * 0.55;`,
+      );
+  };
+  tuftMat.customProgramCacheKey = () => "stylized_toon_grass_wind";
+
+  const grassInst = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
+  grassInst.castShadow = false;
+  grassInst.receiveShadow = true;
+  markNoInk(grassInst);
+
+  const dummy = new THREE.Object3D();
+  const tint = new THREE.Color();
+  let placed = 0;
+  for (let i = 0; i < tuftCount; i++) {
+    const pt = samplePoint();
+    if (!pt) continue;
+    dummy.position.set(pt[0], pt[1], pt[2]);
+    dummy.rotation.set(0, rnd() * Math.PI * 2, 0);
+    const sc = 0.75 + rnd() * 0.65;
+    dummy.scale.set(sc, sc * (0.85 + rnd() * 0.45), sc);
+    dummy.updateMatrix();
+    grassInst.setMatrixAt(placed, dummy.matrix);
+    tint.setHSL(0.25 + (rnd() - 0.5) * 0.04, 0.62, 0.48 + rnd() * 0.1);
+    grassInst.setColorAt(placed, tint);
+    placed++;
+  }
+  grassInst.count = placed;
+  grassInst.instanceMatrix.needsUpdate = true;
+  if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
+  parent.add(grassInst);
+
+  if (flowerCount > 0) {
+    const flGeo = new THREE.OctahedronGeometry(0.09, 0);
+    const flMat = new THREE.MeshLambertMaterial({ color: "#ffffff" });
+    applyStylizedToon(flMat, { shadeFloor: 0.6, rimBoost: 1.0 });
+    const flInst = new THREE.InstancedMesh(flGeo, flMat, flowerCount);
+    markNoInk(flInst);
+    const palette = ["#fef08a", "#ffffff", "#bae6fd", "#fda4af"];
+    let fPlaced = 0;
+    for (let i = 0; i < flowerCount; i++) {
+      const pt = samplePoint();
+      if (!pt) continue;
+      dummy.position.set(pt[0], pt[1] + 0.18, pt[2]);
+      dummy.rotation.set(rnd() * 0.3, rnd() * Math.PI * 2, rnd() * 0.3);
+      dummy.scale.set(1.0, 0.55, 1.0);
+      dummy.updateMatrix();
+      flInst.setMatrixAt(fPlaced, dummy.matrix);
+      tint.set(palette[i % palette.length]);
+      flInst.setColorAt(fPlaced, tint);
+      fPlaced++;
+    }
+    flInst.count = fPlaced;
+    flInst.instanceMatrix.needsUpdate = true;
+    if (flInst.instanceColor) flInst.instanceColor.needsUpdate = true;
+    parent.add(flInst);
+  }
 }
 
 // =========================================================================
@@ -655,7 +912,9 @@ export function addStylizedTree(
     m.castShadow = true;
     m.receiveShadow = true;
     g.add(m);
+    if (i < 3) addInkHull(m, 1.045, pool);
   }
+  addContactShadowDisc(g, 0, 0, 0, 1.75 * crownScale, pool);
 
   parent.add(g);
   return g;
@@ -698,9 +957,12 @@ export function addIronChest(
       return m;
     })();
 
-  pbrBox(g, 0.98, 0.52, 0.62, wood, 0, 0.26, 0, { radius: 0.03 });
+  const baseBox = pbrBox(g, 0.98, 0.52, 0.62, wood, 0, 0.26, 0, { radius: 0.03 });
   // Clean beveled trunk lid (solid closed geometry for razor-sharp 3D InkPass silhouette)
-  pbrBox(g, 1.02, 0.24, 0.66, wood, 0, 0.62, 0, { radius: 0.09 });
+  const lidBox = pbrBox(g, 1.02, 0.24, 0.66, wood, 0, 0.62, 0, { radius: 0.09 });
+  addInkHull(baseBox, 1.05, pool);
+  addInkHull(lidBox, 1.05, pool);
+  addContactShadowDisc(g, 0, 0, 0, 0.85, pool);
 
   // Iron bands + brass lock plate
   for (const bx of [-0.34, 0.34]) {
