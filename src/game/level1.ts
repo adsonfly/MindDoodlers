@@ -404,6 +404,17 @@ export function buildLevel1(): Level1SceneRefs {
   addStylizedTree(root, 7.0, 5.2, { height: 4.3, crownScale: 1.06, seed: 14, leafTop: "#5aa837", leafBot: "#3a7428", pool });
   addBoulderCluster(root, -6.4, 9.5, 1.15, "#a69c8e", 21);
   addBoulderCluster(root, 6.2, 8.2, 1.0, "#9d9284", 22);
+  colliders.push(
+    { id: "l1_signpost", minX: 2.05, maxX: 2.55, minY: 0, maxY: 1.6, minZ: 10.35, maxZ: 10.85, kind: "wall" },
+    { id: "l1_chest_nw", minX: -4.95, maxX: -3.85, minY: 0, maxY: 1.0, minZ: 9.95, maxZ: 10.85, kind: "wall" },
+    { id: "l1_chest_e", minX: 4.25, maxX: 5.35, minY: 0, maxY: 1.0, minZ: 5.75, maxZ: 6.65, kind: "wall" },
+    { id: "l1_tree_1", minX: -7.3, maxX: -6.3, minY: 0, maxY: 4.0, minZ: 12.3, maxZ: 13.3, kind: "wall" },
+    { id: "l1_tree_2", minX: -7.7, maxX: -6.7, minY: 0, maxY: 4.0, minZ: 5.9, maxZ: 6.9, kind: "wall" },
+    { id: "l1_tree_3", minX: 6.1, maxX: 7.1, minY: 0, maxY: 4.0, minZ: 11.7, maxZ: 12.7, kind: "wall" },
+    { id: "l1_tree_4", minX: 6.5, maxX: 7.5, minY: 0, maxY: 4.0, minZ: 4.7, maxZ: 5.7, kind: "wall" },
+    { id: "l1_boulder_w", minX: -7.2, maxX: -5.6, minY: 0, maxY: 1.6, minZ: 8.7, maxZ: 10.3, kind: "wall" },
+    { id: "l1_boulder_e", minX: 5.4, maxX: 7.0, minY: 0, maxY: 1.5, minZ: 7.4, maxZ: 9.0, kind: "wall" },
+  );
 
   // ---- 2. Deep Canyon, Sculpted Cliffs & Stylized Cerulean River (z = -6.5 .. +2.5) ----
   const canyonFloorMat = pbrWetGround("#524a42", 301, [6, 4]);
@@ -586,12 +597,22 @@ export function buildLevel1(): Level1SceneRefs {
   addTerrainBlock("overhead_3", 7.4, 1.1, 5.0, ruinStoneMat, 0.0, 6.75, -8.9, "overhead", 0.18);
   pbrBox(root, 6.8, 0.12, 0.28, cyanMossMat, 0.0, 6.18, -6.7, { radius: 0.04, cast: false });
 
-  // Ornate stepped stone pillars flanking the sky arches
+  // Ornate stepped stone pillars flanking the sky arches (solid obstacles!)
   for (const [px, pz] of [[-5.6, 4.4], [4.5, 4.4], [-4.8, -9.2], [4.8, -9.2]] as const) {
     const pil = pbrBox(root, 1.15, 7.4, 1.15, ruinStoneMat, px, 3.6, pz, { radius: 0.1 });
     pbrBox(root, 1.5, 0.45, 1.5, ruinStoneMat, px, 0.22, pz, { radius: 0.06 });
     pbrBox(root, 1.45, 0.42, 1.45, ruinStoneMat, px, 6.95, pz, { radius: 0.06 });
     camBlockers.push(pil);
+    colliders.push({
+      id: `l1_pillar_${px}_${pz}`,
+      minX: px - 0.72,
+      maxX: px + 0.72,
+      minY: 0,
+      maxY: 7.2,
+      minZ: pz - 0.72,
+      maxZ: pz + 0.72,
+      kind: "wall",
+    });
   }
 
   // ---- 6. Checkpoint B: Golden Gravity Restore Crystal ----
@@ -629,6 +650,15 @@ export function buildLevel1(): Level1SceneRefs {
   addStylizedTree(root, 6.7, -18.8, { height: 4.9, crownScale: 1.16, seed: 34, leafTop: "#64b338", leafBot: "#3e7d2b", pool });
   addBoulderCluster(root, 5.4, -14.0, 1.0, "#9d9284", 35);
   addBoulderCluster(root, -5.6, -14.2, 1.0, "#94897c", 36);
+  colliders.push(
+    { id: "l1_chest_far", minX: -4.75, maxX: -3.65, minY: 0, maxY: 1.0, minZ: -12.25, maxZ: -11.35, kind: "wall" },
+    { id: "l1_tree_5", minX: -7.4, maxX: -6.4, minY: 0, maxY: 4.0, minZ: -10.3, maxZ: -9.3, kind: "wall" },
+    { id: "l1_tree_6", minX: 6.5, maxX: 7.5, minY: 0, maxY: 4.0, minZ: -11.3, maxZ: -10.3, kind: "wall" },
+    { id: "l1_tree_7", minX: -7.0, maxX: -6.0, minY: 0, maxY: 4.0, minZ: -19.3, maxZ: -18.3, kind: "wall" },
+    { id: "l1_tree_8", minX: 6.2, maxX: 7.2, minY: 0, maxY: 4.0, minZ: -19.3, maxZ: -18.3, kind: "wall" },
+    { id: "l1_boulder_fe", minX: 4.6, maxX: 6.2, minY: 0, maxY: 1.5, minZ: -14.8, maxZ: -13.2, kind: "wall" },
+    { id: "l1_boulder_fw", minX: -6.4, maxX: -4.8, minY: 0, maxY: 1.5, minZ: -15.0, maxZ: -13.4, kind: "wall" },
+  );
 
   // ---- 8. Ornate Stylized Ancient Tower (`short19` crisp architectural silhouette) ----
   const towerMat = pbrStd("#ffffff", {

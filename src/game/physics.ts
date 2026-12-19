@@ -23,6 +23,152 @@ export const PHYS = {
 
 const JUMP_SPEED = Math.sqrt(2 * PHYS.gravity * PHYS.jumpHeight);
 
+export interface XZPoint {
+  x: number;
+  z: number;
+}
+
+/**
+ * Push a circular actor cleanly out of any overlapping solid AABB colliders using the
+ * shortest horizontal penetration axis. Works even when velocity is zero (e.g. knockback,
+ * dodge dashes, moving enemies pushing the player, or spawn adjustments).
+ * Returns whether any collision pushout occurred (and optionally writes outward normal).
+ */
+export function resolveCircleVsAABBs(
+  pos: XZPoint,
+  feetY: number,
+  height: number,
+  radius: number,
+  colliders: ReadonlyArray<BoxCollider>,
+  gravDir: -1 | 1 = -1,
+  outNormal?: XZPoint,
+): boolean {
+  const botY = gravDir < 0 ? feetY : feetY - height;
+  const topY = gravDir < 0 ? feetY + height : feetY;
+  let collided = false;
+  let nxSum = 0;
+  let nzSum = 0;
+
+  // Two passes resolve corner wedges cleanly without allocations
+  for (let pass = 0; pass < 2; pass++) {
+    let passHit = false;
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      if (c.active === false) continue;
+      if (c.kind === "ground" || c.kind === "overhead") continue;
+      if (topY <= c.minY + 0.04 || botY >= c.maxY - 0.04) continue;
+
+      const closestX = Math.max(c.minX, Math.min(pos.x, c.maxX));
+      const closestZ = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
+      const dx = pos.x - closestX;
+      const dz = pos.z - closestZ;
+      const distSq = dx * dx + dz * dz;
+
+      if (distSq >= radius * radius) continue;
+
+      passHit = true;
+      collided = true;
+      if (distSq > 1e-8) {
+        const dist = Math.sqrt(distSq);
+        const push = radius - dist;
+        const nx = dx / dist;
+        const nz = dz / dist;
+        pos.x += nx * push;
+        pos.z += nz * push;
+        nxSum += nx;
+        nzSum += nz;
+      } else {
+        // Center is strictly inside AABB — eject along minimum penetration axis
+        const penL = pos.x - c.minX + radius;
+        const penR = c.maxX - pos.x + radius;
+        const penB = pos.z - c.minZ + radius;
+        const penF = c.maxZ - pos.z + radius;
+        const minPen = Math.min(penL, penR, penB, penF);
+        if (minPen === penL) {
+          pos.x = c.minX - radius;
+          nxSum -= 1;
+        } else if (minPen === penR) {
+          pos.x = c.maxX + radius;
+          nxSum += 1;
+        } else if (minPen === penB) {
+          pos.z = c.minZ - radius;
+          nzSum -= 1;
+        } else {
+          pos.z = c.maxZ + radius;
+          nzSum += 1;
+        }
+      }
+    }
+    if (!passHit) break;
+  }
+
+  if (collided && outNormal) {
+    const nLen = Math.hypot(nxSum, nzSum);
+    if (nLen > 1e-5) {
+      outNormal.x = nxSum / nLen;
+      outNormal.z = nzSum / nLen;
+    } else {
+      outNormal.x = 0;
+      outNormal.z = 0;
+    }
+  }
+  return collided;
+}
+
+/**
+ * Treat two characters as solid physical obstacles so they can NEVER overlap or merge.
+ * Weights control how much each actor yields (e.g. Hero vs Thief = 0.5 / 0.5;
+ * Hero vs massive Boss = 1.0 / 0.0; Hero vs NPC = 0.78 / 0.22).
+ */
+export function separateSolidActors(
+  a: XZPoint,
+  radiusA: number,
+  b: XZPoint,
+  radiusB: number,
+  weightA = 0.5,
+  weightB = 0.5,
+): boolean {
+  const minDist = radiusA + radiusB;
+  const dx = a.x - b.x;
+  const dz = a.z - b.z;
+  const distSq = dx * dx + dz * dz;
+  if (distSq >= minDist * minDist) return false;
+
+  const wSum = weightA + weightB;
+  const wa = wSum > 0 ? weightA / wSum : 0.5;
+  const wb = wSum > 0 ? weightB / wSum : 0.5;
+
+  if (distSq > 1e-8) {
+    const dist = Math.sqrt(distSq);
+    const overlap = minDist - dist;
+    const nx = dx / dist;
+    const nz = dz / dist;
+    a.x += nx * overlap * wa;
+    a.z += nz * overlap * wa;
+    b.x -= nx * overlap * wb;
+    b.z -= nz * overlap * wb;
+  } else {
+    // Exact overlap fallback — separate deterministically along +Z/-Z
+    a.z += minDist * wa;
+    b.z -= minDist * wb;
+  }
+  return true;
+}
+
+/** Keep a circular actor inside a round arena boundary centered at (centerX, centerZ). */
+export function clampToCircle(pos: XZPoint, maxRadius: number, centerX = 0, centerZ = 0): boolean {
+  const dx = pos.x - centerX;
+  const dz = pos.z - centerZ;
+  const rSq = dx * dx + dz * dz;
+  if (rSq <= maxRadius * maxRadius) return false;
+  const r = Math.sqrt(rSq);
+  pos.x = centerX + (dx / r) * maxRadius;
+  pos.z = centerZ + (dz / r) * maxRadius;
+  return true;
+}
+
+const pushNormalScratch: XZPoint = { x: 0, z: 0 };
+
 export function stepPlayerPhysics(
   player: PlayerState,
   input: InputState,
@@ -155,6 +301,15 @@ export function stepPlayerPhysics(
           player.vel.z = 0;
         }
       }
+    }
+  }
+
+  // Solid depenetration fallback for zero-velocity / corner-overlap / pushed-in cases
+  if (resolveCircleVsAABBs(player.pos, player.pos.y, h, r, nearColliders, player.gravDir, pushNormalScratch)) {
+    const vn = player.vel.x * pushNormalScratch.x + player.vel.z * pushNormalScratch.z;
+    if (vn < 0) {
+      player.vel.x -= pushNormalScratch.x * vn;
+      player.vel.z -= pushNormalScratch.z * vn;
     }
   }
 

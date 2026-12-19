@@ -161,6 +161,12 @@ export function buildCourtyardWorld(): CourtyardWorldBuild {
   addStylizedTree(root, 12.6, 0.2, { height: 4.6, crownScale: 1.1, seed: 47, pool });
   addIronChest(root, -6.2, 0, 11.6, 0.4, 1.0, pool);
   addIronChest(root, 6.4, 0, 11.5, -0.35, 1.0, pool);
+  colliders.push(
+    { id: "court_tree_w", minX: -13.1, maxX: -12.1, minY: 0, maxY: 3.8, minZ: -0.3, maxZ: 0.7, kind: "wall" },
+    { id: "court_tree_e", minX: 12.1, maxX: 13.1, minY: 0, maxY: 3.8, minZ: -0.3, maxZ: 0.7, kind: "wall" },
+    { id: "court_chest_w", minX: -6.75, maxX: -5.65, minY: 0, maxY: 1.0, minZ: 11.15, maxZ: 12.05, kind: "wall" },
+    { id: "court_chest_e", minX: 5.85, maxX: 6.95, minY: 0, maxY: 1.0, minZ: 11.05, maxZ: 11.95, kind: "wall" },
+  );
 
   // ---- 2. Two Interactive Pendulum Relays (West & East Courtyard) ----
   const relayVisuals: {
@@ -206,6 +212,16 @@ export function buildCourtyardWorld(): CourtyardWorldBuild {
     addGlowHalo(crystal, 0, 0, 0, "#fbbf24", 1.85, 0.62);
     root.add(rg);
     relayVisuals.push({ id: relay.id, ring, crystal, mat: rMat, beam });
+    colliders.push({
+      id: `court_relay_${relay.id}`,
+      minX: relay.x - 1.15,
+      maxX: relay.x + 1.15,
+      minY: 0,
+      maxY: 2.8,
+      minZ: relay.z - 1.15,
+      maxZ: relay.z + 1.15,
+      kind: "wall",
+    });
   }
 
   // Stylized 3D wind-swaying grass & wildflowers on the flanking courtyard lawns (y = 0.28)

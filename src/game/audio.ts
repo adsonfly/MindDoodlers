@@ -285,6 +285,87 @@ class SoundEngine {
       osc.stop(now + idx * 0.11 + 0.45);
     });
   }
+
+  /** Escalating 3-hit combo slash: light cut -> crisp reverse cut -> booming finisher slam. */
+  playComboSlash(step: 1 | 2 | 3): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = step === 3 ? "square" : "sawtooth";
+    const startFreq = step === 1 ? 420 : step === 2 ? 540 : 680;
+    const endFreq = step === 1 ? 150 : step === 2 ? 190 : 75;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + (step === 3 ? 0.19 : 0.11));
+    gain.gain.setValueAtTime(step === 3 ? 0.16 : 0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (step === 3 ? 0.21 : 0.13));
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + (step === 3 ? 0.22 : 0.14));
+  }
+
+  /** Ascending pentatonic chime for Candy-Crush-style domino chain pops! */
+  playChainPop(chainIndex: number): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+    const freq = scale[Math.min(scale.length - 1, Math.max(0, chainIndex))];
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const overtone = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    overtone.type = "triangle";
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.18, now + 0.09);
+    overtone.frequency.setValueAtTime(freq * 2, now);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    osc.connect(gain);
+    overtone.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    overtone.start(now);
+    osc.stop(now + 0.22);
+    overtone.stop(now + 0.22);
+  }
+
+  /** Metallic ringing spark clash when Hero & Thief trade strikes simultaneously! */
+  playClash(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [880, 1320, 1980].forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx === 0 ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.72, now + 0.24);
+      gain.gain.setValueAtTime(0.1, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.27);
+    });
+  }
+
+  /** Crisp time-snap shimmer when player pulls off a Perfect Dodge! */
+  playPerfectDodge(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(1240, now + 0.16);
+    gain.gain.setValueAtTime(0.13, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
 }
 
 export const sound = new SoundEngine();

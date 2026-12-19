@@ -21,8 +21,23 @@ import {
 } from "../../engine/style_core";
 import type { BodyMode } from "../../engine/toon";
 import { sound } from "../audio";
+import {
+  type ChainOrb,
+  advanceComboStep,
+  checkBladeClash,
+  countReadyChainOrbs,
+  createComboState,
+  isPerfectDodgeWindow,
+  registerComboHit,
+  resetComboStreak,
+  spawnChainOrbCluster,
+  stepChainOrbs,
+  tickComboState,
+  triggerChainDetonation,
+} from "../chainCombat";
 import { GameDoodleActor, HERO_OUTFIT, THIEF_OUTFIT } from "../character";
-import { PHYS, stepPlayerPhysics } from "../physics";
+import { CombatVfxPool, createSlashArcMesh, updateSlashArcMesh } from "../combatVfx";
+import { PHYS, clampToCircle, resolveCircleVsAABBs, separateSolidActors, stepPlayerPhysics } from "../physics";
 import {
   AD_REWARD_HEARTS,
   MAX_CHANCE_HEARTS,
@@ -32,9 +47,13 @@ import {
   restartSameLevelWithoutAd,
   setPersistedCurrentLevel,
 } from "../progressStorage";
-import type { BoxCollider, HudSnapshot, InputState, PlayerState } from "../types";
+import type { BoxCollider, CombatPopupDto, HudSnapshot, InputState, PlayerState } from "../types";
 import { buildBunkerWorld, type BunkerWorldBuild } from "./bunkerWorld";
 import {
+  GUARDIAN_COLLISION_RADIUS,
+  HERO_COLLISION_RADIUS,
+  NPC_COLLISION_RADIUS,
+  THIEF_COLLISION_RADIUS,
   applyGravityPulseToThief,
   applyPlayerHitToBoss,
   applyPlayerHitToThief,
@@ -135,7 +154,10 @@ export class Level02Controller {
   private pulseRingMat: THREE.MeshBasicMaterial;
   private pulseRingA: THREE.Mesh;
   private pulseRingB: THREE.Mesh;
-  private attackArcMesh: THREE.Mesh;
+  private heroSlash: THREE.Group;
+  private thiefSlash: THREE.Group;
+  private vfx: CombatVfxPool;
+  private heroHitFlash = 0;
 
   private state: Level2State = "LEVEL2_INTRO";
   private save: Level2SaveData;
@@ -218,6 +240,27 @@ export class Level02Controller {
   private elevatorLiftY = 0;
   private hasCore = false;
   private coreDropped = false;
+
+  // Chain-Smash Combo, Domino Orbs & Floating Combat Popups
+  private combo = createComboState();
+  private chainOrbs: ChainOrb[] = [];
+  private popups: Array<{
+    id: number;
+    wx: number;
+    wy: number;
+    wz: number;
+    text: string;
+    color: string;
+    age: number;
+    life: number;
+    big: boolean;
+  }> = [];
+  private nextPopupId = 1;
+  private currentSwingStep: 1 | 2 | 3 = 1;
+  private currentSwingColor = "#38bdf8";
+  private afterimageTimer = 0;
+  private _projV = new THREE.Vector3();
+  private prevBossSealCount = 3;
 
   // Feedback & Toast
   private toastText: string | null = null;
@@ -335,15 +378,11 @@ export class Level02Controller {
     markNoInk(this.pulseWaveGroup);
     this.root.add(this.pulseWaveGroup);
 
-    // Melee Attack Slash Arc
-    this.attackArcMesh = new THREE.Mesh(
-      new THREE.TorusGeometry(1.45, 0.12, 6, 18, Math.PI * 0.75),
-      new THREE.MeshBasicMaterial({ color: "#e0f2fe", transparent: true, opacity: 0.85, depthWrite: false }),
-    );
-    this.attackArcMesh.rotation.x = Math.PI / 2;
-    this.attackArcMesh.visible = false;
-    markNoInk(this.attackArcMesh);
-    this.root.add(this.attackArcMesh);
+    // Directional Melee Slash Arcs & Zero-GC Pooled Impact Sparks/Rings
+    this.heroSlash = createSlashArcMesh(0.95, 2.15, "#38bdf8");
+    this.thiefSlash = createSlashArcMesh(0.85, 1.95, "#f43f5e");
+    this.vfx = new CombatVfxPool(32, 6, 10, 12);
+    this.root.add(this.heroSlash, this.thiefSlash, this.vfx.group);
 
     this.player = {
       pos: new THREE.Vector3(0, 0, 31.5),
@@ -366,6 +405,89 @@ export class Level02Controller {
   private showToast(msg: string, sec = 2.0): void {
     this.toastText = msg;
     this.toastTimer = sec;
+  }
+
+  private spawnPopup(
+    wx: number,
+    wy: number,
+    wz: number,
+    text: string,
+    color: string,
+    big = false,
+    life = 0.78,
+  ): void {
+    if (this.popups.length >= 6) {
+      this.popups.shift();
+    }
+    this.popups.push({
+      id: this.nextPopupId++,
+      wx,
+      wy,
+      wz,
+      text,
+      color,
+      age: 0,
+      life,
+      big,
+    });
+  }
+
+  private projectPopups(camera: THREE.PerspectiveCamera): CombatPopupDto[] {
+    if (this.popups.length === 0) return [];
+    const out: CombatPopupDto[] = [];
+    for (let i = 0; i < this.popups.length; i++) {
+      const p = this.popups[i];
+      this._projV.set(p.wx, p.wy + (p.age / p.life) * 0.9, p.wz);
+      this._projV.project(camera);
+      if (this._projV.z > 1) continue;
+      const xPct = Math.max(10, Math.min(90, (this._projV.x * 0.5 + 0.5) * 100));
+      const yPct = Math.max(16, Math.min(80, (-this._projV.y * 0.5 + 0.5) * 100));
+      out.push({
+        id: p.id,
+        xPct,
+        yPct,
+        text: p.text,
+        color: p.color,
+        ageRatio: Math.min(1, p.age / p.life),
+        big: p.big,
+      });
+    }
+    return out;
+  }
+
+  private countGuardianSeals(hp: number, maxHp: number): number {
+    const r = hp / Math.max(1, maxHp);
+    return (r > 0.56 ? 1 : 0) + (r > 0.28 ? 1 : 0) + (r > 0.0 ? 1 : 0);
+  }
+
+  private checkGuardianSealShatter(): void {
+    const nextSeals = this.countGuardianSeals(this.boss.hp, this.boss.maxHp);
+    if (nextSeals < this.prevBossSealCount) {
+      this.prevBossSealCount = nextSeals;
+      this.vfx.spawnHitBurst(this.boss.x, 3.0, this.boss.z, "#fbbf24", { count: 16, speed: 6.8, ringScale: 5.2 });
+      this.spawnPopup(this.boss.x, 3.3, this.boss.z, "SEAL SHATTER!", "#fbbf24", true, 0.95);
+      sound.playClash();
+      spawnChainOrbCluster(this.chainOrbs, "shard", this.boss.x, this.boss.z, 2, 6, 11.2, 0, this.stateT * 1.4);
+    }
+  }
+
+  private triggerCombatChain(ox: number, oz: number, triggerRadius: number): number {
+    const res = triggerChainDetonation(this.chainOrbs, ox, oz, triggerRadius, 6.6, 0.105);
+    if (res.triggeredCount > 0) {
+      this.combo.activeChainCount = Math.max(this.combo.activeChainCount, res.triggeredCount);
+      this.combo.activeChainResetSec = 1.85;
+      this.spawnPopup(
+        ox,
+        2.15,
+        oz,
+        res.triggeredCount >= 2 ? `CHAIN x${res.triggeredCount}!` : "SMASH!",
+        "#38bdf8",
+        res.triggeredCount >= 3,
+        0.92,
+      );
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.22);
+    }
+    return res.triggeredCount;
   }
 
   private saveProgress(cp: Level2CheckpointId, nextState?: Level2State): void {
@@ -470,6 +592,7 @@ export class Level02Controller {
     this.hitstopTimer = 0;
     this.shakeTrauma = 0;
     this.attackVisualTimer = 0;
+    this.heroHitFlash = 0;
     this.pulseShield.activeSec = 0;
     if (!opts?.preserveHearts) {
       this.pulseShield.cooldownSec = 0;
@@ -477,6 +600,13 @@ export class Level02Controller {
     this.slideDuckTimer = 0;
     this.heroDuckVisual = 0;
     this.heldCoreOverride = null;
+    this.combo = createComboState();
+    this.chainOrbs.length = 0;
+    this.popups.length = 0;
+    this.currentSwingStep = 1;
+    this.currentSwingColor = "#38bdf8";
+    this.afterimageTimer = 0;
+    this.prevBossSealCount = 3;
     this.outOfHearts = false;
     this.outReason = null;
     this.outLocationLabel = null;
@@ -640,6 +770,8 @@ export class Level02Controller {
         this.camLook.set(0, 1.3, 0);
         this.thiefCombat = createThiefCombatState();
         this.thief.group.visible = true;
+        spawnChainOrbCluster(this.chainOrbs, "shard", -2.2, -1.2, 1, 1, 10.5, 0, 0.3, true);
+        spawnChainOrbCluster(this.chainOrbs, "shard", 2.2, -1.2, 1, 1, 10.5, 0, 2.5, true);
         this.saveProgress("CP5", "THIEF_COMBAT");
         break;
 
@@ -668,10 +800,14 @@ export class Level02Controller {
         this.camPos.set(0, 4.8, 10.8);
         this.camLook.set(0, 1.8, -2.5);
         this.boss = createBossState();
+        this.prevBossSealCount = 3;
         this.thiefCombat.action = "defeated";
         this.thiefCombat.x = -9.6;
         this.thiefCombat.z = 5.4;
         this.thief.group.visible = true;
+        spawnChainOrbCluster(this.chainOrbs, "shard", -2.8, -1.2, 1, 5, 11.2, 0, 0.2, true);
+        spawnChainOrbCluster(this.chainOrbs, "shard", 2.8, -1.2, 1, 5, 11.2, 0, 2.2, true);
+        spawnChainOrbCluster(this.chainOrbs, "shard", 0, 0.8, 1, 5, 11.2, 0, 4.1, true);
         this.save.bossIntroSeen = true;
         this.saveProgress("CP6", "BOSS_COMBAT");
         this.showToast("Checkpoint CP6 · The Burrow Guardian", 2.2);
@@ -751,6 +887,11 @@ export class Level02Controller {
     this.pulseStartDist = this.slideDist;
     sound.playGravityPulse();
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.32);
+    this.vfx.spawnHitBurst(this.player.pos.x, this.player.pos.y + 1.0, this.player.pos.z, "#38bdf8", {
+      count: 12,
+      speed: 6.2,
+      ringScale: 4.8,
+    });
 
     if (this.state === "BOSS_COMBAT") {
       // Clear any falling ceiling stones near the player!
@@ -770,13 +911,36 @@ export class Level02Controller {
         this.gravityBeamAge = 0;
         this.hitstopTimer = 0.06;
         this.shakeTrauma = 0.55;
+        this.vfx.spawnHitBurst(this.boss.x, 1.8, this.boss.z, "#38bdf8", { count: 16, speed: 6.8, ringScale: 5.8 });
+        spawnChainOrbCluster(this.chainOrbs, "shard", this.boss.x, this.boss.z, 3, 6, 11.2, 0, this.stateT * 2.1);
+        this.triggerCombatChain(this.player.pos.x, this.player.pos.z, 9.2);
+        this.spawnPopup(this.boss.x, 3.1, this.boss.z, "GRAVITY LIFT!", "#38bdf8", true, 0.95);
         this.showToast("Gravity Device Activated! Strike the Core!", 2.2);
       } else {
-        // Wide 7.2m kinetic shockwave hit against the Boss!
+        // Wide 7.2m kinetic shockwave hit + instant domino detonation across nearby shards!
         const hit = applyPlayerHitToBoss(this.boss, this.player.pos, true);
+        this.triggerCombatChain(this.player.pos.x, this.player.pos.z, 8.8);
         if (hit.dealt > 0) {
+          registerComboHit(this.combo);
           this.hitstopTimer = 0.05;
           this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
+          this.vfx.spawnHitBurst(
+            (this.player.pos.x + this.boss.x) * 0.5,
+            1.6,
+            (this.player.pos.z + this.boss.z) * 0.5,
+            hit.weakPoint ? "#fde047" : "#38bdf8",
+            { count: 14, speed: 6.2, ringScale: 4.6 },
+          );
+          this.spawnPopup(
+            this.boss.x,
+            2.6,
+            this.boss.z,
+            hit.weakPoint ? `CRIT -${hit.dealt}` : `-${hit.dealt}`,
+            hit.weakPoint ? "#fde047" : "#38bdf8",
+            hit.weakPoint,
+          );
+          spawnChainOrbCluster(this.chainOrbs, "shard", this.boss.x, this.boss.z, 2, 5, 11.2, 0, this.stateT * 2.1);
+          this.checkGuardianSealShatter();
           this.showToast(
             hit.weakPoint ? `Pulse Shield Weak Point! -${hit.dealt}` : `Pulse Shield Shockwave! -${hit.dealt}`,
             1.4,
@@ -793,17 +957,28 @@ export class Level02Controller {
         }
       }
     } else if (this.state === "THIEF_COMBAT") {
-      const res = applyGravityPulseToThief(this.thiefCombat, this.player.pos);
+      const triggered = this.triggerCombatChain(this.player.pos.x, this.player.pos.z, 8.2);
+      const res = applyGravityPulseToThief(this.thiefCombat, this.player.pos, 10.5, this.bunker.colliders);
       if (res.hit) {
+        registerComboHit(this.combo);
         this.hitstopTimer = 0.055;
         this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
+        this.vfx.spawnHitBurst(this.thiefCombat.x, 1.1, this.thiefCombat.z, "#38bdf8", {
+          count: 14,
+          speed: 6.0,
+          ringScale: 4.2,
+        });
+        this.spawnPopup(this.thiefCombat.x, 2.0, this.thiefCombat.z, "PULSE HIT!", "#38bdf8", true);
         sound.playAttack();
         if (res.defeated) {
           this.showToast("Thief Defeated!", 1.8);
           this.enterState("BOSS_INTRO");
         } else {
+          spawnChainOrbCluster(this.chainOrbs, "shard", this.thiefCombat.x, this.thiefCombat.z, 2, 1, 10.5, 0, this.stateT * 1.9);
           this.showToast("Pulse Shield! Thief Staggered!", 1.5);
         }
+      } else if (triggered > 0) {
+        this.showToast(`Chain Reaction x${triggered}!`, 1.4);
       } else {
         this.showToast("Pulse Shield Active (3s)!", 1.4);
       }
@@ -934,10 +1109,18 @@ export class Level02Controller {
     // Player is completely protected inside the 3s glowing Pulse Ball (zero heart loss!)
     if (this.invulnTimer > 0 || this.outOfHearts || this.pulseShield.activeSec > 0) return;
     this.invulnTimer = 1.05;
+    this.heroHitFlash = 0.24;
     this.hitstopTimer = 0.055;
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.52);
     this.player.expr = "shock";
     this.player.exprTimer = 0.85;
+    this.vfx.spawnHitBurst(this.player.pos.x, this.player.pos.y + 1.05, this.player.pos.z, "#f43f5e", {
+      count: 10,
+      speed: 5.0,
+      ringScale: 3.0,
+    });
+    resetComboStreak(this.combo);
+    this.spawnPopup(this.player.pos.x, this.player.pos.y + 1.9, this.player.pos.z, "-1 ♥", "#f43f5e", true, 0.85);
     sound.playHurt();
 
     const { heartsRemaining, outOfHearts } = consumeChanceHeart(Math.max(0, this.playerHp - (amount - 1)));
@@ -981,11 +1164,106 @@ export class Level02Controller {
     if (this.toastTimer <= 0) this.toastText = null;
     this.chaseRespawnFlash = Math.max(0, this.chaseRespawnFlash - rawDt);
     this.attackVisualTimer = Math.max(0, this.attackVisualTimer - rawDt);
+    this.heroHitFlash = Math.max(0, this.heroHitFlash - rawDt);
+    tickComboState(this.combo, rawDt);
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      this.popups[i].age += rawDt;
+      if (this.popups[i].age >= this.popups[i].life) {
+        this.popups.splice(i, 1);
+      }
+    }
+
+    const boltTargetX =
+      this.state === "THIEF_COMBAT" ? this.thiefCombat.x : this.state === "BOSS_COMBAT" ? this.boss.x : 0;
+    const boltTargetY =
+      this.state === "THIEF_COMBAT"
+        ? 1.15
+        : this.state === "BOSS_COMBAT"
+          ? Math.max(1.5, this.boss.y + 1.85)
+          : 1.6;
+    const boltTargetZ =
+      this.state === "THIEF_COMBAT" ? this.thiefCombat.z : this.state === "BOSS_COMBAT" ? this.boss.z : 0;
+
+    const boltImpacts = this.vfx.update(rawDt, boltTargetX, boltTargetY, boltTargetZ);
+    for (let i = 0; i < boltImpacts.length; i++) {
+      const imp = boltImpacts[i];
+      if (this.state === "BOSS_COMBAT" && this.boss.action !== "defeated") {
+        const exposed = this.boss.action === "exposed" || this.boss.action === "levitated";
+        const bonus = exposed ? imp.damage + 2 : imp.damage;
+        this.boss.hp = Math.max(0, this.boss.hp - bonus);
+        this.boss.hitFlash = 0.2;
+        registerComboHit(this.combo);
+        this.vfx.spawnHitBurst(imp.targetX, imp.targetY, imp.targetZ, imp.chainIndex >= 2 ? "#fde047" : "#38bdf8", {
+          count: 8,
+          speed: 5.2,
+          ringScale: 2.8,
+        });
+        this.spawnPopup(
+          imp.targetX + (Math.random() - 0.5) * 0.9,
+          imp.targetY + 0.9,
+          imp.targetZ,
+          `-${bonus}`,
+          imp.chainIndex >= 2 ? "#fde047" : "#38bdf8",
+          imp.chainIndex >= 2,
+          0.7,
+        );
+        this.checkGuardianSealShatter();
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.14);
+        if (this.boss.hp <= 0) {
+          this.boss.action = "defeated";
+          this.boss.timer = 0;
+          this.vfx.spawnHitBurst(this.boss.x, 1.8, this.boss.z, "#fde047", { count: 22, speed: 7.5, ringScale: 7.2 });
+          sound.playVictory();
+          this.showToast("The Burrow Guardian Defeated!", 2.5);
+          this.enterState("CORE_RECOVERY");
+        }
+      } else if (this.state === "THIEF_COMBAT" && this.thiefCombat.action !== "defeated") {
+        this.thiefCombat.hitFlash = 0.3;
+        this.thiefCombat.action = "staggered";
+        this.thiefCombat.timer = Math.max(this.thiefCombat.timer, 0.72);
+        registerComboHit(this.combo);
+        this.vfx.spawnHitBurst(imp.targetX, imp.targetY, imp.targetZ, "#38bdf8", {
+          count: 9,
+          speed: 5.0,
+          ringScale: 2.6,
+        });
+        // First shard of a chain deals 1 clean stun-damage hit so Thief stays exciting & fair
+        if (imp.chainIndex === 0 && this.thiefCombat.hp > 0) {
+          this.thiefCombat.hp = Math.max(0, this.thiefCombat.hp - 1);
+          this.spawnPopup(imp.targetX, imp.targetY + 0.9, imp.targetZ, "CHAIN HIT!", "#fde047", true);
+          if (this.thiefCombat.hp <= 0) {
+            this.thiefCombat.action = "defeated";
+            this.showToast("Thief Defeated!", 1.8);
+            this.enterState("BOSS_INTRO");
+          }
+        } else {
+          this.spawnPopup(imp.targetX + (Math.random() - 0.5) * 0.6, imp.targetY + 0.8, imp.targetZ, "STUN!", "#38bdf8");
+        }
+      }
+    }
 
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
     }
-    const simDt = this.hitstopTimer > 0 ? 0 : rawDt;
+    const timeScale =
+      this.combo.timeSnapSec > 0 && (this.state === "THIEF_COMBAT" || this.state === "BOSS_COMBAT") ? 0.38 : 1.0;
+    const simDt = this.hitstopTimer > 0 ? 0 : rawDt * timeScale;
+
+    if (simDt > 0 && (this.state === "THIEF_COMBAT" || this.state === "BOSS_COMBAT")) {
+      const popped = stepChainOrbs(this.chainOrbs, simDt, this.state === "BOSS_COMBAT" ? 11.2 : 10.5, 0);
+      for (let i = 0; i < popped.length; i++) {
+        const p = popped[i];
+        sound.playChainPop(p.chainIndex);
+        this.vfx.spawnHitBurst(p.x, p.y, p.z, p.chainIndex >= 2 ? "#fde047" : "#38bdf8", {
+          count: 7,
+          speed: 4.8,
+          ringScale: 2.2,
+        });
+        this.vfx.spawnHomingBolt(p.x, p.y, p.z, p.chainIndex >= 2 ? "#fde047" : "#38bdf8", p.damage, p.chainIndex);
+        this.combo.activeChainCount = Math.max(this.combo.activeChainCount, p.chainIndex + 1);
+        this.combo.activeChainResetSec = 1.65;
+      }
+    }
 
     this.stateT += simDt;
     this.invulnTimer = Math.max(0, this.invulnTimer - simDt);
@@ -1068,6 +1346,7 @@ export class Level02Controller {
         () => sound.playLand(),
         () => sound.playJump(),
       );
+      this.separateHeroFromTownNpcs();
       if (this.player.grounded && this.player.speedRatio > 0.12) {
         sound.playStep(this.player.speedRatio > 0.65);
       }
@@ -1309,6 +1588,18 @@ export class Level02Controller {
       } else {
         this.thief.group.visible = false;
         this.wellOpen = true;
+      }
+
+      // Solid Hero vs NPCs and Hero vs Thief separation during Town Chase
+      this.separateHeroFromTownNpcs();
+      if (
+        this.thief.group.visible &&
+        this.thiefPos.y < 1.15 &&
+        this.thiefWellStage !== "diving" &&
+        this.thiefWellStage !== "gone"
+      ) {
+        separateSolidActors(this.player.pos, HERO_COLLISION_RADIUS, this.thiefPos, THIEF_COLLISION_RADIUS, 0.5, 0.5);
+        resolveCircleVsAABBs(this.player.pos, this.player.pos.y, PHYS.height, HERO_COLLISION_RADIUS, this.town.colliders);
       }
 
       if (dWell < 6.0 && this.thiefWellStage !== "running") {
@@ -1620,23 +1911,105 @@ export class Level02Controller {
       enemyStaggered = this.thiefCombat.action === "staggered";
 
       this.stepArenaPlayer(simDt, input);
-      const ev = stepThiefCombat(this.thiefCombat, this.player.pos, this.dodgeTimer > 0, simDt);
+      const ev = stepThiefCombat(
+        this.thiefCombat,
+        this.player.pos,
+        this.dodgeTimer > 0,
+        simDt,
+        10.5,
+        this.bunker.colliders,
+      );
       if (ev.telegraphLabel) this.alertPrompt = ev.telegraphLabel;
       if (ev.playerHit) this.damagePlayer(1, "the Masked Thief");
 
+      // Shadow afterimage trail during Thief's fast lunge
+      if (this.thiefCombat.action === "lunge") {
+        this.afterimageTimer -= simDt;
+        if (this.afterimageTimer <= 0) {
+          this.afterimageTimer = 0.085;
+          this.vfx.spawnAfterimage(this.thiefCombat.x, 0, this.thiefCombat.z, "#f43f5e", 0.96);
+        }
+      }
+
       if (input.attackPressed && this.attackCooldown <= 0) {
-        this.attackCooldown = 0.42;
-        this.attackVisualTimer = 0.22;
-        sound.playAttack();
-        if (applyPlayerHitToThief(this.thiefCombat, this.player.pos)) {
-          this.hitstopTimer = 0.055;
-          this.shakeTrauma = 0.35;
-          if (this.thiefCombat.action === "defeated") {
-            this.showToast("Thief Defeated!", 1.8);
-            this.enterState("BOSS_INTRO");
+        const swing = advanceComboStep(this.combo);
+        this.currentSwingStep = swing.swingStep;
+        this.currentSwingColor = swing.isCounter ? "#fef08a" : swing.swingStep === 3 ? "#fde047" : swing.swingStep === 2 ? "#60a5fa" : "#38bdf8";
+        this.attackCooldown = swing.swingStep === 3 ? 0.44 : 0.34;
+        this.attackVisualTimer = swing.swingStep === 3 ? 0.28 : 0.22;
+        this.aimAndLungeHero(this.thiefCombat.x, this.thiefCombat.z, 4.4, swing.swingStep === 3 ? 0.5 : 0.36);
+
+        const distThief = Math.hypot(this.thiefCombat.x - this.player.pos.x, this.thiefCombat.z - this.player.pos.z);
+        if (checkBladeClash(this.thiefCombat.action, distThief)) {
+          // Dramatic Blade Clash! Recoil both apart, stagger Thief, drop 3 glowing Gravity Shards!
+          sound.playClash();
+          this.hitstopTimer = 0.085;
+          this.shakeTrauma = 0.55;
+          const mx = (this.player.pos.x + this.thiefCombat.x) * 0.5;
+          const mz = (this.player.pos.z + this.thiefCombat.z) * 0.5;
+          const dx = this.thiefCombat.x - this.player.pos.x;
+          const dz = this.thiefCombat.z - this.player.pos.z;
+          const len = Math.hypot(dx, dz) || 1;
+          this.thiefCombat.x += (dx / len) * 1.45;
+          this.thiefCombat.z += (dz / len) * 1.45;
+          this.player.pos.x -= (dx / len) * 1.1;
+          this.player.pos.z -= (dz / len) * 1.1;
+          this.thiefCombat.action = "staggered";
+          this.thiefCombat.timer = 1.15;
+          this.thiefCombat.hitFlash = 0.35;
+          registerComboHit(this.combo);
+          this.vfx.spawnHitBurst(mx, 1.2, mz, "#fde047", { count: 18, speed: 6.8, ringScale: 4.5 });
+          this.spawnPopup(mx, 2.25, mz, "CLASH!", "#fde047", true, 0.92);
+          spawnChainOrbCluster(this.chainOrbs, "shard", mx, mz, 3, 1, 10.5, 0, this.stateT * 2.3);
+        } else {
+          sound.playComboSlash(swing.swingStep);
+          const didChain = swing.isFinisher || swing.isCounter;
+          if (didChain) {
+            this.triggerCombatChain(this.player.pos.x, this.player.pos.z, 5.8);
+          }
+          if (applyPlayerHitToThief(this.thiefCombat, this.player.pos, this.bunker.colliders, 10.5)) {
+            registerComboHit(this.combo);
+            this.hitstopTimer = swing.isFinisher ? 0.075 : 0.05;
+            this.shakeTrauma = swing.isFinisher ? 0.45 : 0.3;
+            const mx = (this.player.pos.x + this.thiefCombat.x) * 0.5;
+            const mz = (this.player.pos.z + this.thiefCombat.z) * 0.5;
+            this.vfx.spawnHitBurst(mx, 1.15, mz, swing.isFinisher ? "#fde047" : "#38bdf8", {
+              count: swing.isFinisher ? 16 : 11,
+              speed: swing.isFinisher ? 6.4 : 5.4,
+              ringScale: swing.isFinisher ? 4.2 : 3.2,
+            });
+            this.spawnPopup(
+              this.thiefCombat.x,
+              2.05,
+              this.thiefCombat.z,
+              swing.isCounter ? "COUNTER!" : swing.isFinisher ? "FINISHER!" : "HIT!",
+              swing.isFinisher || swing.isCounter ? "#fde047" : "#ffffff",
+              swing.isFinisher || swing.isCounter,
+            );
+            if (this.thiefCombat.action === "defeated") {
+              this.vfx.spawnHitBurst(this.thiefCombat.x, 1.2, this.thiefCombat.z, "#fde047", { count: 20, speed: 6.8, ringScale: 5.4 });
+              this.showToast("Thief Defeated!", 1.8);
+              this.enterState("BOSS_INTRO");
+            } else {
+              spawnChainOrbCluster(this.chainOrbs, "shard", this.thiefCombat.x, this.thiefCombat.z, 2, 1, 10.5, 0, this.stateT * 1.7);
+            }
           }
         }
       }
+
+      // Solid physical separation between Hero and Thief (zero character merging!)
+      separateSolidActors(
+        this.player.pos,
+        HERO_COLLISION_RADIUS,
+        this.thiefCombat,
+        THIEF_COLLISION_RADIUS,
+        0.5,
+        0.5,
+      );
+      resolveCircleVsAABBs(this.player.pos, this.player.pos.y, PHYS.height, HERO_COLLISION_RADIUS, this.bunker.colliders);
+      resolveCircleVsAABBs(this.thiefCombat, 0, 1.58, THIEF_COLLISION_RADIUS, this.bunker.colliders);
+      clampToCircle(this.player.pos, 12.6);
+      clampToCircle(this.thiefCombat, 10.5);
 
       this.thiefPos.set(this.thiefCombat.x, 0, this.thiefCombat.z);
       this.thiefYaw = this.thiefCombat.yaw;
@@ -1713,10 +2086,28 @@ export class Level02Controller {
       this.stepArenaPlayer(simDt, input);
 
       const prevAction = this.boss.action;
-      const ev = stepBossCombat(this.boss, this.player.pos, this.dodgeTimer > 0, simDt);
+      const ev = stepBossCombat(this.boss, this.player.pos, this.dodgeTimer > 0, simDt, 11.2, this.bunker.colliders);
       if (prevAction !== "slam" && this.boss.action === "slam") {
         sound.playBossSlam();
         this.shakeTrauma = 0.55;
+        this.vfx.spawnHitBurst(this.boss.x, 0.25, this.boss.z, "#f97316", {
+          count: 16,
+          speed: 7.2,
+          ringScale: 7.4,
+        });
+      }
+      if (ev.pillarBonk) {
+        sound.playBossSlam();
+        this.shakeTrauma = 0.58;
+        this.hitstopTimer = 0.06;
+        this.vfx.spawnHitBurst(this.boss.x, 1.8, this.boss.z, "#fbbf24", {
+          count: 16,
+          speed: 6.4,
+          ringScale: 5.2,
+        });
+        spawnChainOrbCluster(this.chainOrbs, "shard", this.boss.x, this.boss.z, 3, 6, 11.2, 0, this.stateT * 1.9);
+        this.spawnPopup(this.boss.x, 3.0, this.boss.z, "STUNNED!", "#fbbf24", true, 0.9);
+        this.showToast("Guardian Slammed a Pillar! Strike the Core!", 2.0);
       }
       if (ev.telegraphLabel) this.alertPrompt = ev.telegraphLabel;
       if (ev.playerHit) this.damagePlayer(1, "the Burrow Guardian");
@@ -1730,6 +2121,11 @@ export class Level02Controller {
           const dStone = Math.hypot(this.player.pos.x - st.x, this.player.pos.z - st.z);
           if (this.pulseShield.activeSec > 0 && dStone < 2.4) {
             st.active = false;
+            this.vfx.spawnHitBurst(st.x, Math.max(0.4, st.y), st.z, "#94a3b8", {
+              count: 10,
+              speed: 5.5,
+              ringScale: 3.0,
+            });
             sound.playAttack();
             this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.2);
             continue;
@@ -1751,23 +2147,82 @@ export class Level02Controller {
         }
       }
 
-      // Player Melee Attack
+      // Player Melee Attack (3-hit combo + Counter Finisher + Domino Chain trigger!)
       if (input.attackPressed && this.attackCooldown <= 0) {
-        this.attackCooldown = 0.4;
-        this.attackVisualTimer = 0.22;
-        sound.playAttack();
+        const swing = advanceComboStep(this.combo);
+        this.currentSwingStep = swing.swingStep;
+        this.currentSwingColor = swing.isCounter ? "#fef08a" : swing.swingStep === 3 ? "#fde047" : swing.swingStep === 2 ? "#60a5fa" : "#38bdf8";
+        this.attackCooldown = swing.swingStep === 3 ? 0.44 : 0.34;
+        this.attackVisualTimer = swing.swingStep === 3 ? 0.28 : 0.22;
+        this.aimAndLungeHero(this.boss.x, this.boss.z, 5.6, swing.swingStep === 3 ? 0.46 : 0.34);
+        sound.playComboSlash(swing.swingStep);
+        if (swing.isFinisher || swing.isCounter) {
+          this.triggerCombatChain(this.player.pos.x, this.player.pos.z, 6.2);
+        }
         const hit = applyPlayerHitToBoss(this.boss, this.player.pos, false);
         if (hit.dealt > 0) {
-          this.hitstopTimer = hit.weakPoint ? 0.065 : 0.03;
-          this.shakeTrauma = Math.min(1, this.shakeTrauma + (hit.weakPoint ? 0.45 : 0.18));
-          if (hit.weakPoint) this.showToast(`Weak Point Hit! -${hit.dealt}`, 0.9);
-          if (hit.defeated) {
+          const extra = Math.round(hit.dealt * (swing.dmgMult - 1));
+          const totalDealt = hit.dealt + extra;
+          if (extra > 0) {
+            this.boss.hp = Math.max(0, this.boss.hp - extra);
+          }
+          registerComboHit(this.combo);
+          this.hitstopTimer = hit.weakPoint || swing.isFinisher ? 0.068 : 0.032;
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + (hit.weakPoint || swing.isFinisher ? 0.46 : 0.18));
+          const mx = this.player.pos.x + (this.boss.x - this.player.pos.x) * 0.48;
+          const mz = this.player.pos.z + (this.boss.z - this.player.pos.z) * 0.48;
+          this.vfx.spawnHitBurst(mx, 1.45, mz, hit.weakPoint || swing.isFinisher ? "#fde047" : "#e2e8f0", {
+            count: hit.weakPoint || swing.isFinisher ? 15 : 9,
+            speed: hit.weakPoint || swing.isFinisher ? 6.4 : 4.4,
+            ringScale: hit.weakPoint || swing.isFinisher ? 4.6 : 2.6,
+          });
+          this.spawnPopup(
+            this.boss.x,
+            2.65,
+            this.boss.z,
+            swing.isCounter ? `COUNTER -${totalDealt}` : hit.weakPoint ? `CRIT -${totalDealt}` : `-${totalDealt}`,
+            hit.weakPoint || swing.isCounter || swing.isFinisher ? "#fde047" : "#f8fafc",
+            hit.weakPoint || swing.isCounter || swing.isFinisher,
+          );
+          if (hit.weakPoint || swing.isFinisher) {
+            spawnChainOrbCluster(this.chainOrbs, "shard", this.boss.x, this.boss.z, hit.weakPoint ? 2 : 1, 5, 11.2, 0, this.stateT * 2.1);
+          }
+          this.checkGuardianSealShatter();
+          if (hit.weakPoint) this.showToast(`Weak Point Hit! -${totalDealt}`, 0.9);
+          if (this.boss.hp <= 0) {
+            this.boss.action = "defeated";
+            this.boss.timer = 0;
+            this.vfx.spawnHitBurst(this.boss.x, 1.8, this.boss.z, "#fde047", { count: 22, speed: 7.5, ringScale: 7.2 });
             sound.playVictory();
             this.showToast("The Burrow Guardian Defeated!", 2.5);
             this.enterState("CORE_RECOVERY");
           }
         }
       }
+
+      // Solid physical separation: Hero vs Burrow Guardian & defeated Thief
+      if (this.boss.action !== "burrow_down" && this.boss.action !== "burrow_track") {
+        separateSolidActors(
+          this.player.pos,
+          HERO_COLLISION_RADIUS,
+          this.boss,
+          GUARDIAN_COLLISION_RADIUS,
+          1.0,
+          0.0,
+        );
+      }
+      if (this.thief.group.visible) {
+        separateSolidActors(
+          this.player.pos,
+          HERO_COLLISION_RADIUS,
+          this.thiefPos,
+          THIEF_COLLISION_RADIUS,
+          1.0,
+          0.0,
+        );
+      }
+      resolveCircleVsAABBs(this.player.pos, this.player.pos.y, PHYS.height, HERO_COLLISION_RADIUS, this.bunker.colliders);
+      clampToCircle(this.player.pos, 12.6);
 
       heroMode = this.attackVisualTimer > 0 ? "point" : this.dodgeTimer > 0 ? "shock" : this.player.speedRatio > 0.1 ? "walk" : "stand";
       this._bossFocus.set(this.boss.x, Math.max(1.2, this.boss.y + 1.5), this.boss.z);
@@ -1794,6 +2249,12 @@ export class Level02Controller {
           : "Step inside the illuminated elevator cabin to return to town";
 
       this.stepArenaPlayer(simDt, input);
+      separateSolidActors(this.player.pos, HERO_COLLISION_RADIUS, this.boss, GUARDIAN_COLLISION_RADIUS, 1.0, 0.0);
+      if (this.thief.group.visible) {
+        separateSolidActors(this.player.pos, HERO_COLLISION_RADIUS, this.thiefPos, THIEF_COLLISION_RADIUS, 1.0, 0.0);
+      }
+      resolveCircleVsAABBs(this.player.pos, this.player.pos.y, PHYS.height, HERO_COLLISION_RADIUS, this.bunker.colliders);
+      clampToCircle(this.player.pos, 12.6);
       heroMode = this.player.speedRatio > 0.1 ? "walk" : "stand";
       this.updateThirdPersonCam(simDt, this.bunker.colliders, 6.2, 1.4);
 
@@ -1922,6 +2383,15 @@ export class Level02Controller {
         coreDropped: this.coreDropped,
         elevatorPowered: this.elevatorPowered,
         elevatorLiftY: this.elevatorLiftY,
+        thiefTelegraph:
+          this.state === "THIEF_COMBAT"
+            ? {
+                x: this.thiefCombat.x,
+                z: this.thiefCombat.z,
+                yaw: this.thiefCombat.yaw,
+                action: this.thiefCombat.action,
+              }
+            : null,
       });
     }
 
@@ -1956,6 +2426,7 @@ export class Level02Controller {
       tilt: heroTilt,
       timeSec: totalTime,
       grounded: this.player.grounded,
+      hitFlash: this.heroHitFlash > 0 ? Math.min(1, this.heroHitFlash * 4.0) : 0,
     });
 
     if (this.thief.group.visible) {
@@ -1972,6 +2443,7 @@ export class Level02Controller {
         tilt: thiefTilt,
         timeSec: totalTime,
         grounded: this.thiefPos.y <= 0.1,
+        hitFlash: this.state === "THIEF_COMBAT" && this.thiefCombat.hitFlash > 0 ? Math.min(1, this.thiefCombat.hitFlash * 2.8) : 0,
       });
     }
 
@@ -2034,13 +2506,37 @@ export class Level02Controller {
       this.pulseWaveGroup.visible = false;
     }
 
-    // Melee Attack Arc VFX
-    if (this.attackVisualTimer > 0) {
-      this.attackArcMesh.visible = true;
-      this.attackArcMesh.position.set(this.player.pos.x, this.player.pos.y + 1.0, this.player.pos.z);
-      this.attackArcMesh.rotation.z = -this.player.yaw + Math.PI * 0.65;
+    // Directional Crescent Slash Arc VFX (Hero 3-hit combo & Thief) + Floating Chain Orbs
+    updateSlashArcMesh(
+      this.heroSlash,
+      this.player.pos.x,
+      this.player.pos.y + 1.05,
+      this.player.pos.z,
+      this.player.yaw,
+      this.attackVisualTimer,
+      this.currentSwingStep === 3 ? 0.28 : 0.22,
+      1.05,
+      this.currentSwingStep,
+      this.currentSwingColor,
+    );
+    this.vfx.syncChainOrbs(this.chainOrbs, totalTime);
+    if (
+      this.state === "THIEF_COMBAT" &&
+      (this.thiefCombat.action === "lunge" || this.thiefCombat.action === "spin")
+    ) {
+      const dur = this.thiefCombat.action === "lunge" ? 0.38 : 0.48;
+      updateSlashArcMesh(
+        this.thiefSlash,
+        this.thiefCombat.x,
+        1.02,
+        this.thiefCombat.z,
+        this.thiefCombat.yaw,
+        Math.max(0.02, this.thiefCombat.timer),
+        dur,
+        this.thiefCombat.action === "spin" ? 1.18 : 1.0,
+      );
     } else {
-      this.attackArcMesh.visible = false;
+      this.thiefSlash.visible = false;
     }
 
     // ---- Build Level 2 HUD Snapshot ----
@@ -2084,6 +2580,15 @@ export class Level02Controller {
       outOfHearts: this.outOfHearts,
       outReason: this.outReason,
       outLocationLabel: this.outLocationLabel,
+      comboStreak: this.combo.streak,
+      comboStep: this.combo.step,
+      perfectDodgeActive: this.combo.counterWindowSec > 0,
+      readyChainOrbs:
+        this.state === "THIEF_COMBAT" || this.state === "BOSS_COMBAT"
+          ? countReadyChainOrbs(this.chainOrbs, this.player.pos.x, this.player.pos.z, 8.6)
+          : 0,
+      activeChainCount: this.combo.activeChainCount,
+      popups: this.projectPopups(camera),
     };
 
     return {
@@ -2134,13 +2639,41 @@ export class Level02Controller {
       }
       this.dodgeDirX = dx;
       this.dodgeDirZ = dz;
-      sound.playDodge();
+      const dEnemy =
+        this.state === "THIEF_COMBAT"
+          ? Math.hypot(this.thiefCombat.x - this.player.pos.x, this.thiefCombat.z - this.player.pos.z)
+          : this.state === "BOSS_COMBAT"
+            ? Math.hypot(this.boss.x - this.player.pos.x, this.boss.z - this.player.pos.z)
+            : 999;
+      const enemyAction =
+        this.state === "THIEF_COMBAT"
+          ? this.thiefCombat.action
+          : this.state === "BOSS_COMBAT"
+            ? this.boss.action
+            : "";
+      if (isPerfectDodgeWindow(enemyAction, dEnemy, this.state === "BOSS_COMBAT" ? 6.4 : 4.6)) {
+        this.combo.counterWindowSec = 2.1;
+        this.combo.timeSnapSec = 0.22;
+        sound.playPerfectDodge();
+        this.vfx.spawnAfterimage(this.player.pos.x, this.player.pos.y, this.player.pos.z, "#38bdf8", 1.12);
+        this.spawnPopup(this.player.pos.x, this.player.pos.y + 2.1, this.player.pos.z, "TIME SNAP!", "#38bdf8", true, 0.9);
+      } else {
+        sound.playDodge();
+        this.vfx.spawnAfterimage(this.player.pos.x, this.player.pos.y, this.player.pos.z, "#94a3b8", 0.95);
+      }
     }
 
     if (this.dodgeTimer > 0) {
       this.player.pos.x += this.dodgeDirX * 11.5 * dt;
       this.player.pos.z += this.dodgeDirZ * 11.5 * dt;
       this.player.yaw = Math.atan2(this.dodgeDirX, this.dodgeDirZ);
+      resolveCircleVsAABBs(
+        this.player.pos,
+        this.player.pos.y,
+        PHYS.height,
+        HERO_COLLISION_RADIUS,
+        this.bunker.colliders,
+      );
     } else {
       stepPlayerPhysics(
         this.player,
@@ -2157,10 +2690,59 @@ export class Level02Controller {
     }
 
     // Clamp cleanly inside circular underground bunker wall (radius 12.6m)
-    const r = Math.hypot(this.player.pos.x, this.player.pos.z);
-    if (r > 12.6) {
-      this.player.pos.x = (this.player.pos.x / r) * 12.6;
-      this.player.pos.z = (this.player.pos.z / r) * 12.6;
+    clampToCircle(this.player.pos, 12.6);
+  }
+
+  /** Push Hero cleanly outside Townspeople so NPCs act as solid obstacles without trapping Hero in walls. */
+  private separateHeroFromTownNpcs(): void {
+    const npcs = this.town.npcPositions;
+    let pushed = false;
+    for (let i = 0; i < npcs.length; i++) {
+      if (
+        separateSolidActors(
+          this.player.pos,
+          HERO_COLLISION_RADIUS,
+          npcs[i],
+          NPC_COLLISION_RADIUS,
+          1.0,
+          0.0,
+        )
+      ) {
+        pushed = true;
+      }
+    }
+    if (pushed) {
+      resolveCircleVsAABBs(
+        this.player.pos,
+        this.player.pos.y,
+        PHYS.height,
+        HERO_COLLISION_RADIUS,
+        this.town.colliders,
+      );
+    }
+  }
+
+  /** Auto-orient Hero toward the nearest combat target and take a crisp forward lunge step on attack. */
+  private aimAndLungeHero(targetX: number, targetZ: number, maxAimDist: number, lungeDist: number): void {
+    const dx = targetX - this.player.pos.x;
+    const dz = targetZ - this.player.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 0.05 && d <= maxAimDist) {
+      const nx = dx / d;
+      const nz = dz / d;
+      this.player.yaw = Math.atan2(nx, nz);
+      if (d > 1.35) {
+        const step = Math.min(lungeDist, d - 1.25);
+        this.player.pos.x += nx * step;
+        this.player.pos.z += nz * step;
+        resolveCircleVsAABBs(
+          this.player.pos,
+          this.player.pos.y,
+          PHYS.height,
+          HERO_COLLISION_RADIUS,
+          this.bunker.colliders,
+        );
+      }
     }
   }
 
@@ -2228,6 +2810,7 @@ export class Level02Controller {
     this.releaseWorld("bunker");
     this.hero.dispose();
     this.thief.dispose();
+    this.vfx.dispose();
     disposeObject3D(this.root);
   }
 }

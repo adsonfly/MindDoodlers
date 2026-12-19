@@ -102,6 +102,16 @@ export function buildBelfryWorld(): BelfryWorldBuild {
     const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), crimsonMat);
     beacon.position.set(px, 8.6, pz);
     root.add(beacon);
+    colliders.push({
+      id: `belfry_col_${i}`,
+      minX: px - 0.72,
+      maxX: px + 0.72,
+      minY: 0,
+      maxY: 8.2,
+      minZ: pz - 0.72,
+      maxZ: pz + 0.72,
+      kind: "wall",
+    });
   }
 
   // Ground collider covering the observatory
@@ -191,6 +201,16 @@ export function buildBelfryWorld(): BelfryWorldBuild {
   markNoInk(finaleBeam);
   pedGroup.add(pedRing, finaleBeam);
   root.add(pedGroup);
+  colliders.push({
+    id: "belfry_grand_pedestal",
+    minX: pedestalPos.x - 1.55,
+    maxX: pedestalPos.x + 1.55,
+    minY: 0,
+    maxY: 1.9,
+    minZ: pedestalPos.z - 1.55,
+    maxZ: pedestalPos.z + 1.55,
+    kind: "wall",
+  });
 
   // ---- 4. THE SLEEPING GIANT — Articulated 12+ Part Mechanical Colossus ----
   const giantRoot = new THREE.Group();
@@ -290,6 +310,21 @@ export function buildBelfryWorld(): BelfryWorldBuild {
   markNoInk(sweepTelegraph);
   root.add(sweepTelegraph);
 
+  // Slam impact telegraph ring matching exact 3.4m fist slam radius!
+  const slamTelegraphMat = new THREE.MeshBasicMaterial({
+    color: "#ef4444",
+    transparent: true,
+    opacity: 0.42,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const slamTelegraph = new THREE.Mesh(new THREE.RingGeometry(0.6, 3.4, 28), slamTelegraphMat);
+  slamTelegraph.rotation.x = -Math.PI / 2;
+  slamTelegraph.position.set(0, 0.075, GIANT_CENTER_Z + 6.2);
+  slamTelegraph.visible = false;
+  markNoInk(slamTelegraph);
+  root.add(slamTelegraph);
+
   // ---- 6. Two Orbital Gear Drones (Phase 2 & 3) ----
   const droneMeshes: THREE.Group[] = [];
   const droneMat = new THREE.MeshLambertMaterial({ color: "#fb923c", emissive: new THREE.Color("#ea580c"), emissiveIntensity: 1.5 });
@@ -367,6 +402,7 @@ export function buildBelfryWorld(): BelfryWorldBuild {
     giantRoot,
     shockwaveMesh,
     sweepTelegraph,
+    slamTelegraph,
     ...droneMeshes,
     ...fallingWeights.flatMap((w) => [w.mesh, w.warnRing]),
   ]);
@@ -406,6 +442,12 @@ export function buildBelfryWorld(): BelfryWorldBuild {
     heartCore.rotation.y = timeSec * (2.2 + b.coreExposed * 3.5);
     coreHeartMat.emissiveIntensity =
       b.hitFlashTimer > 0 ? 4.2 : 1.5 + b.coreExposed * 1.8 + Math.sin(timeSec * 5.0) * 0.35;
+    // Crisp white/cyan hit flash across Colossus armor chassis
+    const gFlash = b.hitFlashTimer > 0 ? Math.min(1, b.hitFlashTimer * 6.0) : 0;
+    armorMat.emissive.set(gFlash > 0 ? "#bae6fd" : "#000000");
+    armorMat.emissiveIntensity = gFlash * 0.65;
+    ironMat.emissive.set(gFlash > 0 ? "#e0f2fe" : "#000000");
+    ironMat.emissiveIntensity = gFlash * 0.4;
 
     // Crown gear halo spin & head bow when staggered/pacified
     crownHalo.rotation.z = timeSec * (opts.pacified ? 0.35 : b.phase * 0.9);
@@ -469,6 +511,21 @@ export function buildBelfryWorld(): BelfryWorldBuild {
       sweepTelegraph.rotation.z = -b.sweepAngle + Math.PI / 2;
       (sweepTelegraph.material as THREE.MeshBasicMaterial).opacity =
         b.action === "sweep" ? 0.55 : 0.25 + Math.sin(timeSec * 18) * 0.14;
+    }
+
+    // Slam Impact Zone Telegraph visual (exact 3.4m radius at fist landing spot!)
+    const showSlam = b.action === "windup_slam" || b.action === "slam";
+    slamTelegraph.visible = showSlam;
+    if (showSlam) {
+      slamTelegraph.position.set(
+        Math.sin(b.facingYaw) * 6.2,
+        0.075,
+        GIANT_CENTER_Z + Math.cos(b.facingYaw) * 6.2,
+      );
+      const pulse = b.action === "slam" ? 1.08 : 0.92 + Math.sin(timeSec * 22) * 0.08;
+      slamTelegraph.scale.setScalar(pulse);
+      slamTelegraphMat.color.set(b.action === "slam" ? "#fde047" : "#ef4444");
+      slamTelegraphMat.opacity = b.action === "slam" ? 0.72 : 0.26 + Math.sin(timeSec * 20) * 0.16;
     }
 
     // Orbital Gear Drones

@@ -256,6 +256,7 @@ uniform vec3 uFogColor;
 uniform float uFogNear;
 uniform float uFogFar;
 uniform float uDirectOutput;
+uniform float uHitFlash;
 
 void main() {
   vec4 tex = texture2D(uMap, vUv);
@@ -301,6 +302,11 @@ void main() {
   float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth) * 0.65;
   col = mix(col, uFogColor * uFogColor, clamp(fogFactor, 0.0, 0.65));
 
+  // Crisp white/warm flash on combat impact so hits feel unmistakable
+  if (uHitFlash > 0.01) {
+    col = mix(col, vec3(1.0, 0.96, 0.86), clamp(uHitFlash, 0.0, 0.88));
+  }
+
   // When rendering directly to screen (Mobile Fast / Software WebGL), convert linear -> sRGB here
   if (uDirectOutput > 0.5) {
     col = sqrt(max(col, vec3(0.0)));
@@ -332,6 +338,7 @@ function makeCardShadeMat(): THREE.ShaderMaterial {
       uFogNear: { value: 26 },
       uFogFar: { value: 170 },
       uDirectOutput: STYLE_UNIFORMS.uDirectOutput,
+      uHitFlash: { value: 0 },
     },
   });
 }
@@ -626,6 +633,7 @@ export class GameDoodleActor {
     fogColor?: THREE.Color;
     fogNear?: number;
     fogFar?: number;
+    hitFlash?: number;
   }): void {
     const {
       pos,
@@ -644,11 +652,13 @@ export class GameDoodleActor {
       fogColor,
       fogNear,
       fogFar,
+      hitFlash = 0,
     } = params;
 
     if (fogColor) (this.mat.uniforms.uFogColor.value as THREE.Color).copy(fogColor);
     if (fogNear !== undefined) this.mat.uniforms.uFogNear.value = fogNear;
     if (fogFar !== undefined) this.mat.uniforms.uFogFar.value = fogFar;
+    this.mat.uniforms.uHitFlash.value = hitFlash;
 
     // Reference planted walk bounce (4% vertical bob synchronized to 2x stride frequency)
     const walkBob = mode === "walk" && grounded ? Math.abs(Math.sin(phase * Math.PI * 2)) * 0.055 * this.scale : 0;

@@ -17,7 +17,22 @@ import {
 } from "../../engine/style_core";
 import type { BodyMode } from "../../engine/toon";
 import { sound } from "../audio";
+import {
+  type ChainOrb,
+  advanceComboStep,
+  countReadyChainOrbs,
+  createComboState,
+  isPerfectDodgeWindow,
+  registerComboHit,
+  resetComboStreak,
+  spawnChainOrbCluster,
+  stepChainOrbs,
+  tickComboState,
+  triggerChainDetonation,
+} from "../chainCombat";
 import { GameDoodleActor, HERO_OUTFIT } from "../character";
+import { CombatVfxPool, createSlashArcMesh, updateSlashArcMesh } from "../combatVfx";
+import { GIANT_COLLISION_RADIUS, HERO_COLLISION_RADIUS } from "../level2/combatLogic";
 import {
   GRAVITY_PULSE_COOLDOWN,
   activatePulseShield,
@@ -26,7 +41,7 @@ import {
   stepPulseShield,
   type PulseShieldState,
 } from "../level2/obstacles";
-import { stepPlayerPhysics } from "../physics";
+import { PHYS, clampToCircle, resolveCircleVsAABBs, separateSolidActors, stepPlayerPhysics } from "../physics";
 import {
   MAX_CHANCE_HEARTS,
   claimRewardedAdHearts,
@@ -34,7 +49,7 @@ import {
   loadPlayerProgress,
   restartSameLevelWithoutAd,
 } from "../progressStorage";
-import type { BoxCollider, HudSnapshot, InputState, PlayerState } from "../types";
+import type { BoxCollider, CombatPopupDto, HudSnapshot, InputState, PlayerState } from "../types";
 import { buildAscentWorld, type AscentWorldBuild } from "./ascentWorld";
 import { buildBelfryWorld, type BelfryWorldBuild } from "./belfryWorld";
 import { buildCourtyardWorld, type CourtyardWorldBuild } from "./courtyardWorld";
@@ -89,7 +104,10 @@ export class Level03Controller {
   private readonly pulseRingB: THREE.Mesh;
   private readonly pulseRingMat: THREE.MeshBasicMaterial;
   private readonly pulseCoreMat: THREE.MeshBasicMaterial;
-  private readonly attackArcMesh: THREE.Mesh;
+  private readonly heroSlash: THREE.Group;
+  private readonly vfx: CombatVfxPool;
+  private heroHitFlash = 0;
+  private readonly giantCenter = { x: 0, z: GIANT_CENTER_Z };
 
   private state: Level3State = "TOWER_COURTYARD";
   private stateT = 0;
@@ -140,6 +158,23 @@ export class Level03Controller {
   private readonly _desiredCamPos = new THREE.Vector3();
   private readonly _desiredCamLook = new THREE.Vector3();
   private readonly _bossFocus = new THREE.Vector3();
+  private readonly _projV = new THREE.Vector3();
+  private combo = createComboState();
+  private chainOrbs: ChainOrb[] = [];
+  private popups: Array<{
+    id: number;
+    wx: number;
+    wy: number;
+    wz: number;
+    text: string;
+    color: string;
+    age: number;
+    life: number;
+    big: boolean;
+  }> = [];
+  private nextPopupId = 1;
+  private currentSwingStep: 1 | 2 | 3 = 1;
+  private currentSwingColor = "#fde047";
   private toastText: string | null = null;
   private toastTimer = 0;
   private alertPrompt: string | null = null;
@@ -187,20 +222,9 @@ export class Level03Controller {
     markNoInk(this.pulseWaveGroup);
     this.root.add(this.pulseWaveGroup);
 
-    this.attackArcMesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.95, 2.25, 16, 1, -0.7, 1.4),
-      new THREE.MeshBasicMaterial({
-        color: "#fde047",
-        transparent: true,
-        opacity: 0.84,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
-    this.attackArcMesh.rotation.x = -Math.PI / 2;
-    this.attackArcMesh.visible = false;
-    markNoInk(this.attackArcMesh);
-    this.root.add(this.attackArcMesh);
+    this.heroSlash = createSlashArcMesh(0.95, 2.25, "#fde047");
+    this.vfx = new CombatVfxPool(32, 6, 10, 12);
+    this.root.add(this.heroSlash, this.vfx.group);
 
     this.player = {
       pos: new THREE.Vector3(0, 0, 10.2),
@@ -281,6 +305,12 @@ export class Level03Controller {
     this.invulnTimer = 0.6;
     this.dodgeTimer = 0;
     this.attackVisualTimer = 0;
+    this.heroHitFlash = 0;
+    this.combo = createComboState();
+    this.chainOrbs.length = 0;
+    this.popups.length = 0;
+    this.currentSwingStep = 1;
+    this.currentSwingColor = "#fde047";
     this.player.vel.set(0, 0, 0);
     this.player.grounded = true;
     this.hero.group.visible = true;
@@ -331,6 +361,10 @@ export class Level03Controller {
       this.camPitch = 0.22;
       this.camPos.set(0, 3.8, 12.8);
       this.camLook.set(0, 3.0, GIANT_CENTER_Z);
+      // Seed 3 spinning brass chain gears clearly between the Hero and the Sleeping Giant
+      spawnChainOrbCluster(this.chainOrbs, "gear", -3.4, GIANT_CENTER_Z + 6.4, 1, 6, GIANT_ARENA_RADIUS - 0.6, GIANT_CENTER_Z, 0.2, true);
+      spawnChainOrbCluster(this.chainOrbs, "gear", 3.4, GIANT_CENTER_Z + 6.4, 1, 6, GIANT_ARENA_RADIUS - 0.6, GIANT_CENTER_Z, 2.2, true);
+      spawnChainOrbCluster(this.chainOrbs, "gear", 0, GIANT_CENTER_Z + 7.2, 1, 6, GIANT_ARENA_RADIUS - 0.6, GIANT_CENTER_Z, 4.1, true);
       this.saveCheckpoint("CP3");
       this.showToast("Boss Battle · The Sleeping Giant", 2.4);
     } else if (next === "FINALE_RESTORE") {
@@ -426,12 +460,96 @@ export class Level03Controller {
     this.toastTimer = sec;
   }
 
+  private spawnPopup(
+    wx: number,
+    wy: number,
+    wz: number,
+    text: string,
+    color: string,
+    big = false,
+    life = 0.78,
+  ): void {
+    if (this.popups.length >= 6) {
+      this.popups.shift();
+    }
+    this.popups.push({
+      id: this.nextPopupId++,
+      wx,
+      wy,
+      wz,
+      text,
+      color,
+      age: 0,
+      life,
+      big,
+    });
+  }
+
+  private projectPopups(camera: THREE.PerspectiveCamera): CombatPopupDto[] {
+    if (this.popups.length === 0) return [];
+    const out: CombatPopupDto[] = [];
+    for (let i = 0; i < this.popups.length; i++) {
+      const p = this.popups[i];
+      this._projV.set(p.wx, p.wy + (p.age / p.life) * 0.95, p.wz);
+      this._projV.project(camera);
+      if (this._projV.z > 1) continue;
+      const xPct = Math.max(10, Math.min(90, (this._projV.x * 0.5 + 0.5) * 100));
+      const yPct = Math.max(16, Math.min(80, (-this._projV.y * 0.5 + 0.5) * 100));
+      out.push({
+        id: p.id,
+        xPct,
+        yPct,
+        text: p.text,
+        color: p.color,
+        ageRatio: Math.min(1, p.age / p.life),
+        big: p.big,
+      });
+    }
+    return out;
+  }
+
+  private triggerGearChain(ox: number, oz: number, triggerRadius: number): number {
+    const res = triggerChainDetonation(this.chainOrbs, ox, oz, triggerRadius, 7.2, 0.105);
+    if (res.triggeredCount > 0) {
+      this.combo.activeChainCount = Math.max(this.combo.activeChainCount, res.triggeredCount);
+      this.combo.activeChainResetSec = 1.85;
+      this.spawnPopup(
+        ox,
+        2.3,
+        oz,
+        res.triggeredCount >= 2 ? `GEAR CHAIN x${res.triggeredCount}!` : "OVERLOAD!",
+        "#fbbf24",
+        res.triggeredCount >= 2,
+        0.92,
+      );
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.24);
+    }
+    return res.triggeredCount;
+  }
+
+  private celebrateGiantDefeat(): void {
+    this.boss.action = "defeated";
+    this.boss.hp = 0;
+    this.vfx.spawnHitBurst(0, 2.8, GIANT_CENTER_Z, "#fde047", { count: 24, speed: 8.2, ringScale: 8.5 });
+    this.vfx.spawnHitBurst(-2.4, 2.2, GIANT_CENTER_Z + 1.2, "#38bdf8", { count: 16, speed: 6.8, ringScale: 6.4 });
+    this.vfx.spawnHitBurst(2.4, 2.2, GIANT_CENTER_Z + 1.2, "#fbbf24", { count: 16, speed: 6.8, ringScale: 6.4 });
+    this.enterState("FINALE_RESTORE");
+  }
+
   private applyPlayerDamage(reason: string, locationLabel: string): void {
     if (this.invulnTimer > 0 || this.pulseShield.activeSec > 0 || this.outOfHearts) return;
     sound.playHurt();
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.55);
     this.hitstopTimer = 0.05;
     this.invulnTimer = 1.25;
+    this.heroHitFlash = 0.24;
+    resetComboStreak(this.combo);
+    this.spawnPopup(this.player.pos.x, this.player.pos.y + 1.9, this.player.pos.z, "-1 ♥", "#f43f5e", true, 0.85);
+    this.vfx.spawnHitBurst(this.player.pos.x, this.player.pos.y + 1.05, this.player.pos.z, "#f43f5e", {
+      count: 10,
+      speed: 5.2,
+      ringScale: 3.2,
+    });
     const res = consumeChanceHeart(this.playerHp);
     this.playerHp = res.heartsRemaining;
     if (res.outOfHearts) {
@@ -470,7 +588,19 @@ export class Level03Controller {
         this.dodgeDirX = Math.sin(this.player.yaw);
         this.dodgeDirZ = Math.cos(this.player.yaw);
       }
-      sound.playJump();
+      const dGiant = Math.hypot(this.player.pos.x, this.player.pos.z - GIANT_CENTER_Z);
+      if (this.state === "GIANT_BOSS" && isPerfectDodgeWindow(this.boss.action, dGiant, 9.2)) {
+        this.combo.counterWindowSec = 2.2;
+        this.combo.timeSnapSec = 0.22;
+        sound.playPerfectDodge();
+        this.vfx.spawnAfterimage(this.player.pos.x, this.player.pos.y, this.player.pos.z, "#fde047", 1.15);
+        this.spawnPopup(this.player.pos.x, this.player.pos.y + 2.1, this.player.pos.z, "TIME SNAP!", "#fde047", true, 0.9);
+      } else {
+        sound.playJump();
+        if (this.state === "GIANT_BOSS") {
+          this.vfx.spawnAfterimage(this.player.pos.x, this.player.pos.y, this.player.pos.z, "#94a3b8", 0.95);
+        }
+      }
     }
 
     if (this.dodgeTimer > 0) {
@@ -478,6 +608,7 @@ export class Level03Controller {
       this.player.pos.x += this.dodgeDirX * 12.5 * dt;
       this.player.pos.z += this.dodgeDirZ * 12.5 * dt;
       this.player.speedRatio = 1;
+      resolveCircleVsAABBs(this.player.pos, this.player.pos.y, PHYS.height, HERO_COLLISION_RADIUS, colliders);
     } else {
       const wasGrounded = this.player.grounded;
       stepPlayerPhysics(this.player, input, this.camYaw, colliders, dt);
@@ -486,12 +617,7 @@ export class Level03Controller {
 
     // Soft circular arena constraint for Sky Belfry / Ascent shaft
     if (arenaRadiusLimit !== undefined) {
-      const r = Math.hypot(this.player.pos.x, this.player.pos.z);
-      if (r > arenaRadiusLimit) {
-        const s = arenaRadiusLimit / r;
-        this.player.pos.x *= s;
-        this.player.pos.z *= s;
-      }
+      clampToCircle(this.player.pos, arenaRadiusLimit);
     }
   }
 
@@ -571,6 +697,45 @@ export class Level03Controller {
       if (this.toastTimer <= 0) this.toastText = null;
     }
     if (this.shakeTrauma > 0 && !paused) this.shakeTrauma = Math.max(0, this.shakeTrauma - rawDt * 2.1);
+    if (!paused) {
+      this.heroHitFlash = Math.max(0, this.heroHitFlash - rawDt);
+      tickComboState(this.combo, rawDt);
+      for (let i = this.popups.length - 1; i >= 0; i--) {
+        this.popups[i].age += rawDt;
+        if (this.popups[i].age >= this.popups[i].life) {
+          this.popups.splice(i, 1);
+        }
+      }
+      const boltImpacts = this.vfx.update(rawDt, 0, 2.8, GIANT_CENTER_Z);
+      for (let i = 0; i < boltImpacts.length; i++) {
+        const imp = boltImpacts[i];
+        if (this.state === "GIANT_BOSS" && this.boss.action !== "defeated") {
+          const weak = this.boss.action === "staggered" || this.boss.action === "arm_exposed";
+          const bonus = weak ? imp.damage + 3 : imp.damage;
+          this.boss.hp = Math.max(0, this.boss.hp - bonus);
+          this.boss.hitFlashTimer = 0.18;
+          registerComboHit(this.combo);
+          this.vfx.spawnHitBurst(0, 2.8, GIANT_CENTER_Z, imp.chainIndex >= 2 ? "#fde047" : "#fbbf24", {
+            count: 10,
+            speed: 5.8,
+            ringScale: 3.4,
+          });
+          this.spawnPopup(
+            (Math.random() - 0.5) * 1.4,
+            3.4 + (imp.chainIndex % 2) * 0.6,
+            GIANT_CENTER_Z + 0.8,
+            `-${bonus}`,
+            imp.chainIndex >= 2 ? "#fde047" : "#fbbf24",
+            imp.chainIndex >= 2,
+            0.72,
+          );
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.16);
+          if (this.boss.hp <= 0) {
+            this.celebrateGiantDefeat();
+          }
+        }
+      }
+    }
 
     let simDt = rawDt;
     if (paused || this.outOfHearts) {
@@ -579,8 +744,21 @@ export class Level03Controller {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
       simDt = 0;
     } else {
-      this.stateT += rawDt;
+      const timeScale = this.combo.timeSnapSec > 0 && this.state === "GIANT_BOSS" ? 0.38 : 1.0;
+      simDt = rawDt * timeScale;
+      this.stateT += simDt;
       if (this.state !== "LEVEL3_COMPLETE") this.elapsedSec += rawDt;
+      if (simDt > 0 && this.state === "GIANT_BOSS") {
+        const popped = stepChainOrbs(this.chainOrbs, simDt, GIANT_ARENA_RADIUS - 0.6, GIANT_CENTER_Z);
+        for (let i = 0; i < popped.length; i++) {
+          const p = popped[i];
+          sound.playChainPop(p.chainIndex);
+          this.vfx.spawnHitBurst(p.x, p.y, p.z, "#fbbf24", { count: 8, speed: 5.0, ringScale: 2.5 });
+          this.vfx.spawnHomingBolt(p.x, p.y, p.z, p.chainIndex >= 2 ? "#fde047" : "#fbbf24", p.damage, p.chainIndex);
+          this.combo.activeChainCount = Math.max(this.combo.activeChainCount, p.chainIndex + 1);
+          this.combo.activeChainResetSec = 1.65;
+        }
+      }
     }
 
     if (this.invulnTimer > 0 && simDt > 0) this.invulnTimer = Math.max(0, this.invulnTimer - simDt);
@@ -600,13 +778,27 @@ export class Level03Controller {
         if (activatePulseShield(this.pulseShield)) {
           sound.playGravityFlip(true);
           this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.25);
+          this.vfx.spawnHitBurst(this.player.pos.x, this.player.pos.y + 1.0, this.player.pos.z, "#38bdf8", {
+            count: 12,
+            speed: 6.2,
+            ringScale: 4.8,
+          });
           if (this.state === "GIANT_BOSS") {
             const distToGiant = Math.hypot(this.player.pos.x, this.player.pos.z - GIANT_CENTER_Z);
-            if (distToGiant < 9.5 && this.boss.action !== "staggered" && this.boss.action !== "defeated") {
+            if (distToGiant < 11.2 && this.boss.action !== "staggered" && this.boss.action !== "defeated") {
               staggerGiantBoss(this.boss, 4.4);
               this.tetherBeamAge = 0;
+              this.vfx.spawnHitBurst(0, 2.8, GIANT_CENTER_Z, "#38bdf8", {
+                count: 16,
+                speed: 6.8,
+                ringScale: 6.2,
+              });
+              spawnChainOrbCluster(this.chainOrbs, "gear", 0, GIANT_CENTER_Z + 4.4, 3, 7, GIANT_ARENA_RADIUS - 0.6, GIANT_CENTER_Z, this.stateT * 2.0);
+              this.triggerGearChain(this.player.pos.x, this.player.pos.z, 10.5);
+              this.spawnPopup(0, 3.8, GIANT_CENTER_Z, "OVERLOAD!", "#38bdf8", true, 0.95);
               this.showToast("Gravity Pulse Overloaded the Giant!", 1.8);
             } else {
+              this.triggerGearChain(this.player.pos.x, this.player.pos.z, 9.5);
               this.showToast("Gravity Shield Active (3s)!", 1.4);
             }
           } else if (this.state === "CLOCKWORK_ASCENT") {
@@ -828,16 +1020,26 @@ export class Level03Controller {
       if (simDt > 0) {
         this.stepFreePlayer(simDt, input, bw.colliders, GIANT_ARENA_RADIUS - 0.6);
 
-        // Push player cleanly outside Giant's solid center plinth (radius 3.3m)
-        const dgx = this.player.pos.x;
-        const dgz = this.player.pos.z - GIANT_CENTER_Z;
-        const dgDist = Math.hypot(dgx, dgz);
-        if (dgDist < 3.3 && dgDist > 0.001) {
-          this.player.pos.x = (dgx / dgDist) * 3.3;
-          this.player.pos.z = GIANT_CENTER_Z + (dgz / dgDist) * 3.3;
-        }
+        // Push player cleanly outside Giant's solid center plinth (2.88 + 0.48 = 3.36m)
+        separateSolidActors(
+          this.player.pos,
+          HERO_COLLISION_RADIUS,
+          this.giantCenter,
+          GIANT_COLLISION_RADIUS,
+          1.0,
+          0.0,
+        );
+        resolveCircleVsAABBs(
+          this.player.pos,
+          this.player.pos.y,
+          PHYS.height,
+          HERO_COLLISION_RADIUS,
+          bw.colliders,
+        );
+        clampToCircle(this.player.pos, GIANT_ARENA_RADIUS - 0.6);
 
         // Step Sleeping Giant AI
+        const prevAction = this.boss.action;
         const bEvents = stepGiantBoss(
           this.boss,
           simDt,
@@ -846,10 +1048,25 @@ export class Level03Controller {
           this.player.pos.z,
           this.invulnTimer > 0 || this.pulseShield.activeSec > 0,
         );
+        if (prevAction !== "slam" && this.boss.action === "slam") {
+          const slamX = Math.sin(this.boss.facingYaw) * 6.2;
+          const slamZ = GIANT_CENTER_Z + Math.cos(this.boss.facingYaw) * 6.2;
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.55);
+          this.vfx.spawnHitBurst(slamX, 0.25, slamZ, "#f97316", {
+            count: 16,
+            speed: 7.4,
+            ringScale: 6.8,
+          });
+        }
         this.alertPrompt = bEvents.alertPrompt;
         if (bEvents.phaseChangedTo) {
           sound.playGravityFlip(false);
           this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.5);
+          this.vfx.spawnHitBurst(0, 2.8, GIANT_CENTER_Z, "#ef4444", {
+            count: 16,
+            speed: 7.0,
+            ringScale: 6.4,
+          });
           this.showToast(`The Sleeping Giant enters Phase ${bEvents.phaseChangedTo}!`, 2.2);
         }
         if (bEvents.spawnWeightAt) {
@@ -862,7 +1079,18 @@ export class Level03Controller {
         // Falling Clock-Weight impact collision check
         for (const fw of bw.fallingWeights) {
           if (!fw.active || fw.age < 0.65) continue;
-          if (fw.y < 1.85 && fw.y > 0.45 && Math.hypot(this.player.pos.x - fw.x, this.player.pos.z - fw.z) < 1.45) {
+          const dWeight = Math.hypot(this.player.pos.x - fw.x, this.player.pos.z - fw.z);
+          if (this.pulseShield.activeSec > 0 && fw.y < 2.3 && dWeight < 2.4) {
+            fw.active = false;
+            this.vfx.spawnHitBurst(fw.x, Math.max(0.4, fw.y), fw.z, "#94a3b8", {
+              count: 10,
+              speed: 5.4,
+              ringScale: 3.0,
+            });
+            sound.playJump();
+            continue;
+          }
+          if (fw.y < 1.85 && fw.y > 0.45 && dWeight < 1.45) {
             this.applyPlayerDamage("Crushed by a Falling Clock-Weight!", `The Sleeping Giant · Phase ${this.boss.phase}`);
           }
         }
@@ -880,24 +1108,98 @@ export class Level03Controller {
                 staggerGiantBoss(this.boss, 4.8);
                 sound.playGravityFlip(true);
                 this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.45);
+                this.vfx.spawnHitBurst(0, 2.8, GIANT_CENTER_Z, "#38bdf8", {
+                  count: 16,
+                  speed: 6.8,
+                  ringScale: 6.2,
+                });
+                spawnChainOrbCluster(this.chainOrbs, "gear", 0, GIANT_CENTER_Z + 4.4, 3, 7, GIANT_ARENA_RADIUS - 0.6, GIANT_CENTER_Z, this.stateT * 1.7);
+                this.triggerGearChain(0, GIANT_CENTER_Z + 4.2, 10.2);
+                this.spawnPopup(0, 3.9, GIANT_CENTER_Z, "ANCHOR OVERLOAD!", "#38bdf8", true, 0.95);
                 this.showToast("Gravity Anchor Overload! Core Exposed!", 2.0);
               }
             }
           }
         }
 
-        // Player Melee Attack against The Sleeping Giant
+        // Player Melee Attack against The Sleeping Giant (3-hit combo + Counter Finisher + Gear Chain!)
         if (input.attackPressed && this.attackCooldown <= 0) {
-          this.attackCooldown = 0.4;
-          this.attackVisualTimer = 0.2;
-          sound.playJump();
+          const swing = advanceComboStep(this.combo);
+          this.currentSwingStep = swing.swingStep;
+          this.currentSwingColor = swing.isCounter ? "#fef08a" : swing.swingStep === 3 ? "#fde047" : swing.swingStep === 2 ? "#fbbf24" : "#38bdf8";
+          this.attackCooldown = swing.swingStep === 3 ? 0.44 : 0.34;
+          this.attackVisualTimer = swing.swingStep === 3 ? 0.28 : 0.22;
+          const dxG = 0 - this.player.pos.x;
+          const dzG = GIANT_CENTER_Z - this.player.pos.z;
+          const dG = Math.hypot(dxG, dzG);
+          if (dG > 0.05 && dG < 7.8) {
+            this.player.yaw = Math.atan2(dxG, dzG);
+            if (dG > GIANT_COLLISION_RADIUS + HERO_COLLISION_RADIUS + 0.3) {
+              const step = Math.min(swing.swingStep === 3 ? 0.5 : 0.36, dG - (GIANT_COLLISION_RADIUS + HERO_COLLISION_RADIUS));
+              this.player.pos.x += (dxG / dG) * step;
+              this.player.pos.z += (dzG / dG) * step;
+              separateSolidActors(
+                this.player.pos,
+                HERO_COLLISION_RADIUS,
+                this.giantCenter,
+                GIANT_COLLISION_RADIUS,
+                1.0,
+                0.0,
+              );
+              resolveCircleVsAABBs(
+                this.player.pos,
+                this.player.pos.y,
+                PHYS.height,
+                HERO_COLLISION_RADIUS,
+                bw.colliders,
+              );
+            }
+          }
+          sound.playComboSlash(swing.swingStep);
+          if (swing.isFinisher || swing.isCounter) {
+            this.triggerGearChain(this.player.pos.x, this.player.pos.z, 6.8);
+          }
           const hit = strikeGiantBoss(this.boss, this.player.pos.x, this.player.pos.z, 12);
           if (hit.dealt > 0) {
-            this.hitstopTimer = hit.weakPoint ? 0.065 : 0.03;
-            this.shakeTrauma = Math.min(1, this.shakeTrauma + (hit.weakPoint ? 0.42 : 0.16));
-            if (hit.weakPoint) this.showToast(`Core Critical! -${hit.dealt}`, 0.9);
-            if (hit.defeated) {
-              this.enterState("FINALE_RESTORE");
+            const extra = Math.round(hit.dealt * (swing.dmgMult - 1));
+            const totalDealt = hit.dealt + extra;
+            if (extra > 0) {
+              this.boss.hp = Math.max(0, this.boss.hp - extra);
+            }
+            registerComboHit(this.combo);
+            this.hitstopTimer = hit.weakPoint || swing.isFinisher ? 0.068 : 0.032;
+            this.shakeTrauma = Math.min(1, this.shakeTrauma + (hit.weakPoint || swing.isFinisher ? 0.45 : 0.16));
+            const mx = this.player.pos.x * 0.55;
+            const mz = this.player.pos.z * 0.55 + GIANT_CENTER_Z * 0.45;
+            this.vfx.spawnHitBurst(mx, 1.55, mz, hit.weakPoint || swing.isFinisher ? "#fde047" : "#fbbf24", {
+              count: hit.weakPoint || swing.isFinisher ? 16 : 9,
+              speed: hit.weakPoint || swing.isFinisher ? 6.5 : 4.5,
+              ringScale: hit.weakPoint || swing.isFinisher ? 4.8 : 2.8,
+            });
+            this.spawnPopup(
+              mx,
+              2.6,
+              mz,
+              swing.isCounter ? `COUNTER -${totalDealt}` : hit.weakPoint ? `CRIT -${totalDealt}` : `-${totalDealt}`,
+              hit.weakPoint || swing.isCounter || swing.isFinisher ? "#fde047" : "#f8fafc",
+              hit.weakPoint || swing.isCounter || swing.isFinisher,
+            );
+            if (hit.weakPoint || swing.isFinisher) {
+              spawnChainOrbCluster(
+                this.chainOrbs,
+                "gear",
+                mx,
+                mz,
+                hit.weakPoint ? 2 : 1,
+                6,
+                GIANT_ARENA_RADIUS - 0.6,
+                GIANT_CENTER_Z,
+                this.stateT * 2.1,
+              );
+            }
+            if (hit.weakPoint) this.showToast(`Core Critical! -${totalDealt}`, 0.9);
+            if (this.boss.hp <= 0) {
+              this.celebrateGiantDefeat();
             }
           }
         }
@@ -1011,6 +1313,7 @@ export class Level03Controller {
       tilt: 0,
       timeSec: totalTime,
       grounded: this.player.grounded,
+      hitFlash: this.heroHitFlash > 0 ? Math.min(1, this.heroHitFlash * 4.0) : 0,
     });
 
     // Held Core visual anchored beside Hero's hand
@@ -1042,14 +1345,20 @@ export class Level03Controller {
       this.pulseWaveGroup.visible = false;
     }
 
-    // Melee Attack Arc VFX
-    if (this.attackVisualTimer > 0) {
-      this.attackArcMesh.visible = true;
-      this.attackArcMesh.position.set(this.player.pos.x, this.player.pos.y + 1.0, this.player.pos.z);
-      this.attackArcMesh.rotation.z = -this.player.yaw + Math.PI * 0.65;
-    } else {
-      this.attackArcMesh.visible = false;
-    }
+    // Directional Crescent Slash Arc VFX (3-hit combo) + Floating Brass Gear Chain Orbs
+    updateSlashArcMesh(
+      this.heroSlash,
+      this.player.pos.x,
+      this.player.pos.y + 1.05,
+      this.player.pos.z,
+      this.player.yaw,
+      this.attackVisualTimer,
+      this.currentSwingStep === 3 ? 0.28 : 0.22,
+      1.08,
+      this.currentSwingStep,
+      this.currentSwingColor,
+    );
+    this.vfx.syncChainOrbs(this.chainOrbs, totalTime);
 
     // ---- Build Level 3 HUD Snapshot ----
     const l3Hud: Level3HudData = {
@@ -1085,6 +1394,15 @@ export class Level03Controller {
       outOfHearts: this.outOfHearts,
       outReason: this.outReason,
       outLocationLabel: this.outLocationLabel,
+      comboStreak: this.combo.streak,
+      comboStep: this.combo.step,
+      perfectDodgeActive: this.combo.counterWindowSec > 0,
+      readyChainOrbs:
+        this.state === "GIANT_BOSS"
+          ? countReadyChainOrbs(this.chainOrbs, this.player.pos.x, this.player.pos.z, 9.6)
+          : 0,
+      activeChainCount: this.combo.activeChainCount,
+      popups: this.projectPopups(camera),
     };
 
     return {
@@ -1119,6 +1437,7 @@ export class Level03Controller {
 
   public dispose(): void {
     this.hero.dispose();
+    this.vfx.dispose();
     this.zoneMgr.release((w) => {
       this.root.remove(w.root);
       w.dispose();

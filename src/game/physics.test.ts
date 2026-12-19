@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { PHYS, respawnAtCheckpoint, stepPlayerPhysics } from "./physics";
+import {
+  PHYS,
+  clampToCircle,
+  resolveCircleVsAABBs,
+  respawnAtCheckpoint,
+  separateSolidActors,
+  stepPlayerPhysics,
+} from "./physics";
 import type { BoxCollider, Checkpoint, InputState, PlayerState } from "./types";
 
 function makePlayer(overrides: Partial<PlayerState> = {}): PlayerState {
@@ -142,4 +149,80 @@ test("out-of-bounds fall triggers fellOut and respawnAtCheckpoint restores state
   assert.equal(player.vel.length(), 0);
   assert.equal(player.grounded, true);
   assert.equal(player.gravDir, -1);
+});
+
+test("resolveCircleVsAABBs ejects overlapping zero-velocity actors and ignores ground/overhead/inactive boxes", () => {
+  const pillar: BoxCollider = {
+    id: "pillar",
+    minX: -1,
+    maxX: 1,
+    minY: 0,
+    maxY: 4,
+    minZ: -1,
+    maxZ: 1,
+    kind: "wall",
+  };
+  const inactiveDoor: BoxCollider = {
+    id: "door",
+    minX: -5,
+    maxX: 5,
+    minY: 0,
+    maxY: 4,
+    minZ: -5,
+    maxZ: 5,
+    kind: "wall",
+    active: false,
+  };
+
+  // Overlapping pillar face pushed cleanly outward along shortest axis
+  const actorA = { x: 1.2, z: 0.1 };
+  const normal = { x: 0, z: 0 };
+  const hitA = resolveCircleVsAABBs(actorA, 0, 1.58, 0.48, [groundFloor, ceilingSlab, inactiveDoor, pillar], -1, normal);
+  assert.equal(hitA, true);
+  assert.ok(actorA.x >= 1.48 - 1e-6, `Expected actorA.x (${actorA.x}) >= 1.48`);
+  assert.ok(normal.x > 0.9);
+
+  // Strictly inside pillar center is still ejected outside bounds
+  const actorB = { x: 0.15, z: 0.8 };
+  const hitB = resolveCircleVsAABBs(actorB, 0, 1.58, 0.48, [pillar]);
+  assert.equal(hitB, true);
+  assert.ok(actorB.z >= 1.48 - 1e-6, `Expected actorB.z (${actorB.z}) >= 1.48`);
+
+  // Zero-velocity player spawned overlapping a pillar is cleanly depenetrated by stepPlayerPhysics
+  const overlappingPlayer = makePlayer({ pos: new THREE.Vector3(1.15, 0, 0), vel: new THREE.Vector3(0, 0, 0) });
+  stepPlayerPhysics(overlappingPlayer, makeInput(), 0, [groundFloor, pillar], 1 / 60);
+  assert.ok(
+    overlappingPlayer.pos.x >= 1 + PHYS.radius - 1e-6,
+    `Expected player depenetrated to >= ${1 + PHYS.radius}, got ${overlappingPlayer.pos.x}`,
+  );
+});
+
+test("separateSolidActors keeps characters solid under symmetric, heavy-boss, and exact-overlap cases", () => {
+  // Symmetric Hero vs Thief (0.5 / 0.5)
+  const hero = { x: 0, z: 0 };
+  const thief = { x: 0.4, z: 0 };
+  assert.equal(separateSolidActors(hero, 0.48, thief, 0.5, 0.5, 0.5), true);
+  const sep = Math.hypot(thief.x - hero.x, thief.z - hero.z);
+  assert.ok(Math.abs(sep - 0.98) < 1e-6, `Expected separation 0.98, got ${sep}`);
+  assert.ok(hero.x < 0 && thief.x > 0.4);
+
+  // Heavy immovable boss (1.0 / 0.0)
+  const player = { x: 1.0, z: 0 };
+  const boss = { x: 0, z: 0 };
+  assert.equal(separateSolidActors(player, 0.48, boss, 2.4, 1.0, 0.0), true);
+  assert.equal(boss.x, 0);
+  assert.ok(Math.abs(player.x - 2.88) < 1e-6);
+
+  // Exact overlap fallback separates deterministically along Z
+  const p1 = { x: 2, z: 2 };
+  const p2 = { x: 2, z: 2 };
+  assert.equal(separateSolidActors(p1, 0.5, p2, 0.5, 0.5, 0.5), true);
+  assert.ok(Math.abs(Math.hypot(p1.x - p2.x, p1.z - p2.z) - 1.0) < 1e-6);
+});
+
+test("clampToCircle keeps actors inside round arenas with optional center offset", () => {
+  const pos = { x: 0, z: -20 };
+  assert.equal(clampToCircle(pos, 10, 0, -4), true);
+  assert.ok(Math.abs(Math.hypot(pos.x, pos.z + 4) - 10) < 1e-6);
+  assert.equal(clampToCircle(pos, 10, 0, -4), false);
 });

@@ -1,6 +1,7 @@
 /**
  * Core Types for Level 3 — The Sleeping Giant (`src/game/level3/types.ts`).
  */
+import type { CombatPopupDto } from "../types";
 
 export type Level3State =
   | "TOWER_COURTYARD"
@@ -101,4 +102,11 @@ export interface Level3HudData {
   outOfHearts: boolean;
   outReason: string | null;
   outLocationLabel: string | null;
+  /** Combo & Candy-Crush chain-smash combat telemetry */
+  comboStreak?: number;
+  comboStep?: 1 | 2 | 3;
+  perfectDodgeActive?: boolean;
+  readyChainOrbs?: number;
+  activeChainCount?: number;
+  popups?: CombatPopupDto[];
 }

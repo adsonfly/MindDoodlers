@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { GIANT_COLLISION_RADIUS, HERO_COLLISION_RADIUS } from "../level2/combatLogic";
+import { separateSolidActors } from "../physics";
 import {
   loadPlayerProgress,
   restartSameLevelWithoutAd,
@@ -154,4 +156,29 @@ test("Level 3 save data and persistent player progress never demote unlocked Lev
   assert.equal(afterDecline.currentLevel, 3);
   assert.equal(afterDecline.level2Hearts, 3);
   assert.equal(loadPlayerProgress(store).currentLevel, 3);
+});
+
+test("Sleeping Giant plinth separates Hero cleanly and slam telegraph matches landing coordinates", () => {
+  const player = { x: 0.4, z: GIANT_CENTER_Z + 1.2 };
+  const giant = { x: 0, z: GIANT_CENTER_Z };
+  const pushed = separateSolidActors(player, HERO_COLLISION_RADIUS, giant, GIANT_COLLISION_RADIUS, 1.0, 0.0);
+  assert.equal(pushed, true);
+  assert.equal(giant.x, 0);
+  assert.equal(giant.z, GIANT_CENTER_Z);
+  const dist = Math.hypot(player.x - giant.x, player.z - giant.z);
+  assert.ok(
+    Math.abs(dist - (HERO_COLLISION_RADIUS + GIANT_COLLISION_RADIUS)) < 1e-6,
+    `Expected clean plinth clearance ${HERO_COLLISION_RADIUS + GIANT_COLLISION_RADIUS}, got ${dist}`,
+  );
+
+  // Verify slam windup/impact landing point sits at 6.2m forward along facingYaw
+  const boss = createGiantBossState();
+  boss.facingYaw = 0;
+  const slamX = Math.sin(boss.facingYaw) * 6.2;
+  const slamZ = GIANT_CENTER_Z + Math.cos(boss.facingYaw) * 6.2;
+  boss.action = "slam";
+  boss.actionTimer = 0.25;
+  boss.didDamageThisAction = false;
+  const ev = stepGiantBoss(boss, 0.05, slamX, 0, slamZ + 2.5, false);
+  assert.equal(ev.playerDamaged, true);
 });

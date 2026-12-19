@@ -721,6 +721,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               const maxHp = l2 ? l2.enemyMaxHp : l3!.bossMaxHp;
               const phaseNum = l2 ? l2.enemyPhase : l3!.bossPhase;
               const staggered = l2 ? l2.enemyStaggered : l3!.bossStaggered;
+              const streak = (l2 ? l2.comboStreak : l3?.comboStreak) ?? 0;
+              const activeChain = (l2 ? l2.activeChainCount : l3?.activeChainCount) ?? 0;
               return (
                 <div
                   style={{
@@ -764,6 +766,55 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                       }}
                     />
                   </div>
+                  {(streak >= 2 || activeChain >= 2) && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: "50%",
+                        bottom: -24,
+                        transform: "translateX(-50%)",
+                        display: "flex",
+                        gap: 8,
+                        whiteSpace: "nowrap",
+                        pointerEvents: "none",
+                      }}
+                    >
+                      {streak >= 2 && (
+                        <span
+                          style={{
+                            background: "rgba(18, 22, 36, 0.92)",
+                            border: "1.5px solid #fde047",
+                            color: "#fde047",
+                            fontSize: 11,
+                            fontWeight: 900,
+                            padding: "2px 8px",
+                            borderRadius: 6,
+                            letterSpacing: 0.6,
+                            boxShadow: "0 2px 10px rgba(0,0,0,0.45)",
+                          }}
+                        >
+                          {streak}x COMBO
+                        </span>
+                      )}
+                      {activeChain >= 2 && (
+                        <span
+                          style={{
+                            background: "#0284c7",
+                            border: "1.5px solid #e0f2fe",
+                            color: "#ffffff",
+                            fontSize: 11,
+                            fontWeight: 900,
+                            padding: "2px 8px",
+                            borderRadius: 6,
+                            letterSpacing: 0.6,
+                            boxShadow: "0 2px 12px rgba(56,189,248,0.65)",
+                          }}
+                        >
+                          CHAIN x{activeChain}!
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -782,6 +833,37 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             </button>
           </div>
 
+          {/* Floating 3D-Projected Combat Pop Numbers (CLASH!, CHAIN x4!, CRIT -28, TIME SNAP!) */}
+          {(l2?.popups?.length || l3?.popups?.length) ? (
+            <div style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "hidden" }}>
+              {(l2?.popups ?? l3?.popups ?? []).map((p) => {
+                const popScale = p.ageRatio < 0.18 ? 0.72 + (p.ageRatio / 0.18) * 0.56 : 1.28 - (p.ageRatio - 0.18) * 0.34;
+                const opacity = p.ageRatio > 0.65 ? Math.max(0, 1 - (p.ageRatio - 0.65) / 0.35) : 1;
+                return (
+                  <div
+                    key={p.id}
+                    style={{
+                      position: "absolute",
+                      left: `${p.xPct}%`,
+                      top: `${p.yPct}%`,
+                      transform: `translate(-50%, -50%) scale(${popScale.toFixed(2)})`,
+                      opacity,
+                      color: p.color,
+                      fontSize: p.big ? 21 : 15,
+                      fontWeight: 900,
+                      letterSpacing: 0.7,
+                      whiteSpace: "nowrap",
+                      textShadow:
+                        "-2px -2px 0 #181020, 2px -2px 0 #181020, -2px 2px 0 #181020, 2px 2px 0 #181020, 0 4px 12px rgba(0,0,0,0.65)",
+                    }}
+                  >
+                    {p.text}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+
           {/* Center-Top Alert Prompt (Telegraphs: DUCK!, GRAVITY PULSE!, SHOCKWAVE RING!) */}
           {(l2?.alertPrompt || l3?.alertPrompt) && (() => {
             const alertText = l2?.alertPrompt ?? l3?.alertPrompt;
@@ -791,7 +873,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               <div
                 style={{
                   position: "absolute",
-                  top: inCombat ? 84 : 14,
+                  top: inCombat ? 102 : 14,
                   left: "50%",
                   transform: "translateX(-50%)",
                   background: pulseRec ? "#0284c7" : "#b91c1c",
@@ -816,7 +898,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             <div
               style={{
                 position: "absolute",
-                top: l2?.hudMode === "combat" || l3?.hudMode === "combat" ? 86 : 14,
+                top: l2?.hudMode === "combat" || l3?.hudMode === "combat" ? 104 : 14,
                 left: "50%",
                 transform: "translateX(-50%)",
                 background: "#0284c7",
@@ -947,6 +1029,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               (l3 && (l3.hudMode === "explore" || l3.hudMode === "ascent" || l3.hudMode === "combat"))) && (() => {
               const pData = l2 ?? l3!;
               const pulseLocked = pData.gravityPulseActive || pData.gravityPulseCooldown > 0;
+              const readyOrbs = pData.readyChainOrbs ?? 0;
+              const chainReady = !pulseLocked && readyOrbs > 0;
               return (
                 <button
                   type="button"
@@ -978,7 +1062,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                       ? "#22d3ee"
                       : pData.gravityPulseCooldown > 0
                         ? "rgba(30, 41, 59, 0.72)"
-                        : pData.gravityPulseRecommended
+                        : pData.gravityPulseRecommended || chainReady
                           ? "#0284c7"
                           : "rgba(14, 116, 144, 0.92)",
                     color: pData.gravityPulseActive ? "#082f49" : "#ffffff",
@@ -986,16 +1070,20 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                       ? "#ffffff"
                       : pData.gravityPulseCooldown > 0
                         ? "rgba(148, 163, 184, 0.45)"
-                        : pData.gravityPulseRecommended
-                          ? "#7dd3fc"
-                          : "rgba(255,255,255,0.75)",
+                        : chainReady
+                          ? "#fde047"
+                          : pData.gravityPulseRecommended
+                            ? "#7dd3fc"
+                            : "rgba(255,255,255,0.75)",
                     boxShadow: pData.gravityPulseActive
                       ? "0 0 24px rgba(34, 211, 238, 0.95)"
                       : pData.gravityPulseCooldown > 0
                         ? "none"
-                        : pData.gravityPulseRecommended
-                          ? "0 0 18px rgba(56, 189, 248, 0.75)"
-                          : "0 4px 12px rgba(0, 0, 0, 0.35)",
+                        : chainReady
+                          ? "0 0 20px rgba(56, 189, 248, 0.95)"
+                          : pData.gravityPulseRecommended
+                            ? "0 0 18px rgba(56, 189, 248, 0.75)"
+                            : "0 4px 12px rgba(0, 0, 0, 0.35)",
                     transform: pData.gravityPulseActive ? "scale(0.95)" : "scale(1)",
                     fontSize: 11,
                   }}
@@ -1009,6 +1097,11 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                     <>
                       <span style={{ fontSize: 9, opacity: 0.85 }}>PULSE</span>
                       <span style={{ fontSize: 14, fontWeight: 900 }}>{Math.ceil(pData.gravityPulseCooldownSec)}s</span>
+                    </>
+                  ) : chainReady ? (
+                    <>
+                      <span>PULSE</span>
+                      <span style={{ fontSize: 11, fontWeight: 900, color: "#fde047" }}>POP x{readyOrbs}</span>
                     </>
                   ) : (
                     "PULSE"
@@ -1060,6 +1153,9 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             {/* Dodge & Attack Buttons (Combat mode — Level 2 & Level 3) */}
             {(l2?.hudMode === "combat" || l3?.hudMode === "combat") && (() => {
               const dodgeCd = l2 ? l2.dodgeCooldown : l3!.dodgeCooldown;
+              const comboStep = (l2 ? l2.comboStep : l3?.comboStep) ?? 1;
+              const counterReady = Boolean(l2 ? l2.perfectDodgeActive : l3?.perfectDodgeActive);
+              const isFinisherReady = comboStep === 3;
               return (
                 <>
                   <button
@@ -1084,6 +1180,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   </button>
                   <button
                     type="button"
+                    data-testid="attack-btn"
                     onPointerDown={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -1096,12 +1193,18 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                       height: 82,
                       touchAction: "none",
                       userSelect: "none",
-                      background: "#dc2626",
-                      borderColor: "#fecaca",
-                      fontSize: 14,
+                      background: counterReady ? "#f59e0b" : isFinisherReady ? "#b91c1c" : "#dc2626",
+                      borderColor: counterReady || isFinisherReady ? "#fde047" : "#fecaca",
+                      boxShadow: counterReady
+                        ? "0 0 22px rgba(253, 224, 71, 0.95)"
+                        : isFinisherReady
+                          ? "0 0 18px rgba(250, 204, 21, 0.72)"
+                          : "0 4px 12px rgba(0, 0, 0, 0.35)",
+                      color: counterReady ? "#1e1424" : "#ffffff",
+                      fontSize: counterReady || isFinisherReady ? 12 : 14,
                     }}
                   >
-                    ATTACK
+                    {counterReady ? "COUNTER!" : isFinisherReady ? "FINISH!" : "ATTACK"}
                   </button>
                 </>
               );

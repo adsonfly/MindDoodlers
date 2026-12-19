@@ -10,7 +10,16 @@
  *      Phase 3 (35%–0% HP): Aggressive charges -> interactive Gravity Device lifts Boss & exposes core!
  *  - localStorage save/load for Level 2 checkpoints (CP1–CP8) and Level 3 unlock
  */
+import { clampToCircle, resolveCircleVsAABBs } from "../physics";
+import type { BoxCollider } from "../types";
 import type { Level2CheckpointId, Level2SaveData, Level2State } from "./types";
+
+export const HERO_COLLISION_RADIUS = 0.48;
+export const THIEF_COLLISION_RADIUS = 0.5;
+export const GUARDIAN_COLLISION_RADIUS = 2.4;
+export const GUARDIAN_OBSTACLE_RADIUS = 1.95;
+export const NPC_COLLISION_RADIUS = 0.46;
+export const GIANT_COLLISION_RADIUS = 2.88;
 
 export const SAVE_STORAGE_KEY = "minddoodlers_level2_save_v1";
 
@@ -109,6 +118,7 @@ export interface CombatStepEvents {
   enemyDefeated: boolean;
   telegraphLabel: string | null;
   spawnFallingStone?: [number, number];
+  pillarBonk?: boolean;
 }
 
 export function stepThiefCombat(
@@ -117,6 +127,7 @@ export function stepThiefCombat(
   playerDodging: boolean,
   dt: number,
   arenaRadius = 10.5,
+  colliders?: ReadonlyArray<BoxCollider>,
 ): CombatStepEvents {
   const events: CombatStepEvents = {
     playerHit: false,
@@ -157,8 +168,17 @@ export function stepThiefCombat(
       thief.timer = 0.38;
     }
   } else if (thief.action === "lunge") {
-    thief.x += Math.sin(thief.yaw) * 11.5 * dt;
-    thief.z += Math.cos(thief.yaw) * 11.5 * dt;
+    const totalMove = 11.5 * dt;
+    const steps = colliders && colliders.length > 0 ? Math.max(1, Math.ceil(totalMove / 0.35)) : 1;
+    const sx = (Math.sin(thief.yaw) * totalMove) / steps;
+    const sz = (Math.cos(thief.yaw) * totalMove) / steps;
+    for (let s = 0; s < steps; s++) {
+      thief.x += sx;
+      thief.z += sz;
+      if (colliders && colliders.length > 0) {
+        if (resolveCircleVsAABBs(thief, 0, 1.58, THIEF_COLLISION_RADIUS, colliders)) break;
+      }
+    }
     if (!thief.attackHitApplied && dist < 1.85 && !playerDodging) {
       thief.attackHitApplied = true;
       events.playerHit = true;
@@ -193,20 +213,36 @@ export function stepThiefCombat(
     }
   }
 
-  // Keep inside circular bunker arena
-  const r = Math.hypot(thief.x, thief.z);
-  if (r > arenaRadius) {
-    thief.x = (thief.x / r) * arenaRadius;
-    thief.z = (thief.z / r) * arenaRadius;
+  // Resolve against solid bunker obstacles and circular arena wall
+  if (colliders && colliders.length > 0) {
+    resolveCircleVsAABBs(thief, 0, 1.58, THIEF_COLLISION_RADIUS, colliders);
   }
+  clampToCircle(thief, arenaRadius);
 
   return events;
 }
 
-export function applyPlayerHitToThief(thief: ThiefCombatState, playerPos: { x: number; z: number }): boolean {
+export function applyPlayerHitToThief(
+  thief: ThiefCombatState,
+  playerPos: { x: number; z: number },
+  colliders?: ReadonlyArray<BoxCollider>,
+  arenaRadius = 10.5,
+): boolean {
   if (thief.action === "defeated" || thief.hitFlash > 0.08) return false;
-  const dist = Math.hypot(playerPos.x - thief.x, playerPos.z - thief.z);
+  const dx = thief.x - playerPos.x;
+  const dz = thief.z - playerPos.z;
+  const dist = Math.hypot(dx, dz);
   if (dist > 3.15) return false;
+
+  // Physical recoil knockback away from hero strike
+  const nx = dist > 0.01 ? dx / dist : 0;
+  const nz = dist > 0.01 ? dz / dist : -1;
+  thief.x += nx * 0.95;
+  thief.z += nz * 0.95;
+  if (colliders && colliders.length > 0) {
+    resolveCircleVsAABBs(thief, 0, 1.58, THIEF_COLLISION_RADIUS, colliders);
+  }
+  clampToCircle(thief, arenaRadius);
 
   thief.hp = Math.max(0, thief.hp - 1);
   thief.hitFlash = 0.35;
@@ -228,6 +264,7 @@ export function applyGravityPulseToThief(
   thief: ThiefCombatState,
   playerPos: { x: number; z: number },
   arenaRadius = 10.5,
+  colliders?: ReadonlyArray<BoxCollider>,
 ): { hit: boolean; defeated: boolean } {
   if (thief.action === "defeated") return { hit: false, defeated: false };
   const dx = thief.x - playerPos.x;
@@ -240,11 +277,10 @@ export function applyGravityPulseToThief(
   const nz = dist > 0.01 ? dz / dist : -1;
   thief.x += nx * 2.4;
   thief.z += nz * 2.4;
-  const r = Math.hypot(thief.x, thief.z);
-  if (r > arenaRadius) {
-    thief.x = (thief.x / r) * arenaRadius;
-    thief.z = (thief.z / r) * arenaRadius;
+  if (colliders && colliders.length > 0) {
+    resolveCircleVsAABBs(thief, 0, 1.58, THIEF_COLLISION_RADIUS, colliders);
   }
+  clampToCircle(thief, arenaRadius);
 
   thief.hp = Math.max(0, thief.hp - 1);
   thief.hitFlash = 0.4;
@@ -354,6 +390,7 @@ export function stepBossCombat(
   playerDodging: boolean,
   dt: number,
   arenaRadius = 11.2,
+  colliders?: ReadonlyArray<BoxCollider>,
 ): CombatStepEvents {
   const events: CombatStepEvents = {
     playerHit: false,
@@ -481,13 +518,32 @@ export function stepBossCombat(
     }
   } else if (boss.action === "charge") {
     const spd = boss.phase === 3 ? 12.2 : 10.2;
-    boss.x += Math.sin(boss.yaw) * spd * dt;
-    boss.z += Math.cos(boss.yaw) * spd * dt;
-    if (!boss.attackHitApplied && dist < 2.6 && !playerDodging) {
+    const totalMove = spd * dt;
+    const steps = colliders && colliders.length > 0 ? Math.max(1, Math.ceil(totalMove / 0.35)) : 1;
+    const sx = (Math.sin(boss.yaw) * totalMove) / steps;
+    const sz = (Math.cos(boss.yaw) * totalMove) / steps;
+    let chargeBonked = false;
+    for (let s = 0; s < steps; s++) {
+      boss.x += sx;
+      boss.z += sz;
+      if (colliders && colliders.length > 0) {
+        if (resolveCircleVsAABBs(boss, 0, 3.6, GUARDIAN_OBSTACLE_RADIUS, colliders)) {
+          chargeBonked = true;
+          break;
+        }
+      }
+    }
+    if (chargeBonked) {
+      boss.action = "exposed";
+      boss.timer = 2.2;
+      boss.armorOpen = Math.max(boss.armorOpen, 0.35);
+      events.pillarBonk = true;
+      events.telegraphLabel = "STUNNED ON PILLAR — STRIKE CORE!";
+    } else if (!boss.attackHitApplied && dist < 2.6 && !playerDodging) {
       boss.attackHitApplied = true;
       events.playerHit = true;
     }
-    if (boss.timer <= 0) {
+    if (!chargeBonked && boss.timer <= 0) {
       boss.action = boss.phase === 1 ? "exposed" : "idle";
       boss.timer = boss.phase === 1 ? 2.1 : 1.1;
     }
@@ -549,12 +605,26 @@ export function stepBossCombat(
     }
   }
 
-  // Clamp inside circular arena
-  const r = Math.hypot(boss.x, boss.z);
-  if (r > arenaRadius) {
-    boss.x = (boss.x / r) * arenaRadius;
-    boss.z = (boss.z / r) * arenaRadius;
+  // Solid obstacle collision when above ground (skip closed boss gate jamb/door inside tunnel mouth)
+  if (
+    colliders &&
+    colliders.length > 0 &&
+    boss.action !== "burrow_down" &&
+    boss.action !== "burrow_track"
+  ) {
+    const hitObstacle = resolveCircleVsAABBs(boss, 0, 3.6, GUARDIAN_OBSTACLE_RADIUS, colliders);
+    if (hitObstacle && boss.action === "charge") {
+      // Slamming headfirst into a bunker pillar stuns the Guardian & opens its armor!
+      boss.action = "exposed";
+      boss.timer = 2.2;
+      boss.armorOpen = Math.max(boss.armorOpen, 0.35);
+      events.pillarBonk = true;
+      events.telegraphLabel = "STUNNED ON PILLAR — STRIKE CORE!";
+    }
   }
+
+  // Clamp inside circular arena
+  clampToCircle(boss, arenaRadius);
 
   return events;
 }

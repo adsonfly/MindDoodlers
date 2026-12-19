@@ -1,6 +1,7 @@
 /**
  * Level 2 — The Underground Pursuit: Types, State Machine & Save Schema (`src/game/level2/types.ts`).
  */
+import type { CombatPopupDto } from "../types";
 
 export type Level2State =
   | "LEVEL2_INTRO"
@@ -142,4 +143,11 @@ export interface Level2HudData {
   outOfHearts: boolean;
   outReason: string | null;
   outLocationLabel: string | null;
+  /** Combo & Candy-Crush chain-smash combat telemetry */
+  comboStreak?: number;
+  comboStep?: 1 | 2 | 3;
+  perfectDodgeActive?: boolean;
+  readyChainOrbs?: number;
+  activeChainCount?: number;
+  popups?: CombatPopupDto[];
 }

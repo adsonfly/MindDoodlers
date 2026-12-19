@@ -26,6 +26,8 @@ import {
   stepPulseShield,
 } from "./obstacles";
 import {
+  GUARDIAN_OBSTACLE_RADIUS,
+  THIEF_COLLISION_RADIUS,
   applyGravityPulseToThief,
   applyPlayerHitToBoss,
   applyPlayerHitToThief,
@@ -39,6 +41,7 @@ import {
   stepThiefCombat,
   triggerGravityDeviceOnBoss,
 } from "./combatLogic";
+import type { BoxCollider } from "../types";
 import {
   AD_REWARD_HEARTS,
   MAX_CHANCE_HEARTS,
@@ -423,4 +426,54 @@ test("AdMob granted reward always shows success screen and never auto-starts gam
   assert.equal(dismissed.nextStage, "prompt");
   assert.equal(dismissed.shouldAutoResume, false);
   assert.ok(dismissed.errorMessage);
+});
+
+test("Thief and Burrow Guardian respect bunker pillar colliders, apply recoil, and bonk-stagger on charge", () => {
+  const pillar: BoxCollider = {
+    id: "bunker_pillar_test",
+    minX: -1.0,
+    maxX: 1.0,
+    minY: 0,
+    maxY: 10,
+    minZ: -3.0,
+    maxZ: -1.0,
+    kind: "wall",
+  };
+
+  // Thief lunging into pillar stops outside pillar boundary (cannot merge through it)
+  const thief = createThiefCombatState();
+  thief.x = 0;
+  thief.z = 0.2;
+  thief.yaw = Math.PI; // -Z straight into pillar
+  thief.action = "lunge";
+  thief.timer = 0.5;
+  stepThiefCombat(thief, { x: 0, z: -6 }, true, 0.2, 10.5, [pillar]);
+  assert.ok(
+    thief.z >= pillar.maxZ + THIEF_COLLISION_RADIUS - 1e-6,
+    `Expected Thief z (${thief.z}) to stay outside pillar (${pillar.maxZ + THIEF_COLLISION_RADIUS})`,
+  );
+
+  // Hit recoil pushes Thief back away from Hero while staying clear of the pillar
+  thief.hitFlash = 0;
+  const hit = applyPlayerHitToThief(thief, { x: 0, z: thief.z + 1.0 }, [pillar], 10.5);
+  assert.equal(hit, true);
+  assert.ok(
+    thief.z >= pillar.maxZ + THIEF_COLLISION_RADIUS - 1e-6 || thief.z <= pillar.minZ - THIEF_COLLISION_RADIUS + 1e-6,
+    "Thief recoil must never embed inside a pillar",
+  );
+
+  // Burrow Guardian charging straight into a pillar bonks into exposed weak-point state!
+  const boss = createBossState();
+  boss.x = 0;
+  boss.z = 1.1;
+  boss.yaw = Math.PI; // -Z toward pillar
+  boss.action = "charge";
+  boss.timer = 0.8;
+  const ev = stepBossCombat(boss, { x: 0, z: -7, y: 0 }, true, 0.1, 11.2, [pillar]);
+  assert.equal(ev.pillarBonk, true);
+  assert.equal(boss.action, "exposed");
+  assert.ok(
+    boss.z >= pillar.maxZ + GUARDIAN_OBSTACLE_RADIUS - 1e-6,
+    `Expected Guardian z (${boss.z}) outside pillar (${pillar.maxZ + GUARDIAN_OBSTACLE_RADIUS})`,
+  );
 });

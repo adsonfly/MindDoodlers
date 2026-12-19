@@ -46,6 +46,7 @@ export interface TownWorldBuild {
   elevatorPos: THREE.Vector3;
   rooftopPerchPos: THREE.Vector3;
   chaseWaypoints: THREE.Vector3[];
+  npcPositions: THREE.Vector3[];
   update: (
     timeSec: number,
     camPos: THREE.Vector3,
@@ -435,10 +436,16 @@ export function buildTownWorld(): TownWorldBuild {
   // Jumpable low collider (maxY = 0.82 so player easily clears with jump!)
   addBoxCol("fallen_cart", 22.8, 0.41, -5.5, 2.9, 0.82, 1.2, "crate");
 
-  // Decorative iron chests & barrels around shops
-  addIronChest(root, -7.2, 0, 21.8, 0.45, 0.95, pool);
-  addIronChest(root, 7.6, 0, 20.6, -0.5, 0.95, pool);
-  addIronChest(root, 27.0, 0, -10.5, -1.2, 0.95, pool);
+  // Decorative iron chests & barrels around shops (all solid obstacles!)
+  const chestSpots: [number, number, number][] = [
+    [-7.2, 21.8, 0.45],
+    [7.6, 20.6, -0.5],
+    [27.0, -10.5, -1.2],
+  ];
+  chestSpots.forEach(([cx, cz, ry], idx) => {
+    addIronChest(root, cx, 0, cz, ry, 0.95, pool);
+    addBoxCol(`town_chest_${idx}`, cx, 0.5, cz, 1.05, 1.0, 0.8);
+  });
   const barrelSpots: [number, number][] = [
     [-6.6, 18.2],
     [6.8, 17.5],
@@ -446,11 +453,12 @@ export function buildTownWorld(): TownWorldBuild {
     [27.2, -14.8],
     [-9.2, 4.0],
   ];
-  for (const [bx, bz] of barrelSpots) {
+  barrelSpots.forEach(([bx, bz], idx) => {
     pbrCyl(root, 0.36, 0.32, 0.88, plankMat, bx, 0.44, bz, { seg: 10 });
     pbrCyl(root, 0.38, 0.38, 0.08, ironMat, bx, 0.24, bz, { seg: 10 });
     pbrCyl(root, 0.38, 0.38, 0.08, ironMat, bx, 0.68, bz, { seg: 10 });
-  }
+    addBoxCol(`town_barrel_${idx}`, bx, 0.44, bz, 0.8, 0.92, 0.8);
+  });
 
   // ---- 8. Abandoned Stone Well / Underground Entrance at (24.0, 0, -23.5) ----
   const wellPos = new THREE.Vector3(24.0, 0, -23.5);
@@ -650,16 +658,17 @@ export function buildTownWorld(): TownWorldBuild {
       seed: 13 + idx * 7,
       pool,
     });
+    addBoxCol(`town_tree_${idx}`, tx, 1.8, tz, 0.95, 3.6, 0.95);
   });
 
-  // Low perimeter wooden picket fence around the town edge
+  // Low perimeter wooden picket fence around the town edge (solid!)
   const fencePosts: [number, number, number][] = [
     [-28, 32, 0],
     [-20, 34, 0.1],
     [20, 34, -0.1],
     [28, 32, 0],
   ];
-  for (const [fx, fz, ry] of fencePosts) {
+  fencePosts.forEach(([fx, fz, ry], idx) => {
     const fg = new THREE.Group();
     fg.position.set(fx, 0, fz);
     fg.rotation.y = ry;
@@ -669,7 +678,8 @@ export function buildTownWorld(): TownWorldBuild {
       pbrBox(fg, 0.16, 1.1, 0.16, woodTrimMat, px, 0.55, 0);
     }
     root.add(fg);
-  }
+    addBoxCol(`town_fence_${idx}`, fx, 0.55, fz, 6.4, 1.15, 0.36);
+  });
 
   addPuffyCloudCluster(root, [
     [-38, 28, -56, 7.5],
@@ -865,6 +875,7 @@ export function buildTownWorld(): TownWorldBuild {
     elevatorPos,
     rooftopPerchPos,
     chaseWaypoints,
+    npcPositions: townspeople.map((n) => n.pos),
     update,
     dispose,
   };

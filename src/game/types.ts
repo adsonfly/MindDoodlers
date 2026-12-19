@@ -102,3 +102,16 @@ export interface HudSnapshot {
   level2?: Level2HudData | null;
   level3?: Level3HudData | null;
 }
+
+export interface CombatPopupDto {
+  id: number;
+  /** Screen-space X/Y percentages (10..90) */
+  xPct: number;
+  yPct: number;
+  text: string;
+  color: string;
+  /** 0..1 lifetime progress */
+  ageRatio: number;
+  /** Scale emphasis for finishers, crits, clashes & chain blasts */
+  big?: boolean;
+}

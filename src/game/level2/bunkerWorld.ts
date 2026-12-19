@@ -50,6 +50,12 @@ export interface BunkerWorldBuild {
       coreDropped: boolean;
       elevatorPowered: boolean;
       elevatorLiftY: number;
+      thiefTelegraph?: {
+        x: number;
+        z: number;
+        yaw: number;
+        action: string;
+      } | null;
     },
   ) => void;
   dispose: () => void;
@@ -167,6 +173,16 @@ export function buildBunkerWorld(): BunkerWorldBuild {
     pbrCyl(gen, 0.65, 0.65, 0.24, brassMat, 0, 2.4, 0, { seg: 10 });
     pbrCyl(gen, 0.65, 0.65, 0.24, brassMat, 0, 4.7, 0, { seg: 10 });
     root.add(gen);
+    colliders.push({
+      id: `bunker_gen_${gx < 0 ? "w" : "e"}`,
+      minX: gx - 1.25,
+      maxX: gx + 1.25,
+      minY: 0,
+      maxY: 4.9,
+      minZ: -10.8 - 0.95,
+      maxZ: -10.8 + 0.95,
+      kind: "wall",
+    });
   }
 
   // ---- 2. Four Protective Stone Pillars (Cover during Phase 2 Falling Stones) ----
@@ -209,13 +225,31 @@ export function buildBunkerWorld(): BunkerWorldBuild {
   const bossDoorR = pbrBox(gateFrame, 3.1, 7.0, 0.55, rustIronMat, 1.55, 3.5, 0, { radius: 0.04 });
   root.add(gateFrame);
 
+  // Solid Boss Gate frame jambs + toggleable closed center door collider
+  const bossDoorCollider: BoxCollider = {
+    id: "bunker_boss_door",
+    minX: -3.2,
+    maxX: 3.2,
+    minY: 0,
+    maxY: 7.4,
+    minZ: -13.5,
+    maxZ: -12.7,
+    kind: "wall",
+    active: true,
+  };
+  colliders.push(
+    { id: "bunker_gate_jamb_l", minX: -4.4, maxX: -3.0, minY: 0, maxY: 7.8, minZ: -13.9, maxZ: -12.3, kind: "wall" },
+    { id: "bunker_gate_jamb_r", minX: 3.0, maxX: 4.4, minY: 0, maxY: 7.8, minZ: -13.9, maxZ: -12.3, kind: "wall" },
+    bossDoorCollider,
+  );
+
   // ---- 4. Two Interactive Gravity Devices (West & East Pedestals) ----
   const gravityDevicePositions: [THREE.Vector3, THREE.Vector3] = [
     new THREE.Vector3(-9.2, 0, 0),
     new THREE.Vector3(9.2, 0, 0),
   ];
   const devRings: THREE.Mesh[] = [];
-  for (const pos of gravityDevicePositions) {
+  gravityDevicePositions.forEach((pos, idx) => {
     const dev = new THREE.Group();
     dev.position.copy(pos);
     pbrCyl(dev, 1.15, 1.35, 0.35, steelMat, 0, 0.18, 0, { seg: 12 });
@@ -232,7 +266,17 @@ export function buildBunkerWorld(): BunkerWorldBuild {
     dev.add(coil, padRing);
     devRings.push(padRing);
     root.add(dev);
-  }
+    colliders.push({
+      id: `bunker_gravity_dev_${idx}`,
+      minX: pos.x - 1.15,
+      maxX: pos.x + 1.15,
+      minY: 0,
+      maxY: 2.3,
+      minZ: pos.z - 1.15,
+      maxZ: pos.z + 1.15,
+      kind: "wall",
+    });
+  });
 
   // Gravity Levitation Vortex Beam at Arena Center (visible when Gravity Device activates!)
   const gravityBeam = new THREE.Mesh(
@@ -278,6 +322,23 @@ export function buildBunkerWorld(): BunkerWorldBuild {
   socketOrb.position.y = 1.72;
   socketGroup.add(socketOrb);
   root.add(socketGroup);
+
+  // Solid colliders for Power Socket Pedestal + Elevator Cabin outer walls (keeping front doorway open when powered!)
+  colliders.push({
+    id: "bunker_power_socket",
+    minX: elevatorSocketPos.x - 0.52,
+    maxX: elevatorSocketPos.x + 0.52,
+    minY: 0,
+    maxY: 2.0,
+    minZ: elevatorSocketPos.z - 0.52,
+    maxZ: elevatorSocketPos.z + 0.52,
+    kind: "wall",
+  });
+  const elevWallColliders: BoxCollider[] = [
+    { id: "bunker_elev_back", minX: elevatorCabinPos.x - 2.35, maxX: elevatorCabinPos.x + 0.4, minY: 0, maxY: 4.3, minZ: elevatorCabinPos.z + 0.85, maxZ: elevatorCabinPos.z + 2.45, kind: "wall" },
+    { id: "bunker_elev_side_w", minX: elevatorCabinPos.x - 2.55, maxX: elevatorCabinPos.x - 1.55, minY: 0, maxY: 4.3, minZ: elevatorCabinPos.z - 1.55, maxZ: elevatorCabinPos.z + 1.85, kind: "wall" },
+  ];
+  colliders.push(...elevWallColliders);
 
   // ---- 6. Recoverable Gravity Stabilizer Core (drops after Boss Victory!) ----
   const droppedCorePos = new THREE.Vector3(0, 0, -1.5);
@@ -360,8 +421,113 @@ export function buildBunkerWorld(): BunkerWorldBuild {
 
   const bossWeakCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.68, 1), weakCoreMat);
   bossWeakCore.position.set(0, 2.95, -0.15);
+
+  // 3 glowing Rock Armor Seals that shatter sequentially as HP drops & chain-smashes hit!
+  const armorSeals: THREE.Mesh[] = [];
+  const sealCoords: [number, number, number][] = [
+    [-1.12, 3.25, 0.55],
+    [0.0, 3.65, 0.25],
+    [1.12, 3.25, 0.55],
+  ];
+  for (let i = 0; i < sealCoords.length; i++) {
+    const [sx, sy, sz] = sealCoords[i];
+    const sealMat = new THREE.MeshBasicMaterial({ color: "#38bdf8" });
+    const seal = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), sealMat);
+    seal.position.set(sx, sy, sz);
+    markNoInk(seal);
+    bossGroup.add(seal);
+    armorSeals.push(seal);
+  }
+
   bossGroup.add(armorPlateL, armorPlateR, bossWeakCore);
   root.add(bossGroup);
+
+  // Ground Combat Attack Telegraphs (1-to-1 with real hitboxes!)
+  const slamWarnMat = new THREE.MeshBasicMaterial({
+    color: "#ef4444",
+    transparent: true,
+    opacity: 0.35,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const bossSlamRing = new THREE.Mesh(new THREE.RingGeometry(0.5, 4.1, 32), slamWarnMat);
+  bossSlamRing.rotation.x = -Math.PI / 2;
+  bossSlamRing.position.y = 0.055;
+  bossSlamRing.visible = false;
+  markNoInk(bossSlamRing);
+
+  const bossSwipeMat = new THREE.MeshBasicMaterial({
+    color: "#f97316",
+    transparent: true,
+    opacity: 0.42,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const bossSwipeArc = new THREE.Mesh(new THREE.RingGeometry(1.1, 3.4, 20, 1, -0.95, 1.9), bossSwipeMat);
+  bossSwipeArc.rotation.x = -Math.PI / 2;
+  bossSwipeArc.rotation.z = -Math.PI / 2;
+  bossSwipeArc.position.y = 0.06;
+  const bossSwipePivot = new THREE.Group();
+  bossSwipePivot.add(bossSwipeArc);
+  bossSwipePivot.visible = false;
+  markNoInk(bossSwipePivot);
+
+  const bossChargeMat = new THREE.MeshBasicMaterial({
+    color: "#ef4444",
+    transparent: true,
+    opacity: 0.38,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const bossChargeLane = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 8.8), bossChargeMat);
+  bossChargeLane.rotation.x = -Math.PI / 2;
+  bossChargeLane.position.set(0, 0.055, 4.4);
+  const bossChargePivot = new THREE.Group();
+  bossChargePivot.add(bossChargeLane);
+  bossChargePivot.visible = false;
+  markNoInk(bossChargePivot);
+
+  // Thief Combat Ground Telegraphs (lunge strip + spin ring + stagger dizzy halo)
+  const thiefLungeMat = new THREE.MeshBasicMaterial({
+    color: "#f43f5e",
+    transparent: true,
+    opacity: 0.46,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const thiefLungePlane = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 4.4), thiefLungeMat);
+  thiefLungePlane.rotation.x = -Math.PI / 2;
+  thiefLungePlane.position.set(0, 0.06, 2.2);
+  const thiefLungePivot = new THREE.Group();
+  thiefLungePivot.add(thiefLungePlane);
+  thiefLungePivot.visible = false;
+  markNoInk(thiefLungePivot);
+
+  const thiefSpinMat = new THREE.MeshBasicMaterial({
+    color: "#f43f5e",
+    transparent: true,
+    opacity: 0.38,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const thiefSpinRing = new THREE.Mesh(new THREE.RingGeometry(0.65, 2.25, 24), thiefSpinMat);
+  thiefSpinRing.rotation.x = -Math.PI / 2;
+  thiefSpinRing.position.y = 0.06;
+  thiefSpinRing.visible = false;
+  markNoInk(thiefSpinRing);
+
+  const thiefStunGroup = new THREE.Group();
+  thiefStunGroup.visible = false;
+  const stunMat = new THREE.MeshBasicMaterial({ color: "#fde047" });
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), stunMat);
+    star.position.set(Math.cos(a) * 0.42, 0, Math.sin(a) * 0.42);
+    thiefStunGroup.add(star);
+  }
+  markNoInk(thiefStunGroup);
+
+  root.add(bossSlamRing, bossSwipePivot, bossChargePivot, thiefLungePivot, thiefSpinRing, thiefStunGroup);
 
   // Phase 2 Burrow Ambush Ground Vibration & Crack Warning Ring!
   const burrowWarnGroup = new THREE.Group();
@@ -418,6 +584,12 @@ export function buildBunkerWorld(): BunkerWorldBuild {
     socketOrb,
     droppedCore,
     bossGroup,
+    bossSlamRing,
+    bossSwipePivot,
+    bossChargePivot,
+    thiefLungePivot,
+    thiefSpinRing,
+    thiefStunGroup,
     burrowWarnGroup,
     ...fallingStones.flatMap((s) => [s.mesh, s.warnRing]),
   ]);
@@ -428,10 +600,11 @@ export function buildBunkerWorld(): BunkerWorldBuild {
     // Red emergency alarm pulse
     alarmMat.emissiveIntensity = opts.alarmRed ? 1.55 + Math.sin(timeSec * 6.5) * 0.65 : 0.25;
 
-    // Boss Mechanical Gate sliding open
+    // Boss Mechanical Gate sliding open & collider sync
     const gateTarget = opts.bossGateOpen ? 4.4 : 1.55;
     bossDoorL.position.x += (-gateTarget - bossDoorL.position.x) * Math.min(1, dt * 3.8);
     bossDoorR.position.x += (gateTarget - bossDoorR.position.x) * Math.min(1, dt * 3.8);
+    bossDoorCollider.active = !opts.bossGateOpen;
 
     // Gravity device ring pulse + levitation vortex beam (hide mesh when inactive to skip alpha overdraw!)
     for (const r of devRings) {
@@ -509,7 +682,77 @@ export function buildBunkerWorld(): BunkerWorldBuild {
       armorPlateR.rotation.z = -b.armorOpen * 1.12;
       bossWeakCore.rotation.y = timeSec * 3.6;
       weakCoreMat.emissiveIntensity = b.action === "defeated" ? 0.1 : 1.4 + b.armorOpen * 1.4;
-      amberEyeMat.emissiveIntensity = b.action === "defeated" ? 0.08 : b.hitFlash > 0 ? 3.0 : 1.9;
+      amberEyeMat.emissiveIntensity = b.action === "defeated" ? 0.08 : b.hitFlash > 0 ? 3.2 : 1.9;
+      // 3 shatterable armor seals crack off cleanly as HP drops (100% -> 66% -> 33% -> 0%)
+      const hpRatio = b.hp / Math.max(1, b.maxHp);
+      for (let si = 0; si < armorSeals.length; si++) {
+        const threshold = (si + 1) / 3.4;
+        const alive = b.action !== "defeated" && hpRatio > si * 0.28;
+        armorSeals[si].visible = alive;
+        if (alive) {
+          armorSeals[si].rotation.y = timeSec * 4.2 + si * 1.4;
+          const pulse = 1 + Math.sin(timeSec * 8 + si) * 0.14;
+          armorSeals[si].scale.setScalar(b.armorOpen > 0.3 ? pulse * 1.25 : pulse);
+          (armorSeals[si].material as THREE.MeshBasicMaterial).color.set(
+            b.hitFlash > 0 ? "#ffffff" : hpRatio < threshold ? "#fde047" : "#38bdf8",
+          );
+        }
+      }
+      // Crisp emissive hit-flash across Boss torso & rock shell
+      const flashAmt = b.hitFlash > 0 ? Math.min(1, b.hitFlash * 4.2) : 0;
+      furBodyMat.emissive.set(flashAmt > 0 ? "#e0f2fe" : "#000000");
+      furBodyMat.emissiveIntensity = flashAmt * 0.65;
+      rockArmorMat.emissive.set(flashAmt > 0 ? "#bae6fd" : "#000000");
+      rockArmorMat.emissiveIntensity = flashAmt * 0.5;
+    }
+
+    // Ground attack telegraphs for Burrow Guardian (exact hitbox radii!)
+    const showSlam = opts.bossVisible && (b.action === "windup_slam" || b.action === "slam");
+    bossSlamRing.visible = showSlam;
+    if (showSlam) {
+      bossSlamRing.position.set(b.x, 0.055, b.z);
+      const pulse = b.action === "slam" ? 1.06 : 0.92 + Math.sin(timeSec * 22) * 0.08;
+      bossSlamRing.scale.setScalar(pulse);
+      slamWarnMat.opacity = b.action === "slam" ? 0.72 : 0.25 + Math.sin(timeSec * 18) * 0.14;
+      slamWarnMat.color.set(b.action === "slam" ? "#fde047" : "#ef4444");
+    }
+
+    const showSwipe = opts.bossVisible && (b.action === "windup_swipe" || b.action === "swipe");
+    bossSwipePivot.visible = showSwipe;
+    if (showSwipe) {
+      bossSwipePivot.position.set(b.x, 0, b.z);
+      bossSwipePivot.rotation.y = b.yaw;
+      bossSwipeMat.opacity = b.action === "swipe" ? 0.72 : 0.28 + Math.sin(timeSec * 20) * 0.14;
+    }
+
+    const showCharge = opts.bossVisible && (b.action === "windup_charge" || b.action === "charge");
+    bossChargePivot.visible = showCharge;
+    if (showCharge) {
+      bossChargePivot.position.set(b.x, 0, b.z);
+      bossChargePivot.rotation.y = b.yaw;
+      bossChargeMat.opacity = b.action === "charge" ? 0.45 : 0.22 + Math.sin(timeSec * 22) * 0.14;
+    }
+
+    // Thief ground combat telegraphs & stagger dizzy stars
+    const tt = opts.thiefTelegraph;
+    const showThiefLunge = Boolean(tt && (tt.action === "windup_lunge" || tt.action === "lunge"));
+    thiefLungePivot.visible = showThiefLunge;
+    if (showThiefLunge && tt) {
+      thiefLungePivot.position.set(tt.x, 0, tt.z);
+      thiefLungePivot.rotation.y = tt.yaw;
+      thiefLungeMat.opacity = tt.action === "lunge" ? 0.65 : 0.28 + Math.sin(timeSec * 24) * 0.16;
+    }
+    const showThiefSpin = Boolean(tt && (tt.action === "windup_spin" || tt.action === "spin"));
+    thiefSpinRing.visible = showThiefSpin;
+    if (showThiefSpin && tt) {
+      thiefSpinRing.position.set(tt.x, 0.06, tt.z);
+      thiefSpinMat.opacity = tt.action === "spin" ? 0.62 : 0.26 + Math.sin(timeSec * 24) * 0.15;
+    }
+    const showThiefStun = Boolean(tt && tt.action === "staggered");
+    thiefStunGroup.visible = showThiefStun;
+    if (showThiefStun && tt) {
+      thiefStunGroup.position.set(tt.x, 2.02, tt.z);
+      thiefStunGroup.rotation.y = timeSec * 5.2;
     }
 
     // Burrow warning ring visibility during Phase 2 burrow_track
