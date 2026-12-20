@@ -668,16 +668,17 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   <>
                     <div
                       style={{
-                        background: hud.gravDir > 0 ? "rgba(14, 165, 233, 0.92)" : "rgba(18, 22, 36, 0.84)",
-                        border: "2px solid #241726",
+                        background: (l4.chaseStormGap ?? 99) < 8 ? "rgba(225, 29, 72, 0.92)" : "rgba(109, 40, 217, 0.88)",
+                        border: "2px solid #f0abfc",
                         borderRadius: 10,
                         padding: "5px 10px",
                         color: "#fff",
                         fontSize: 12,
-                        fontWeight: 800,
+                        fontWeight: 900,
+                        fontVariantNumeric: "tabular-nums",
                       }}
                     >
-                      {hud.gravDir > 0 ? "↑ INVERTED" : "↓ NORMAL"}
+                      Storm {Math.round((l4.chaseProgress ?? 0) * 100)}%
                     </div>
                     <div
                       style={{
@@ -691,7 +692,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                         fontVariantNumeric: "tabular-nums",
                       }}
                     >
-                      Beacons {l4.beaconsActivated}/{l4.beaconsTotal}
+                      Gates {l4.beaconsActivated}/{l4.beaconsTotal}
                     </div>
                   </>
                 )}
@@ -709,7 +710,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                       fontVariantNumeric: "tabular-nums",
                     }}
                   >
-                    Wave {l4.smashWave}/{l4.smashWavesTotal} · {l4.clonesActive > 0 ? `${l4.clonesActive} Clones` : "Bonus Wave"}
+                    Elevator {l4.smashWave}/{l4.smashWavesTotal} · {l4.clonesActive > 0 ? `${l4.clonesActive} Drones` : "Bonus"}
                   </div>
                 )}
               </div>
@@ -1112,14 +1113,12 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               (l3 && (l3.hudMode === "explore" || l3.hudMode === "ascent" || l3.hudMode === "combat")) ||
               (l4 && (l4.hudMode === "explore" || l4.hudMode === "smash" || l4.hudMode === "combat"))) && (() => {
               const pData = l2 ?? l3 ?? l4!;
-              const isRiftFlip = Boolean(l4 && l4.state === "RIFT_ISLES");
-              const isSmashMode = Boolean(l4 && l4.state === "SMASH_ARENA");
+              const isRiftFlip = false;
+              const isSmashMode = Boolean(l4 && (l4.state === "SMASH_ARENA" || l4.state === "RIFT_ISLES"));
               const readyOrbs = pData.readyChainOrbs ?? 0;
-              const pulseLocked = isRiftFlip
+              const pulseLocked = isSmashMode && readyOrbs > 0
                 ? false
-                : isSmashMode && readyOrbs > 0
-                  ? false
-                  : pData.gravityPulseActive || pData.gravityPulseCooldown > 0;
+                : pData.gravityPulseActive || pData.gravityPulseCooldown > 0;
               const chainReady = !pulseLocked && !isRiftFlip && readyOrbs > 0;
               return (
                 <button
@@ -1388,7 +1387,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   }}
                   style={smallMenuBtnStyle}
                 >
-                  Rift Isles
+                  Sky-Bridge
                 </button>
                 <button
                   onClick={() => {
@@ -1397,7 +1396,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   }}
                   style={smallMenuBtnStyle}
                 >
-                  Smash Arena
+                  Prism Elevator
                 </button>
                 <button
                   onClick={() => {
@@ -1406,7 +1405,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   }}
                   style={smallMenuBtnStyle}
                 >
-                  Architect Intro
+                  Crown Intro
                 </button>
                 <button
                   onClick={() => {
@@ -1415,7 +1414,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   }}
                   style={smallMenuBtnStyle}
                 >
-                  Rift Architect
+                  World-Eater
                 </button>
               </div>
             ) : hud.activeLevel === 3 ? (

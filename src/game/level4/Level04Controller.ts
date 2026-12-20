@@ -1,15 +1,16 @@
 /**
- * Level 4 — The Shattered Rift Master Controller (`src/game/level4/Level04Controller.ts`).
+ * Level 4 — Collapse of the Sky Citadel Master Controller (`src/game/level4/Level04Controller.ts`).
  *
- * Uses MindDoodlers Performance Manager (`SceneLifecycleManager`) so only ONE sub-zone
- * (`isles`, `smash`, or `sanctum`) stays resident in VRAM at any time.
- *
- * Zones:
- *  1. RIFT_ISLES (CP1): Gravity-flip sky-islands with 3 Rift Beacons (1 inverted under Sky-Slab).
- *  2. SMASH_ARENA (CP2): 3-wave Candy-Crush Block-Smash sub-game with Two-Color Prisms + Mirror Clones.
- *  3. ARCHITECT_INTRO -> ARCHITECT_BOSS (CP3): 3-phase final boss with pillar-bonk charges, Gravity Anchors,
- *     solid Mirror Clones, jumpable Shockwave Ring, and Two-Color domino chain payoffs.
- *  4. WORLD_REBORN -> LEVEL4_COMPLETE: 6s golden sky beam finale + mastery summary.
+ * Completely redesigned 3-act grand finale using `SceneLifecycleManager` (only ONE zone in VRAM):
+ *  1. RIFT_ISLES (CP1): THE SHATTERING SKY-BRIDGE — High-speed chase away from the roaring Rift Storm Wall
+ *     with crumbling slabs, lane blocks, jumpable sweepers, auto-guided Sky-Arc Boost Tunnel, and
+ *     3 Crystal Barrier Gates blown wide open by Candy-Crush chain blasts!
+ *  2. SMASH_ARENA (CP2): THE RISING PRISM ELEVATOR — 3 escalating waves of Two-Color Prisms + hovering
+ *     Rift Drones on an elevator rocketing straight through the storm clouds!
+ *  3. ARCHITECT_INTRO -> ARCHITECT_BOSS (CP3): THE WORLD-EATER CROWN — Fresh 3-phase celestial Crown boss
+ *     with rotating sweeping beams, Prism Rain shield-breaks, Skyfall Slam shockwaves, Sky-Pylons,
+ *     and blazing exposed-core combos!
+ *  4. WORLD_REBORN -> LEVEL4_COMPLETE: Radiant daylight restoration finale!
  */
 import * as THREE from "three";
 import { SceneLifecycleManager } from "../../engine/performanceManager";
@@ -61,34 +62,39 @@ import {
 import type { BoxCollider, CombatPopupDto, HudSnapshot, InputState, PlayerState } from "../types";
 import { buildIslesWorld, type IslesWorldBuild } from "./islesWorld";
 import {
-  ARCHITECT_COLLISION_RADIUS,
-  CLONE_COLLISION_RADIUS,
-  RIFT_BEACONS,
-  RIFT_GATE_POS,
-  RIFT_GRAV_PADS,
+  CHASE_GATES,
+  CHASE_HALF_WIDTH,
+  CHASE_LENGTH,
+  CHASE_OBSTACLES,
+  CROWN_COLLISION_RADIUS,
+  DRONE_COLLISION_RADIUS,
+  ELEVATOR_RADIUS,
+  ELEVATOR_TOTAL_WAVES,
   SANCTUM_ARENA_RADIUS,
-  SMASH_ARENA_RADIUS,
-  SMASH_TOTAL_WAVES,
-  createArchitectBossState,
-  getSmashWaveBlueprint,
-  isRiftGateUnlocked,
+  SKY_ARC_BOOST,
+  checkChaseObstacleHit,
+  createCrownBossState,
+  getChaseProgress,
+  getElevatorWaveBlueprint,
   loadLevel4Save,
+  sampleSkyArcHeight,
   saveLevel4Save,
-  spawnMirrorClone,
-  staggerArchitectBoss,
-  stepArchitectBoss,
-  stepMirrorClones,
-  strikeArchitectBoss,
+  spawnRiftDrone,
+  staggerCrownBoss,
+  stepCrownBoss,
+  stepRiftDrones,
+  stepStormWall,
+  strikeCrownBoss,
 } from "./level4Logic";
 import { buildSanctumWorld, type SanctumWorldBuild } from "./sanctumWorld";
 import { buildSmashArenaWorld, type SmashArenaWorldBuild } from "./smashArenaWorld";
 import type {
-  ArchitectBossState,
+  CrownBossState,
   Level4HudData,
   Level4HudMode,
   Level4SaveData,
   Level4State,
-  MirrorCloneState,
+  RiftDroneState,
 } from "./types";
 
 export interface Level4StepResult {
@@ -101,9 +107,14 @@ export interface Level4StepResult {
 type Level4ZoneKey = "isles" | "smash" | "sanctum";
 type Level4ZoneWorld = IslesWorldBuild | SmashArenaWorldBuild | SanctumWorldBuild;
 
-const PRESET_ISLES = blendStylePresets(STYLE_PRESETS.golden, STYLE_PRESETS.day, 0.35);
-const PRESET_SMASH = blendStylePresets(STYLE_PRESETS.chamber, STYLE_PRESETS.golden, 0.25);
-const PRESET_SANCTUM = blendStylePresets(STYLE_PRESETS.cataclysm, STYLE_PRESETS.chamber, 0.42);
+const PRESET_CHASE = blendStylePresets(STYLE_PRESETS.cataclysm, STYLE_PRESETS.inverted, 0.35);
+const PRESET_ELEV_W1 = blendStylePresets(STYLE_PRESETS.inverted, STYLE_PRESETS.chamber, 0.32);
+const PRESET_ELEV_W2 = blendStylePresets(STYLE_PRESETS.cataclysm, STYLE_PRESETS.golden, 0.45);
+const PRESET_ELEV_W3 = blendStylePresets(STYLE_PRESETS.golden, STYLE_PRESETS.day, 0.38);
+const PRESET_SANCTUM_P1 = blendStylePresets(STYLE_PRESETS.cataclysm, STYLE_PRESETS.chamber, 0.28);
+const PRESET_SANCTUM_P2 = blendStylePresets(STYLE_PRESETS.cataclysm, STYLE_PRESETS.golden, 0.4);
+const PRESET_SANCTUM_P3 = blendStylePresets(STYLE_PRESETS.golden, STYLE_PRESETS.cataclysm, 0.22);
+const PRESET_REBORN = blendStylePresets(STYLE_PRESETS.day, STYLE_PRESETS.glade, 0.25);
 
 export class Level04Controller {
   public readonly root = new THREE.Group();
@@ -133,28 +144,34 @@ export class Level04Controller {
   private dodgeTimer = 0;
   private dodgeCooldown = 0;
   private dodgeDirX = 0;
-  private dodgeDirZ = 1;
+  private dodgeDirZ = -1;
   private attackCooldown = 0;
   private attackVisualTimer = 0;
-  private gravPadCooldown = 0;
   private pulseShield: PulseShieldState = createPulseShieldState();
   private hitstopTimer = 0;
   private shakeTrauma = 0;
 
-  // Zone 1: Rift Sky-Isles state
-  private readonly activatedBeacons = new Set<string>();
+  // Act 1: Shattering Sky-Bridge Chase state
+  private stormZ = 22;
+  private chaseActive = false;
+  private chaseBoostTimer = 0;
+  private chaseVelY = 0;
+  private chaseObstacleCooldown = 0;
+  private readonly shatteredGates = new Set<string>();
+  private lastGatePoppedId: string | null = null;
+  private inSkyArc = false;
 
-  // Zone 2: Smash Arena sub-game state
+  // Act 2: Rising Prism Elevator state
   private smashWave = 1;
   private smashGateOpen = false;
   private smashWaveTransitionTimer = 0;
-  private readonly smashClones: MirrorCloneState[] = [];
+  private readonly drones: RiftDroneState[] = [];
   private activeBoltsInFlight = 0;
 
-  // Zone 3: Architect Boss state
-  private boss: ArchitectBossState = createArchitectBossState();
+  // Act 3: World-Eater Crown boss state
+  private boss: CrownBossState = createCrownBossState();
   private bossRetries = 0;
-  private anchorCooldown = 0;
+  private pylonCooldown = 0;
   private tetherBeamAge = -1;
 
   // AdMob 3-heart chance modal state
@@ -162,11 +179,20 @@ export class Level04Controller {
   private outReason: string | null = null;
   private outLocationLabel: string | null = null;
 
-  // Camera & VFX helpers
+  // Instanced Crystal Orbs (shared across ALL 3 acts for non-stop Candy-Crush chains!)
+  private readonly orbMeshPool: THREE.InstancedMesh;
+  private readonly maxOrbPool = 24;
+  private readonly _orbMat = new THREE.Matrix4();
+  private readonly _orbPos = new THREE.Vector3();
+  private readonly _orbQuat = new THREE.Quaternion();
+  private readonly _orbScale = new THREE.Vector3();
+  private readonly _orbEuler = new THREE.Euler();
+  private readonly _orbColor = new THREE.Color();
+
   private camYaw = 0;
-  private camPitch = 0.24;
-  private readonly camPos = new THREE.Vector3(0, 3.6, 13.5);
-  private readonly camLook = new THREE.Vector3(0, 1.5, 0);
+  private camPitch = 0.2;
+  private readonly camPos = new THREE.Vector3(0, 4.4, 12.2);
+  private readonly camLook = new THREE.Vector3(0, 2.0, -14.0);
   private readonly _rayDir = new THREE.Vector3();
   private readonly _desiredCamPos = new THREE.Vector3();
   private readonly _desiredCamLook = new THREE.Vector3();
@@ -211,31 +237,41 @@ export class Level04Controller {
     this.pulseRingMat = new THREE.MeshBasicMaterial({
       color: "#bae6fd",
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
       depthWrite: false,
-      side: THREE.DoubleSide,
     });
-    this.pulseRingA = new THREE.Mesh(new THREE.TorusGeometry(1.44, 0.055, 8, 24), this.pulseRingMat);
-    this.pulseRingA.rotation.x = Math.PI * 0.44;
-    this.pulseRingB = new THREE.Mesh(new THREE.TorusGeometry(1.44, 0.055, 8, 24), this.pulseRingMat);
-    this.pulseRingB.rotation.y = Math.PI * 0.44;
+    this.pulseRingA = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.08, 8, 28), this.pulseRingMat);
+    this.pulseRingB = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.08, 8, 28), this.pulseRingMat);
+    this.pulseRingB.rotation.x = Math.PI / 2;
+    markNoInk(shell);
+    markNoInk(this.pulseRingA);
+    markNoInk(this.pulseRingB);
     this.pulseWaveGroup.add(shell, this.pulseRingA, this.pulseRingB);
     this.pulseWaveGroup.visible = false;
-    markNoInk(this.pulseWaveGroup);
     this.root.add(this.pulseWaveGroup);
 
-    this.heroSlash = createSlashArcMesh(0.95, 2.25, "#38bdf8");
-    this.vfx = new CombatVfxPool(36, 7, 12, 12);
-    this.root.add(this.heroSlash, this.vfx.group);
+    this.heroSlash = createSlashArcMesh(0.85, 2.35, "#38bdf8");
+    this.root.add(this.heroSlash);
+    this.vfx = new CombatVfxPool(36, 8, 12, 16);
+    this.root.add(this.vfx.group);
+
+    const orbGeo = new THREE.OctahedronGeometry(0.46, 0);
+    const orbMat = new THREE.MeshBasicMaterial({ color: "#ffffff" });
+    this.orbMeshPool = new THREE.InstancedMesh(orbGeo, orbMat, this.maxOrbPool);
+    this.orbMeshPool.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.orbMeshPool.frustumCulled = false;
+    this.orbMeshPool.count = 0;
+    markNoInk(this.orbMeshPool);
+    this.root.add(this.orbMeshPool);
 
     this.player = {
-      pos: new THREE.Vector3(0, 0, 7.6),
+      pos: new THREE.Vector3(0, 0, 2.0),
       vel: new THREE.Vector3(),
       yaw: Math.PI,
       gravDir: -1,
       visualRoll: 0,
       grounded: true,
-      coyoteTimer: 0.14,
+      coyoteTimer: 0,
       jumpBufferTimer: 0,
       walkPhase: 0,
       speedRatio: 0,
@@ -245,8 +281,9 @@ export class Level04Controller {
       checkpointId: "CP1",
     };
 
-    const persisted = loadPlayerProgress();
-    this.playerHp = persisted.level2Hearts > 0 ? persisted.level2Hearts : MAX_CHANCE_HEARTS;
+    const p = loadPlayerProgress();
+    this.playerHp = Math.max(0, Math.min(this.playerMaxHp, p.level2Hearts));
+    this.setActiveZone("isles");
   }
 
   private setActiveZone(key: Level4ZoneKey): Level4ZoneWorld {
@@ -254,21 +291,17 @@ export class Level04Controller {
     const world = this.zoneMgr.activate(
       key,
       () => {
-        const built =
-          key === "isles"
-            ? buildIslesWorld()
-            : key === "smash"
-              ? buildSmashArenaWorld()
-              : buildSanctumWorld();
-        this.root.add(built.root);
-        return built;
+        if (key === "isles") return buildIslesWorld();
+        if (key === "smash") return buildSmashArenaWorld();
+        return buildSanctumWorld();
       },
-      (oldWorld) => {
-        this.root.remove(oldWorld.root);
-        oldWorld.dispose();
+      (w) => {
+        this.root.remove(w.root);
+        w.dispose();
       },
     );
     if (prevKey !== key) {
+      this.root.add(world.root);
       this.onWorldBuilt?.();
     }
     return world;
@@ -277,7 +310,7 @@ export class Level04Controller {
   public getPerfMetrics(): { activeZone: string; mountedObstacles: number } {
     return {
       activeZone: `level4_${this.zoneMgr.currentKey ?? "idle"}`,
-      mountedObstacles: this.chainOrbs.length,
+      mountedObstacles: this.zoneMgr.currentWorld?.colliders.length ?? 0,
     };
   }
 
@@ -286,27 +319,43 @@ export class Level04Controller {
   }
 
   public startFresh(): void {
+    this.save = { checkpoint: "CP1", bestTimeSec: this.save.bestTimeSec, sagaCompleted: this.save.sagaCompleted };
+    saveLevel4Save(this.save);
     this.elapsedSec = 0;
     this.gravityFlips = 0;
     this.bossRetries = 0;
-    this.activatedBeacons.clear();
+    this.shatteredGates.clear();
     this.outOfHearts = false;
     this.outReason = null;
     this.outLocationLabel = null;
-    this.playerHp = MAX_CHANCE_HEARTS;
-    this.pulseShield = createPulseShieldState();
+    this.playerHp = this.playerMaxHp;
+    resetPulseShieldAfterAd(this.pulseShield);
+    setPersistedCurrentLevel(4, { level1Completed: true, level2Completed: true });
     this.enterState("RIFT_ISLES");
   }
 
-  private loadSmashWave(wave: number): void {
+  private seedChaseGateCrystals(): void {
+    this.chainOrbs.length = 0;
+    for (let g = 0; g < CHASE_GATES.length; g++) {
+      const gate = CHASE_GATES[g];
+      if (this.shatteredGates.has(gate.id)) continue;
+      // Big unmistakable Cyan + Gold crystal trio right in front of each Crystal Gate!
+      const cz = gate.z + 3.4;
+      spawnChainOrbCluster(this.chainOrbs, "shard", -2.1, cz, 1, 10, 220, 0, g * 1.1, true);
+      spawnChainOrbCluster(this.chainOrbs, "gear", 0, cz - 0.6, 1, 16, 220, 0, g * 1.1 + 0.5, true);
+      spawnChainOrbCluster(this.chainOrbs, "shard", 2.1, cz, 1, 10, 220, 0, g * 1.1 + 1.0, true);
+    }
+  }
+
+  private loadElevatorWave(wave: number): void {
     this.smashWave = wave;
     this.smashGateOpen = false;
     this.smashWaveTransitionTimer = 0;
     this.chainOrbs.length = 0;
-    this.smashClones.length = 0;
+    this.drones.length = 0;
     this.activeBoltsInFlight = 0;
 
-    const bp = getSmashWaveBlueprint(wave);
+    const bp = getElevatorWaveBlueprint(wave);
     for (let i = 0; i < bp.crystals.length; i++) {
       const c = bp.crystals[i];
       spawnChainOrbCluster(
@@ -316,24 +365,24 @@ export class Level04Controller {
         c.z,
         1,
         c.damage,
-        SMASH_ARENA_RADIUS - 0.8,
+        ELEVATOR_RADIUS - 0.9,
         0,
-        i * 0.8,
+        i * 0.7,
         true,
       );
     }
-    for (const cl of bp.clones) {
-      this.smashClones.push(spawnMirrorClone(cl.x, cl.z, 2));
+    for (const d of bp.drones) {
+      this.drones.push(spawnRiftDrone(d.angle, d.radius, d.hp));
     }
-    this.showToast(bp.prompt, 2.8);
+    this.showToast(bp.prompt, 2.6);
   }
 
-  private seedArchitectPrisms(includeClone = false): void {
+  private seedCrownPrisms(): void {
     const spots: Array<{ kind: "shard" | "gear"; x: number; z: number; dmg: number }> = [
-      { kind: "shard", x: -3.1, z: 0.4, dmg: 6 },
-      { kind: "gear", x: -1.1, z: -0.9, dmg: 10 },
-      { kind: "gear", x: 1.1, z: -0.9, dmg: 10 },
-      { kind: "shard", x: 3.1, z: 0.4, dmg: 6 },
+      { kind: "shard", x: -3.6, z: 1.6, dmg: 12 },
+      { kind: "gear", x: -1.3, z: -0.6, dmg: 18 },
+      { kind: "gear", x: 1.3, z: -0.6, dmg: 18 },
+      { kind: "shard", x: 3.6, z: 1.6, dmg: 12 },
     ];
     for (let i = 0; i < spots.length; i++) {
       const s = spots[i];
@@ -344,17 +393,11 @@ export class Level04Controller {
         s.z,
         1,
         s.dmg,
-        SANCTUM_ARENA_RADIUS - 1.1,
+        SANCTUM_ARENA_RADIUS - 1.2,
         0,
         i * 1.1,
         true,
       );
-    }
-    if (includeClone && this.boss.clones.length < 2) {
-      this.boss.clones.push(spawnMirrorClone(-4.8, -1.5, 2));
-      if (this.boss.phase === 3 && this.boss.clones.length < 2) {
-        this.boss.clones.push(spawnMirrorClone(4.8, -1.5, 2));
-      }
     }
   }
 
@@ -367,7 +410,6 @@ export class Level04Controller {
     this.dodgeTimer = 0;
     this.attackVisualTimer = 0;
     this.heroHitFlash = 0;
-    this.gravPadCooldown = 0;
     this.combo = createComboState();
     this.chainOrbs.length = 0;
     this.popups.length = 0;
@@ -382,51 +424,60 @@ export class Level04Controller {
 
     if (next === "RIFT_ISLES") {
       this.setActiveZone("isles");
-      this.player.pos.set(0, 0, 7.6);
+      this.shatteredGates.clear();
+      this.lastGatePoppedId = null;
+      this.stormZ = 22;
+      this.chaseActive = false;
+      this.chaseBoostTimer = 0;
+      this.chaseVelY = 0;
+      this.chaseObstacleCooldown = 0;
+      this.inSkyArc = false;
+      this.player.pos.set(0, 0, 0);
       this.player.yaw = Math.PI;
       this.camYaw = 0;
-      this.camPitch = 0.16;
-      this.camPos.set(0, 3.8, 14.8);
-      this.camLook.set(0, 2.2, -5.0);
+      this.camPitch = 0.19;
+      this.camPos.set(0, 4.4, 9.6);
+      this.camLook.set(0, 1.8, -16);
+      this.seedChaseGateCrystals();
       this.saveCheckpoint("CP1");
-      this.showToast("Level 4 · The Shattered Rift", 2.5);
+      this.showToast("Act 1 · Outrun the Rift Storm!", 2.6);
     } else if (next === "SMASH_ARENA") {
       this.setActiveZone("smash");
-      this.player.pos.set(0, 0, 7.0);
+      this.player.pos.set(0, 0, 6.8);
       this.player.yaw = Math.PI;
       this.camYaw = 0;
       this.camPitch = 0.34;
-      this.camPos.set(0, 5.4, 13.0);
-      this.camLook.set(0, 1.0, -2.0);
-      this.loadSmashWave(1);
+      this.camPos.set(0, 5.8, 13.4);
+      this.camLook.set(0, 1.2, -1.8);
+      this.loadElevatorWave(1);
       this.saveCheckpoint("CP2");
     } else if (next === "ARCHITECT_INTRO") {
       this.setActiveZone("sanctum");
-      this.boss = createArchitectBossState();
-      this.player.pos.set(0, 0, 7.8);
+      this.boss = createCrownBossState();
+      this.player.pos.set(0, 0, 8.2);
       this.player.yaw = Math.PI;
-      this.camPos.set(4.5, 3.6, 13.5);
-      this.camLook.set(0, 3.0, -5.8);
+      this.camPos.set(4.5, 4.0, 14.5);
+      this.camLook.set(0, 3.6, -5.8);
       this.saveCheckpoint("CP3");
     } else if (next === "ARCHITECT_BOSS") {
       this.setActiveZone("sanctum");
-      this.boss = createArchitectBossState();
-      this.anchorCooldown = 0;
+      this.boss = createCrownBossState();
+      this.pylonCooldown = 0;
       this.tetherBeamAge = -1;
-      this.player.pos.set(0, 0, 7.4);
+      this.player.pos.set(0, 0, 8.0);
       this.player.yaw = Math.PI;
       this.camYaw = 0;
       this.camPitch = 0.24;
-      this.camPos.set(0, 4.4, 14.2);
-      this.camLook.set(0, 2.5, -5.8);
-      this.seedArchitectPrisms(false);
+      this.camPos.set(0, 4.8, 14.8);
+      this.camLook.set(0, 3.0, -5.8);
+      this.seedCrownPrisms();
       this.saveCheckpoint("CP3");
-      this.showToast("Final Boss · The Rift Architect", 2.6);
+      this.showToast("Final Boss · The World-Eater Crown!", 2.6);
     } else if (next === "WORLD_REBORN") {
       this.setActiveZone("sanctum");
       this.boss.action = "defeated";
       this.boss.hp = 0;
-      this.player.pos.set(0, 0, 7.4);
+      this.player.pos.set(0, 0, 2.2);
       this.player.yaw = 0;
       sound.playVictory();
     } else if (next === "LEVEL4_COMPLETE") {
@@ -444,17 +495,24 @@ export class Level04Controller {
     if (opts?.outOfHearts) {
       this.playerHp = 0;
       this.outOfHearts = true;
-      this.outReason = next === "ARCHITECT_BOSS" ? "Struck by The Rift Architect" : "Fell into the Shattered Rift";
-      this.outLocationLabel = next === "ARCHITECT_BOSS" ? "Citadel Sanctum" : next === "SMASH_ARENA" ? "Rift Block-Smash Arena" : "Rift Sky-Isles";
+      this.outReason =
+        next === "ARCHITECT_BOSS"
+          ? "Overwhelmed by The World-Eater Crown"
+          : next === "SMASH_ARENA"
+            ? "Struck down on the Prism Elevator"
+            : "Swallowed by the Rift Storm";
+      this.outLocationLabel =
+        next === "ARCHITECT_BOSS"
+          ? "Crown Sky-Sanctum"
+          : next === "SMASH_ARENA"
+            ? "Rising Prism Elevator"
+            : "Shattering Sky-Bridge";
     }
   }
 
   public skipCinematic(): void {
-    if (this.state === "ARCHITECT_INTRO") {
-      this.enterState("ARCHITECT_BOSS");
-    } else if (this.state === "WORLD_REBORN") {
-      this.enterState("LEVEL4_COMPLETE");
-    }
+    if (this.state === "ARCHITECT_INTRO") this.enterState("ARCHITECT_BOSS");
+    else if (this.state === "WORLD_REBORN") this.enterState("LEVEL4_COMPLETE");
   }
 
   public respawnAtCheckpoint(): void {
@@ -478,152 +536,112 @@ export class Level04Controller {
     this.outOfHearts = false;
     this.outReason = null;
     this.outLocationLabel = null;
-    this.invulnTimer = 2.2;
+    this.invulnTimer = 2.4;
     resetPulseShieldAfterAd(this.pulseShield);
     if (this.state === "RIFT_ISLES") {
-      this.player.gravDir = -1;
-      this.player.pos.set(0, 0.2, 5.5);
-      this.player.vel.set(0, 0, 0);
+      this.stormZ = this.player.pos.z + 24;
+      this.chaseActive = false;
     } else if (this.state === "SMASH_ARENA") {
-      this.player.pos.set(0, 0.2, 6.8);
-      this.player.vel.set(0, 0, 0);
+      this.player.pos.set(0, 0.1, 6.8);
     } else if (this.state === "ARCHITECT_BOSS") {
-      this.player.pos.set(0, 0.2, 8.2);
-      this.player.vel.set(0, 0, 0);
+      this.player.pos.set(0, 0.1, 8.2);
     }
     sound.playVictory();
-    this.showToast("+3 Hearts Restored! Keep Fighting!", 2.4);
+    this.showToast("+3 Hearts Restored! Keep Pushing!", 2.4);
   }
 
   public restartFromStartAfterDecliningAd(): void {
     restartSameLevelWithoutAd(4);
-    this.startFresh();
+    this.outOfHearts = false;
+    this.outReason = null;
+    this.outLocationLabel = null;
+    this.playerHp = this.playerMaxHp;
+    this.bossRetries = 0;
+    this.shatteredGates.clear();
+    resetPulseShieldAfterAd(this.pulseShield);
+    this.enterState("RIFT_ISLES");
   }
 
   private saveCheckpoint(cp: "CP1" | "CP2" | "CP3"): void {
     this.save.checkpoint = cp;
+    this.player.checkpointId = cp;
     saveLevel4Save(this.save);
   }
 
-  private showToast(msg: string, sec = 2.0): void {
-    this.toastText = msg;
+  private showToast(text: string, sec = 2.0): void {
+    this.toastText = text;
     this.toastTimer = sec;
   }
 
-  private spawnPopup(
-    wx: number,
-    wy: number,
-    wz: number,
-    text: string,
-    color: string,
-    big = false,
-    life = 0.8,
-  ): void {
-    if (this.popups.length >= 6) this.popups.shift();
-    this.popups.push({
-      id: this.nextPopupId++,
-      wx,
-      wy,
-      wz,
-      text,
-      color,
-      age: 0,
-      life,
-      big,
-    });
+  private spawnPopup(wx: number, wy: number, wz: number, text: string, color: string, big = false, life = 0.78): void {
+    if (this.popups.length > 10) this.popups.shift();
+    this.popups.push({ id: this.nextPopupId++, wx, wy, wz, text, color, age: 0, life, big });
   }
 
-  private projectPopups(camera: THREE.PerspectiveCamera): CombatPopupDto[] {
-    if (this.popups.length === 0) return [];
-    const out: CombatPopupDto[] = [];
-    for (let i = 0; i < this.popups.length; i++) {
-      const p = this.popups[i];
-      this._projV.set(p.wx, p.wy + (p.age / p.life) * 0.95, p.wz);
-      this._projV.project(camera);
-      if (this._projV.z > 1) continue;
-      out.push({
-        id: p.id,
-        xPct: Math.max(10, Math.min(90, (this._projV.x * 0.5 + 0.5) * 100)),
-        yPct: Math.max(16, Math.min(80, (-this._projV.y * 0.5 + 0.5) * 100)),
-        text: p.text,
-        color: p.color,
-        ageRatio: Math.min(1, p.age / p.life),
-        big: p.big,
-      });
-    }
-    return out;
-  }
-
-  private triggerPrismChain(ox: number, oz: number, triggerRadius: number, linkRadius = 8.4): number {
-    const res = triggerChainDetonation(this.chainOrbs, ox, oz, triggerRadius, linkRadius, 0.095);
-    if (res.triggeredCount > 0) {
-      this.combo.activeChainCount = Math.max(this.combo.activeChainCount, res.triggeredCount);
-      this.combo.activeChainResetSec = 1.9;
-      this.spawnPopup(
-        ox,
-        2.3,
-        oz,
-        res.triggeredCount >= 3 ? `MEGA CHAIN x${res.triggeredCount}!` : res.triggeredCount >= 2 ? `CHAIN x${res.triggeredCount}!` : "POP!",
-        res.triggeredCount >= 3 ? "#fde047" : "#38bdf8",
-        res.triggeredCount >= 2,
-        0.95,
-      );
-      this.shakeTrauma = Math.min(1, this.shakeTrauma + Math.min(0.42, 0.14 + res.triggeredCount * 0.04));
-    }
-    return res.triggeredCount;
-  }
-
-  private shatterNearbyClones(clones: MirrorCloneState[], x: number, z: number, radius: number, damage: number): number {
-    let shattered = 0;
-    for (let i = clones.length - 1; i >= 0; i--) {
-      const c = clones[i];
-      if (c.action === "defeated") continue;
-      if (Math.hypot(c.x - x, c.z - z) <= radius) {
-        c.hp -= damage;
-        c.hitFlash = 0.25;
-        if (c.hp <= 0) {
-          c.action = "defeated";
-          shattered++;
-          this.vfx.spawnHitBurst(c.x, 1.1, c.z, "#fde047", { count: 14, speed: 6.5, ringScale: 4.5 });
-          this.spawnPopup(c.x, 2.3, c.z, "SHATTERED!", "#fde047", true, 0.85);
-          sound.playClash();
-        } else {
-          c.action = "staggered";
-          c.timer = 1.3;
-          this.vfx.spawnHitBurst(c.x, 1.1, c.z, "#c084fc", { count: 8, speed: 4.8, ringScale: 2.8 });
-        }
+  private shatterChaseGate(gateId: string, gx: number, gz: number): void {
+    if (this.shatteredGates.has(gateId)) return;
+    this.shatteredGates.add(gateId);
+    this.lastGatePoppedId = gateId;
+    this.chaseBoostTimer = 1.9;
+    this.hitstopTimer = 0.045;
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.42);
+    sound.playClash();
+    this.vfx.spawnHitBurst(gx, 2.8, gz, "#fde047", { count: 18, speed: 7.4, ringScale: 6.4 });
+    this.spawnPopup(gx, 3.6, gz, "GATE SHATTERED! +BOOST!", "#fde047", true, 1.0);
+    this.showToast(`Crystal Gate ${this.shatteredGates.size}/${CHASE_GATES.length} Shattered! TURBO!`, 1.8);
+    // Remove any remaining idle orbs belonging to this shattered gate
+    for (let i = this.chainOrbs.length - 1; i >= 0; i--) {
+      if (Math.abs(this.chainOrbs[i].z - (gz + 3.4)) < 3.0) {
+        this.chainOrbs.splice(i, 1);
       }
     }
-    return shattered;
   }
 
-  private celebrateArchitectDefeat(): void {
+  private triggerPrismChain(ox: number, oz: number, radius: number, boostDamage = 0): number {
+    const res = triggerChainDetonation(this.chainOrbs, ox, oz, radius, Math.max(6.4, boostDamage));
+    const count = res.triggeredCount;
+    if (count > 0) {
+      sound.playChainPop(0);
+      this.combo.activeChainCount = Math.max(this.combo.activeChainCount, count);
+      this.combo.activeChainResetSec = 2.4;
+      if (count >= 3) {
+        this.spawnPopup(ox, 2.5, oz, `MEGA CHAIN x${count}!`, "#fde047", true, 1.0);
+      }
+    }
+    return count;
+  }
+
+  private celebrateCrownDefeat(): void {
     this.boss.action = "defeated";
     this.boss.hp = 0;
-    this.boss.clones.length = 0;
-    this.vfx.spawnHitBurst(this.boss.x, 2.8, this.boss.z, "#fde047", { count: 28, speed: 8.8, ringScale: 9.2 });
-    this.vfx.spawnHitBurst(this.boss.x - 2.4, 2.2, this.boss.z + 1.0, "#38bdf8", { count: 16, speed: 7.0, ringScale: 6.6 });
-    this.vfx.spawnHitBurst(this.boss.x + 2.4, 2.2, this.boss.z + 1.0, "#c084fc", { count: 16, speed: 7.0, ringScale: 6.6 });
+    this.boss.beamActive = false;
+    this.boss.beamTelegraph = false;
+    this.boss.shockwaveRadius = -1;
+    this.boss.slamRingProgress = -1;
+    this.shakeTrauma = 1.0;
+    this.hitstopTimer = 0.08;
+    sound.playVictory();
+    this.vfx.spawnHitBurst(this.boss.x, 3.2, this.boss.z, "#fde047", { count: 24, speed: 8.6, ringScale: 8.5 });
+    this.spawnPopup(this.boss.x, 4.4, this.boss.z, "WORLD RESTORED!", "#fde047", true, 1.4);
     this.enterState("WORLD_REBORN");
   }
 
   private applyPlayerDamage(reason: string, locationLabel: string): void {
     if (this.invulnTimer > 0 || this.pulseShield.activeSec > 0 || this.outOfHearts) return;
-    sound.playHurt();
-    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.55);
-    this.hitstopTimer = 0.05;
-    this.invulnTimer = 1.25;
-    this.heroHitFlash = 0.24;
     resetComboStreak(this.combo);
-    this.spawnPopup(this.player.pos.x, this.player.pos.y + 1.9, this.player.pos.z, "-1 ♥", "#f43f5e", true, 0.85);
-    this.vfx.spawnHitBurst(this.player.pos.x, this.player.pos.y + 1.05, this.player.pos.z, "#f43f5e", {
+    this.heroHitFlash = 0.34;
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.45);
+    this.invulnTimer = 1.25;
+    sound.playHurt();
+    this.vfx.spawnHitBurst(this.player.pos.x, this.player.pos.y + 1.1, this.player.pos.z, "#fb7185", {
       count: 10,
-      speed: 5.2,
-      ringScale: 3.2,
+      speed: 5.0,
+      ringScale: 3.0,
     });
     const res = consumeChanceHeart(this.playerHp);
     this.playerHp = res.heartsRemaining;
     if (res.outOfHearts) {
+      this.playerHp = 0;
       this.outOfHearts = true;
       this.outReason = reason;
       this.outLocationLabel = locationLabel;
@@ -634,7 +652,7 @@ export class Level04Controller {
 
   private stepFreePlayer(dt: number, input: InputState, colliders: BoxCollider[], arenaRadiusLimit?: number): void {
     this.camYaw += input.camDeltaYaw;
-    this.camPitch = Math.max(0.08, Math.min(0.84, this.camPitch + input.camDeltaPitch));
+    this.camPitch = Math.max(0.1, Math.min(0.84, this.camPitch + input.camDeltaPitch));
 
     if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
     if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
@@ -661,12 +679,21 @@ export class Level04Controller {
       }
 
       const dBoss = Math.hypot(this.player.pos.x - this.boss.x, this.player.pos.z - this.boss.z);
-      const bossPerf = this.state === "ARCHITECT_BOSS" && isPerfectDodgeWindow(this.boss.action, dBoss, 9.5);
-      const clonePerf =
-        (this.state === "SMASH_ARENA" ? this.smashClones : this.boss.clones).some(
-          (c) => c.action !== "defeated" && isPerfectDodgeWindow(c.action, Math.hypot(this.player.pos.x - c.x, this.player.pos.z - c.z), 5.6),
+      const bossPerf =
+        this.state === "ARCHITECT_BOSS" &&
+        isPerfectDodgeWindow(
+          this.boss.action === "windup_beam" || this.boss.action === "windup_skyfall" ? "windup_lunge" : this.boss.action,
+          dBoss,
+          12.0,
         );
-      if (bossPerf || clonePerf) {
+      const dronePerf =
+        this.state === "SMASH_ARENA" &&
+        this.drones.some(
+          (d) =>
+            d.action !== "defeated" &&
+            isPerfectDodgeWindow(d.action, Math.hypot(this.player.pos.x - d.x, this.player.pos.z - d.z), 6.2),
+        );
+      if (bossPerf || dronePerf) {
         this.combo.counterWindowSec = 2.2;
         this.combo.timeSnapSec = 0.24;
         sound.playPerfectDodge();
@@ -674,16 +701,14 @@ export class Level04Controller {
         this.spawnPopup(this.player.pos.x, this.player.pos.y + 2.1, this.player.pos.z, "TIME SNAP!", "#fde047", true, 0.9);
       } else {
         sound.playJump();
-        if (this.state === "SMASH_ARENA" || this.state === "ARCHITECT_BOSS") {
-          this.vfx.spawnAfterimage(this.player.pos.x, this.player.pos.y, this.player.pos.z, "#38bdf8", 0.95);
-        }
+        this.vfx.spawnAfterimage(this.player.pos.x, this.player.pos.y, this.player.pos.z, "#38bdf8", 0.95);
       }
     }
 
     if (this.dodgeTimer > 0) {
       this.dodgeTimer = Math.max(0, this.dodgeTimer - dt);
-      this.player.pos.x += this.dodgeDirX * 12.6 * dt;
-      this.player.pos.z += this.dodgeDirZ * 12.6 * dt;
+      this.player.pos.x += this.dodgeDirX * 13.0 * dt;
+      this.player.pos.z += this.dodgeDirZ * 13.0 * dt;
       this.player.speedRatio = 1;
       resolveCircleVsAABBs(this.player.pos, this.player.pos.y, PHYS.height, HERO_COLLISION_RADIUS, colliders, this.player.gravDir);
     } else {
@@ -699,60 +724,45 @@ export class Level04Controller {
     }
   }
 
-  private flipPlayerGravity(reason?: string): void {
-    this.player.gravDir = this.player.gravDir === -1 ? 1 : -1;
-    this.player.grounded = false;
-    this.player.vel.y = this.player.gravDir * 2.2;
-    this.gravPadCooldown = 1.0;
-    this.gravityFlips++;
-    sound.playGravityFlip(this.player.gravDir === 1);
-    this.vfx.spawnHitBurst(this.player.pos.x, this.player.pos.y + 0.8, this.player.pos.z, "#7dd3fc", {
-      count: 10,
-      speed: 4.8,
-      ringScale: 3.4,
-    });
-    if (reason) this.showToast(reason, 1.5);
-  }
-
-  private handleMeleeAgainstClones(clones: MirrorCloneState[], swing: { swingStep: 1 | 2 | 3; isFinisher: boolean; isCounter: boolean; dmgMult: number }): boolean {
+  private handleMeleeAgainstDrones(swing: { swingStep: 1 | 2 | 3; isFinisher: boolean; isCounter: boolean }): boolean {
     let hitAny = false;
-    for (let i = clones.length - 1; i >= 0; i--) {
-      const c = clones[i];
-      if (c.action === "defeated") continue;
-      const d = Math.hypot(this.player.pos.x - c.x, this.player.pos.z - c.z);
-      if (d > 4.2) continue;
+    for (let i = this.drones.length - 1; i >= 0; i--) {
+      const d = this.drones[i];
+      if (d.action === "defeated") continue;
+      const dist = Math.hypot(this.player.pos.x - d.x, this.player.pos.z - d.z);
+      if (dist > 4.4) continue;
       hitAny = true;
-      const clashed = checkBladeClash(c.action, d);
+      const clashed = checkBladeClash(d.action === "dash" ? "lunge" : d.action, dist);
       if (clashed) {
         sound.playClash();
-        c.action = "staggered";
-        c.timer = 1.8;
-        c.hitFlash = 0.28;
-        this.spawnPopup(c.x, 2.2, c.z, "CLASH!", "#fde047", true, 0.85);
-        this.vfx.spawnHitBurst(c.x, 1.1, c.z, "#fde047", { count: 14, speed: 6.5, ringScale: 4.2 });
+        d.action = "staggered";
+        d.timer = 2.0;
+        d.hitFlash = 0.3;
+        this.spawnPopup(d.x, 2.3, d.z, "CLASH!", "#fde047", true, 0.85);
+        this.vfx.spawnHitBurst(d.x, d.y, d.z, "#fde047", { count: 14, speed: 6.5, ringScale: 4.2 });
         this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
       }
       const dmg = clashed || swing.isFinisher || swing.isCounter ? 2 : 1;
-      c.hp -= dmg;
-      c.hitFlash = 0.2;
+      d.hp -= dmg;
+      d.hitFlash = 0.22;
       registerComboHit(this.combo);
-      if (c.hp <= 0) {
-        c.action = "defeated";
-        this.vfx.spawnHitBurst(c.x, 1.1, c.z, "#c084fc", { count: 14, speed: 6.2, ringScale: 4.2 });
-        this.spawnPopup(c.x, 2.2, c.z, "SHATTERED!", "#fde047", true, 0.85);
-        spawnChainOrbCluster(this.chainOrbs, "shard", c.x, c.z, 2, 5, this.state === "SMASH_ARENA" ? SMASH_ARENA_RADIUS - 0.8 : SANCTUM_ARENA_RADIUS - 1.0, 0, this.stateT * 2.1);
+      if (d.hp <= 0) {
+        d.action = "defeated";
+        this.vfx.spawnHitBurst(d.x, d.y, d.z, "#e879f9", { count: 16, speed: 6.8, ringScale: 4.6 });
+        this.spawnPopup(d.x, 2.4, d.z, "DRONE DOWN!", "#fde047", true, 0.9);
+        spawnChainOrbCluster(this.chainOrbs, "shard", d.x, d.z, 2, 10, ELEVATOR_RADIUS - 0.9, 0, this.stateT * 2.0);
       } else {
-        this.vfx.spawnHitBurst(c.x, 1.1, c.z, "#38bdf8", { count: 8, speed: 4.5, ringScale: 2.6 });
-        this.spawnPopup(c.x, 2.1, c.z, `-${dmg}`, "#f8fafc", false, 0.65);
+        this.vfx.spawnHitBurst(d.x, d.y, d.z, "#38bdf8", { count: 8, speed: 4.5, ringScale: 2.6 });
+        this.spawnPopup(d.x, 2.1, d.z, `-${dmg}`, "#f8fafc", false, 0.65);
       }
     }
     return hitAny;
   }
 
-  private updateThirdPersonCam(dt: number, colliders: BoxCollider[], dist = 7.4, height = 2.4, lookYOffset = 1.6, maxRadius?: number): void {
+  private updateThirdPersonCam(dt: number, colliders: BoxCollider[], dist = 8.4, height = 2.8, lookYOffset = 1.6, maxRadius?: number): void {
     const k = 1 - Math.exp(-8.5 * dt);
     const lookX = this.player.pos.x;
-    const lookY = this.player.pos.y + (this.player.gravDir === 1 ? -lookYOffset * 0.45 : lookYOffset);
+    const lookY = this.player.pos.y + lookYOffset;
     const lookZ = this.player.pos.z;
     this._desiredCamLook.set(lookX, lookY, lookZ);
     const ox = Math.sin(this.camYaw) * Math.cos(this.camPitch) * dist;
@@ -791,11 +801,11 @@ export class Level04Controller {
     const dLen = Math.hypot(dx, dz) || 1;
     const nx = dx / dLen;
     const nz = dz / dLen;
-    this._desiredCamPos.set(this.player.pos.x + nx * 6.4, Math.max(3.8, this.player.pos.y + 4.1), this.player.pos.z + nz * 6.4);
+    this._desiredCamPos.set(this.player.pos.x + nx * 7.2, Math.max(4.4, this.player.pos.y + 4.4), this.player.pos.z + nz * 7.2);
     this._desiredCamLook.set(
-      this.player.pos.x * 0.35 + focus.x * 0.65,
-      this.player.pos.y * 0.25 + focus.y * 0.75,
-      this.player.pos.z * 0.35 + focus.z * 0.65,
+      this.player.pos.x * 0.38 + focus.x * 0.62,
+      this.player.pos.y * 0.2 + focus.y * 0.8,
+      this.player.pos.z * 0.36 + focus.z * 0.64,
     );
     this.camPos.lerp(this._desiredCamPos, k);
     this.camLook.lerp(this._desiredCamLook, k);
@@ -815,7 +825,6 @@ export class Level04Controller {
       if (this.toastTimer <= 0) this.toastText = null;
     }
     if (this.shakeTrauma > 0 && !paused) this.shakeTrauma = Math.max(0, this.shakeTrauma - rawDt * 2.1);
-    if (this.gravPadCooldown > 0 && !paused) this.gravPadCooldown = Math.max(0, this.gravPadCooldown - rawDt);
 
     if (!paused) {
       this.heroHitFlash = Math.max(0, this.heroHitFlash - rawDt);
@@ -825,104 +834,108 @@ export class Level04Controller {
         if (this.popups[i].age >= this.popups[i].life) this.popups.splice(i, 1);
       }
       const targetX = this.state === "ARCHITECT_BOSS" ? this.boss.x : 0;
-      const targetY = this.state === "ARCHITECT_BOSS" ? 2.2 : 1.4;
-      const targetZ = this.state === "ARCHITECT_BOSS" ? this.boss.z : -2.4;
+      const targetY = this.state === "ARCHITECT_BOSS" ? this.boss.y : 1.6;
+      const targetZ = this.state === "ARCHITECT_BOSS" ? this.boss.z : -2.2;
       const boltImpacts = this.vfx.update(rawDt, targetX, targetY, targetZ);
-      for (let i = 0; i < boltImpacts.length; i++) {
-        const imp = boltImpacts[i];
-        this.activeBoltsInFlight = Math.max(0, this.activeBoltsInFlight - 1);
+      this.activeBoltsInFlight = Math.max(0, this.activeBoltsInFlight - boltImpacts.length);
+      for (let h = 0; h < boltImpacts.length; h++) {
+        const hit = boltImpacts[h];
+        const boltCol = hit.damage >= 16 ? "#fde047" : "#38bdf8";
         if (this.state === "ARCHITECT_BOSS" && this.boss.action !== "defeated") {
-          const bonus = this.boss.action === "staggered" ? imp.damage + 4 : imp.damage;
-          this.boss.hp = Math.max(0, this.boss.hp - bonus);
-          this.boss.hitFlashTimer = 0.18;
+          const dealt = Math.max(8, Math.round(hit.damage * (this.boss.action === "staggered" || this.boss.action === "exposed" ? 1.5 : 1.0)));
+          this.boss.hp = Math.max(0, this.boss.hp - dealt);
+          this.boss.hitFlashTimer = 0.16;
+          this.boss.shieldActive = false;
           registerComboHit(this.combo);
-          this.vfx.spawnHitBurst(this.boss.x, 2.2, this.boss.z, imp.chainIndex >= 2 ? "#fde047" : "#38bdf8", {
-            count: 10,
-            speed: 5.8,
-            ringScale: 3.4,
-          });
-          this.spawnPopup(
-            this.boss.x + (Math.random() - 0.5) * 1.4,
-            3.2 + (imp.chainIndex % 2) * 0.55,
-            this.boss.z + 0.8,
-            `-${bonus}`,
-            imp.chainIndex >= 2 ? "#fde047" : "#38bdf8",
-            imp.chainIndex >= 2,
-            0.72,
-          );
-          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.14);
-          if (this.boss.hp <= 0) this.celebrateArchitectDefeat();
-        }
-      }
-    }
-
-    let simDt = rawDt;
-    if (paused || this.outOfHearts) {
-      simDt = 0;
-    } else if (this.hitstopTimer > 0) {
-      this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
-      simDt = 0;
-    } else {
-      const slowK = this.combo.timeSnapSec > 0 && (this.state === "SMASH_ARENA" || this.state === "ARCHITECT_BOSS") ? 0.36 : 1.0;
-      simDt = rawDt * slowK;
-      this.stateT += simDt;
-      if (this.state !== "LEVEL4_COMPLETE") this.elapsedSec += rawDt;
-
-      // Step Candy-Crush domino chain orbs in both Smash Arena & Architect Boss!
-      if (simDt > 0 && (this.state === "SMASH_ARENA" || this.state === "ARCHITECT_BOSS")) {
-        const radius = this.state === "SMASH_ARENA" ? SMASH_ARENA_RADIUS - 0.8 : SANCTUM_ARENA_RADIUS - 1.0;
-        const popped = stepChainOrbs(this.chainOrbs, simDt, radius, 0);
-        for (let i = 0; i < popped.length; i++) {
-          const p = popped[i];
-          sound.playChainPop(p.chainIndex);
-          const isGold = p.kind === "gear";
-          this.vfx.spawnHitBurst(p.x, p.y, p.z, isGold ? "#fde047" : "#38bdf8", {
-            count: isGold ? 14 : 9,
-            speed: isGold ? 6.6 : 5.2,
-            ringScale: isGold ? 4.4 : 2.6,
-          });
-          registerComboHit(this.combo);
-          this.combo.activeChainCount = Math.max(this.combo.activeChainCount, p.chainIndex + 1);
-          this.combo.activeChainResetSec = 1.75;
-
-          if (this.state === "SMASH_ARENA") {
-            if (isGold) {
-              this.shatterNearbyClones(this.smashClones, p.x, p.z, 7.2, 2);
-            } else {
-              this.shatterNearbyClones(this.smashClones, p.x, p.z, 3.8, 1);
-            }
-          } else if (this.state === "ARCHITECT_BOSS") {
-            this.vfx.spawnHomingBolt(p.x, p.y, p.z, isGold ? "#fde047" : "#38bdf8", p.damage, p.chainIndex);
-            this.activeBoltsInFlight++;
-            if (isGold) {
-              // Gold Nova Prism cracks Architect's shield & shatters nearby Mirror Clones!
-              if (this.boss.shieldActive) {
-                this.boss.shieldActive = false;
-                this.spawnPopup(this.boss.x, 3.8, this.boss.z, "SHIELD BREAK!", "#fde047", true, 0.95);
-              }
-              this.shatterNearbyClones(this.boss.clones, p.x, p.z, 8.2, 2);
+          this.vfx.spawnHitBurst(this.boss.x, this.boss.y, this.boss.z, boltCol, { count: 10, speed: 5.8, ringScale: 3.6 });
+          this.spawnPopup(this.boss.x, this.boss.y + 1.4, this.boss.z, `CHAIN -${dealt}`, boltCol, true, 0.78);
+          if (this.boss.hp <= 0) {
+            this.celebrateCrownDefeat();
+          } else if (hit.damage >= 16 && this.boss.action !== "staggered") {
+            staggerCrownBoss(this.boss, 3.6);
+            this.spawnPopup(this.boss.x, this.boss.y + 2.2, this.boss.z, "SHIELD BROKEN!", "#fde047", true, 1.0);
+          }
+        } else if (this.state === "SMASH_ARENA") {
+          const targetDrone = this.drones.find((d) => d.action !== "defeated");
+          if (targetDrone) {
+            targetDrone.hp -= 1;
+            targetDrone.hitFlash = 0.25;
+            this.vfx.spawnHitBurst(targetDrone.x, targetDrone.y, targetDrone.z, boltCol, { count: 8, speed: 5.0, ringScale: 3.2 });
+            if (targetDrone.hp <= 0) {
+              targetDrone.action = "defeated";
+              this.spawnPopup(targetDrone.x, 2.3, targetDrone.z, "DRONE DOWN!", "#fde047", true, 0.85);
             }
           }
         }
       }
     }
 
-    if (this.invulnTimer > 0 && simDt > 0) this.invulnTimer = Math.max(0, this.invulnTimer - simDt);
-    if (this.anchorCooldown > 0 && simDt > 0) this.anchorCooldown = Math.max(0, this.anchorCooldown - simDt);
-    if (this.tetherBeamAge >= 0 && simDt > 0) {
-      this.tetherBeamAge += simDt;
-      if (this.tetherBeamAge > 1.4) this.tetherBeamAge = -1;
+    let simDt = paused || this.outOfHearts ? 0 : rawDt;
+    if (this.hitstopTimer > 0 && simDt > 0) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - simDt);
+      simDt = 0;
+    } else if (simDt > 0) {
+      const slowK = this.combo.timeSnapSec > 0 && (this.state === "SMASH_ARENA" || this.state === "ARCHITECT_BOSS") ? 0.36 : 1.0;
+      simDt *= slowK;
+      this.stateT += simDt;
+      this.elapsedSec += simDt;
     }
 
-    // Handle Gravity Pulse / Detonate action (Q)
+    // Step Candy-Crush domino chain cascades across ALL 3 acts!
+    if (simDt > 0) {
+      const radius = this.state === "SMASH_ARENA" ? ELEVATOR_RADIUS - 0.9 : this.state === "ARCHITECT_BOSS" ? SANCTUM_ARENA_RADIUS - 1.2 : 240;
+      const poppedOrbs = stepChainOrbs(this.chainOrbs, simDt, radius);
+      for (const orb of poppedOrbs) {
+        sound.playChainPop(orb.chainIndex);
+        this.combo.activeChainCount = Math.max(this.combo.activeChainCount, orb.chainIndex + 1);
+        this.combo.activeChainResetSec = 2.2;
+        const burstCol = orb.kind === "gear" ? "#fde047" : "#38bdf8";
+        this.vfx.spawnHitBurst(orb.x, orb.y, orb.z, burstCol, { count: 9, speed: 5.4, ringScale: 3.2 });
+        if (this.state === "RIFT_ISLES") {
+          for (const g of CHASE_GATES) {
+            if (!this.shatteredGates.has(g.id) && Math.abs(orb.z - (g.z + 3.4)) < 3.2) {
+              this.shatterChaseGate(g.id, 0, g.z);
+              break;
+            }
+          }
+        } else if (this.state === "SMASH_ARENA") {
+          this.activeBoltsInFlight++;
+          this.vfx.spawnHomingBolt(orb.x, orb.y, orb.z, burstCol, orb.damage, orb.chainIndex);
+        } else if (this.state === "ARCHITECT_BOSS") {
+          this.activeBoltsInFlight++;
+          this.vfx.spawnHomingBolt(orb.x, orb.y, orb.z, burstCol, orb.damage, orb.chainIndex);
+        }
+      }
+    }
+
+    if (this.invulnTimer > 0 && simDt > 0) this.invulnTimer = Math.max(0, this.invulnTimer - simDt);
+    if (this.chaseBoostTimer > 0 && simDt > 0) this.chaseBoostTimer = Math.max(0, this.chaseBoostTimer - simDt);
+    if (this.chaseObstacleCooldown > 0 && simDt > 0) this.chaseObstacleCooldown = Math.max(0, this.chaseObstacleCooldown - simDt);
+    if (this.pylonCooldown > 0 && simDt > 0) this.pylonCooldown = Math.max(0, this.pylonCooldown - simDt);
+    if (this.tetherBeamAge >= 0 && simDt > 0) {
+      this.tetherBeamAge += simDt;
+      if (this.tetherBeamAge > 1.2) this.tetherBeamAge = -1;
+    }
+
+    // Handle Q (Pulse / Chain Blast / Shield) across ALL 3 acts!
     if (simDt > 0) {
       stepPulseShield(this.pulseShield, simDt);
       if (input.gravityPulsePressed) {
         if (this.state === "RIFT_ISLES") {
-          this.flipPlayerGravity(this.player.gravDir === -1 ? "Gravity Flipped Up!" : "Gravity Restored!");
+          const popped = this.triggerPrismChain(this.player.pos.x, this.player.pos.z, 12.5, 10);
+          sound.playGravityPulse();
+          this.vfx.spawnHitBurst(this.player.pos.x, this.player.pos.y + 1.0, this.player.pos.z, "#38bdf8", {
+            count: 14,
+            speed: 6.4,
+            ringScale: 5.0,
+          });
+          if (popped === 0) {
+            this.chaseBoostTimer = Math.max(this.chaseBoostTimer, 0.95);
+            activatePulseShield(this.pulseShield);
+            this.showToast("Rift Surge Shield!", 1.2);
+          }
         } else if (this.state === "SMASH_ARENA") {
-          // Always allow responsive Candy-Crush chain detonation in Smash Arena!
-          const popped = this.triggerPrismChain(this.player.pos.x, this.player.pos.z, 14.0, 9.0);
+          const popped = this.triggerPrismChain(this.player.pos.x, this.player.pos.z, 15.0, 12);
           sound.playGravityPulse();
           this.vfx.spawnHitBurst(this.player.pos.x, this.player.pos.y + 1.0, this.player.pos.z, "#38bdf8", {
             count: 14,
@@ -931,22 +944,22 @@ export class Level04Controller {
           });
           if (popped === 0) {
             activatePulseShield(this.pulseShield);
-            this.showToast("Gravity Shield Active!", 1.2);
+            this.showToast("Pulse Shield Active!", 1.2);
           }
         } else if (this.state === "ARCHITECT_BOSS") {
-          const popped = this.triggerPrismChain(this.player.pos.x, this.player.pos.z, 15.0, 9.2);
+          const popped = this.triggerPrismChain(this.player.pos.x, this.player.pos.z, 16.0, 14);
           if (activatePulseShield(this.pulseShield)) {
             sound.playGravityPulse();
             this.vfx.spawnHitBurst(this.player.pos.x, this.player.pos.y + 1.0, this.player.pos.z, "#38bdf8", {
               count: 14,
               speed: 6.4,
-              ringScale: 5.0,
+              ringScale: 5.2,
             });
             const dBoss = Math.hypot(this.player.pos.x - this.boss.x, this.player.pos.z - this.boss.z);
             if (dBoss < 10.5 && this.boss.action !== "staggered" && this.boss.action !== "defeated") {
-              staggerArchitectBoss(this.boss, 3.6);
+              staggerCrownBoss(this.boss, 3.8);
               this.tetherBeamAge = 0;
-              this.spawnPopup(this.boss.x, 3.8, this.boss.z, "OVERLOAD!", "#38bdf8", true, 0.95);
+              this.spawnPopup(this.boss.x, this.boss.y + 2.0, this.boss.z, "OVERLOAD!", "#38bdf8", true, 0.95);
             }
           } else if (popped > 0) {
             sound.playGravityPulse();
@@ -956,8 +969,8 @@ export class Level04Controller {
     }
 
     let hudMode: Level4HudMode = "explore";
-    let activePreset: StylePreset = PRESET_ISLES;
-    let objective = "Ignite All 3 Rift Beacons";
+    let activePreset: StylePreset = PRESET_CHASE;
+    let objective = "Outrun the Rift Storm!";
     let hint: string | null = null;
     let nearbyInter: HudSnapshot["nearbyInteractable"] = null;
     let dialogueSpeaker: string | null = null;
@@ -970,162 +983,211 @@ export class Level04Controller {
 
     if (this.state === "RIFT_ISLES") {
       // =========================================================================
-      // ZONE 1 — RIFT SKY-ISLES (Gravity-Flip Exploration + 3 Rift Beacons)
+      // ACT 1 — THE SHATTERING SKY-BRIDGE (HIGH-SPEED STORM CHASE)
       // =========================================================================
       const iw = this.setActiveZone("isles") as IslesWorldBuild;
       hudMode = "explore";
-      activePreset = PRESET_ISLES;
-      const gateUnlocked = isRiftGateUnlocked(this.activatedBeacons);
-      objective = gateUnlocked
-        ? "Enter the Citadel Rift Gate"
-        : `Ignite Rift Beacons (${this.activatedBeacons.size}/${RIFT_BEACONS.length})`;
-      hint = gateUnlocked
-        ? "Sprint north across the sky bridge into the golden Rift Gate!"
-        : "Use glowing Gravity Flip Pads (or Q) to reach the upside-down Sky-Slab Beacon";
+      activePreset = PRESET_CHASE;
+      const pct = Math.round(getChaseProgress(this.player.pos.z) * 100);
+      objective = `Escape the Rift Storm · ${pct}%`;
+      hint = "Hold W / Up to sprint · Space to jump beams · Press Q / Smash near Crystal Gates!";
+      gravityPulseRecommended = CHASE_GATES.some(
+        (g) => !this.shatteredGates.has(g.id) && Math.abs(this.player.pos.z - g.z) < 12,
+      );
 
       if (simDt > 0) {
-        this.stepFreePlayer(simDt, input, iw.colliders);
-        // Smooth gravity roll visual interpolation
-        const targetRoll = this.player.gravDir === 1 ? Math.PI : 0;
-        this.player.visualRoll += (targetRoll - this.player.visualRoll) * Math.min(1, simDt * 9);
+        if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - simDt);
+        if (this.attackVisualTimer > 0) this.attackVisualTimer = Math.max(0, this.attackVisualTimer - simDt);
 
-        // Gravity flip pads
-        if (this.gravPadCooldown <= 0) {
-          for (const pad of RIFT_GRAV_PADS) {
-            const d = Math.hypot(this.player.pos.x - pad.x, this.player.pos.z - pad.z);
-            if (d < pad.radius + 0.9) {
-              nearbyInter = { id: pad.id, label: pad.label, kind: "level4_action" };
-              if (d < pad.radius * 0.72 || input.interactPressed) {
-                this.flipPlayerGravity(pad.label);
-                break;
-              }
-            }
+        const isMovingForward = input.moveY > 0.1 || input.sprint;
+        if (isMovingForward || Math.abs(this.player.pos.z) > 2.5) {
+          this.chaseActive = true;
+        }
+
+        // Crisp responsive Sky-Bridge runner movement (fast forward, silky lane steering!)
+        const baseFwd = this.chaseActive ? (this.chaseBoostTimer > 0 ? 11.8 : 8.6) : 0;
+        const steer = input.moveX;
+        const fwdInput = this.chaseActive ? (input.moveY < -0.15 ? 4.8 : baseFwd) : input.moveY * 7.5;
+        this.player.vel.x += (steer * 8.2 - this.player.vel.x) * Math.min(1, simDt * 14);
+        this.player.vel.z += (-fwdInput - this.player.vel.z) * Math.min(1, simDt * 10);
+
+        this.player.pos.x += this.player.vel.x * simDt;
+        this.player.pos.z += this.player.vel.z * simDt;
+        this.player.pos.x = Math.max(-CHASE_HALF_WIDTH + 0.65, Math.min(CHASE_HALF_WIDTH - 0.65, this.player.pos.x));
+
+        // Smooth Sky-Arc Boost Tunnel (-68 -> -84) lifts hero cleanly along glowing rings!
+        const arcY = sampleSkyArcHeight(this.player.pos.z);
+        if (arcY > 0.05) {
+          this.inSkyArc = true;
+          this.player.pos.x += (0 - this.player.pos.x) * Math.min(1, simDt * 8);
+          this.player.pos.y += (arcY - this.player.pos.y) * Math.min(1, simDt * 14);
+          this.chaseVelY = 0;
+          this.player.grounded = false;
+        } else {
+          if (this.inSkyArc) {
+            this.inSkyArc = false;
+            this.chaseBoostTimer = Math.max(this.chaseBoostTimer, 1.0);
+            this.spawnPopup(this.player.pos.x, 2.2, this.player.pos.z, "SKY BOOST!", "#38bdf8", true, 0.85);
+            sound.playGravityFlip(true);
+          }
+          if (input.jumpPressed && this.player.grounded) {
+            this.chaseVelY = 8.4;
+            this.player.grounded = false;
+            sound.playJump();
+          }
+          this.chaseVelY -= 21.0 * simDt;
+          this.player.pos.y += this.chaseVelY * simDt;
+          if (this.player.pos.y <= 0) {
+            this.player.pos.y = 0;
+            this.chaseVelY = 0;
+            this.player.grounded = true;
           }
         }
 
-        // Fall safety net (top or bottom!)
-        if (this.player.pos.y < -7.5 || this.player.pos.y > 12.5) {
-          this.applyPlayerDamage("Drifted off the Rift Sky-Isles!", "Rift Sky-Isles");
-          this.player.gravDir = -1;
-          this.player.pos.set(0, 0.2, 5.5);
-          this.player.vel.set(0, 0, 0);
+        // Visual facing & stride speed
+        this.player.yaw = Math.PI + Math.atan2(-this.player.vel.x, Math.max(0.5, -this.player.vel.z)) * 0.45;
+        const speed = Math.hypot(this.player.vel.x, this.player.vel.z);
+        this.player.speedRatio = Math.min(1, speed / 8.0);
+        if (this.player.grounded && speed > 0.3) this.player.walkPhase += (speed / 2.2) * simDt;
+
+        // Attack swings shatter gate crystals effortlessly
+        if (input.attackPressed && this.attackCooldown <= 0) {
+          this.attackCooldown = 0.28;
+          this.attackVisualTimer = 0.24;
+          sound.playComboSlash(3);
+          this.triggerPrismChain(this.player.pos.x, this.player.pos.z, 9.5, 10);
         }
 
-        // 3 Rift Beacons
-        for (const b of RIFT_BEACONS) {
-          if (this.activatedBeacons.has(b.id)) continue;
-          const d = Math.hypot(this.player.pos.x - b.x, this.player.pos.z - b.z);
-          const dy = Math.abs(this.player.pos.y - b.y);
-          if (d < b.radius + 1.2 && dy < 3.6) {
-            nearbyInter = { id: b.id, label: b.label, kind: "level4_action" };
-            if ((d < b.radius && dy < 2.6) || input.interactPressed) {
-              this.activatedBeacons.add(b.id);
-              sound.playOrb();
-              this.vfx.spawnHitBurst(b.x, b.y, b.z, "#fde047", { count: 14, speed: 6.0, ringScale: 4.0 });
-              this.spawnPopup(b.x, b.y + 1.2, b.z, "BEACON LIT!", "#fde047", true, 0.95);
-              if (isRiftGateUnlocked(this.activatedBeacons)) {
-                sound.playVictory();
-                this.showToast("All 3 Beacons Lit! Citadel Gate Unlocked!", 2.8);
-              } else {
-                this.showToast(`Rift Beacon Lit (${this.activatedBeacons.size}/${RIFT_BEACONS.length})!`, 2.0);
-              }
+        // Auto-trigger Crystal Gate chain blasts when running straight into them!
+        for (const gate of CHASE_GATES) {
+          if (this.shatteredGates.has(gate.id)) continue;
+          const distToCluster = Math.abs(this.player.pos.z - (gate.z + 3.4));
+          if (distToCluster < 6.5) {
+            nearbyInter = { id: gate.id, label: gate.label, kind: "level4_action" };
+            if (distToCluster < 2.1 || input.interactPressed) {
+              this.triggerPrismChain(0, gate.z + 3.4, 8.5, 10);
+              this.shatterChaseGate(gate.id, 0, gate.z);
             }
+          }
+          // Soft physical clamp if gate somehow still intact
+          if (!this.shatteredGates.has(gate.id) && this.player.pos.z < gate.z + 1.0 && this.player.pos.z > gate.z - 2.0) {
+            this.player.pos.z = gate.z + 1.0;
           }
         }
 
-        // Gate transition to SMASH_ARENA
-        if (gateUnlocked) {
-          const dGate = Math.hypot(this.player.pos.x - RIFT_GATE_POS.x, this.player.pos.z - RIFT_GATE_POS.z);
-          if (dGate < RIFT_GATE_POS.radius + 1.4) {
-            nearbyInter = { id: "enter_smash", label: "Enter Rift Block-Smash Arena", kind: "level4_action" };
-            if (dGate < RIFT_GATE_POS.radius * 0.8 || input.interactPressed) {
-              sound.playGravityFlip(true);
-              this.enterState("SMASH_ARENA");
-            }
+        // Fair obstacle checks
+        this.alertPrompt = null;
+        for (const obs of CHASE_OBSTACLES) {
+          const dz = this.player.pos.z - obs.z;
+          if (dz > 1.2 && dz < 10.5 && obs.label) {
+            this.alertPrompt = obs.label;
           }
+          if (this.chaseObstacleCooldown <= 0 && !this.inSkyArc && checkChaseObstacleHit(obs, this.player.pos.x, this.player.pos.y, this.player.pos.z)) {
+            this.chaseObstacleCooldown = 0.9;
+            this.applyPlayerDamage(
+              obs.kind === "sweeper" ? "Clipped by a Rift Beam!" : "Slammed into a Fallen Pillar!",
+              "Shattering Sky-Bridge",
+            );
+          }
+        }
+
+        // Roaring Rift Storm Wall pursuit!
+        const stormRes = stepStormWall(this.stormZ, this.player.pos.z, simDt, this.chaseActive);
+        this.stormZ = stormRes.stormZ;
+        if (stormRes.caught) {
+          this.applyPlayerDamage("Swallowed by the Rift Storm!", "Shattering Sky-Bridge");
+          this.stormZ = this.player.pos.z + 18;
+          this.chaseBoostTimer = 1.6;
+        }
+
+        // Finish line -> Act 2: Rising Prism Elevator!
+        if (this.player.pos.z <= -CHASE_LENGTH + 2.2) {
+          sound.playVictory();
+          this.vfx.spawnHitBurst(0, 2.5, -CHASE_LENGTH, "#fde047", { count: 20, speed: 7.4, ringScale: 6.5 });
+          this.enterState("SMASH_ARENA");
         }
       }
 
       heroMode = !this.player.grounded ? "shock" : this.player.speedRatio > 0.12 ? "walk" : "stand";
-      this.updateThirdPersonCam(rawDt, iw.colliders, 7.6, 2.2, 1.8);
-      iw.update(totalTime, { activatedBeacons: this.activatedBeacons, gateUnlocked });
+      // Smooth dynamic forward chase camera
+      const k = 1 - Math.exp(-9.0 * rawDt);
+      this._desiredCamPos.set(this.player.pos.x * 0.52, this.player.pos.y + (this.inSkyArc ? 3.2 : 4.2), this.player.pos.z + 9.2);
+      this._desiredCamLook.set(this.player.pos.x * 0.45, this.player.pos.y + 1.8, this.player.pos.z - 12.0);
+      this.camPos.lerp(this._desiredCamPos, k);
+      this.camLook.lerp(this._desiredCamLook, k);
+      iw.update(totalTime, {
+        stormZ: this.stormZ,
+        shatteredGates: this.shatteredGates,
+        playerZ: this.player.pos.z,
+      });
     } else if (this.state === "SMASH_ARENA") {
       // =========================================================================
-      // ZONE 2 — RIFT BLOCK-SMASH ARENA (Candy-Crush Sub-Game)
+      // ACT 2 — THE RISING PRISM ELEVATOR (3-WAVE CHAIN-SMASH + RIFT DRONES)
       // =========================================================================
       const sw = this.setActiveZone("smash") as SmashArenaWorldBuild;
       hudMode = "smash";
-      activePreset = PRESET_SMASH;
-      const aliveClones = this.smashClones.filter((c) => c.action !== "defeated").length;
+      activePreset = this.smashWave === 3 ? PRESET_ELEV_W3 : this.smashWave === 2 ? PRESET_ELEV_W2 : PRESET_ELEV_W1;
+      const aliveDrones = this.drones.filter((d) => d.action !== "defeated").length;
       objective = this.smashGateOpen
-        ? "Arena Cleared! Enter the North Sanctum Gate"
-        : `Wave ${this.smashWave}/${SMASH_TOTAL_WAVES} · Smash ${this.chainOrbs.length} Prisms & ${aliveClones} Clones`;
+        ? "Storm Dome Breached! Enter the Crown Gate"
+        : `Elevator Wave ${this.smashWave}/${ELEVATOR_TOTAL_WAVES} · ${this.chainOrbs.length} Prisms & ${aliveDrones} Drones`;
       hint = this.smashGateOpen
-        ? "Sprint straight north through the golden Sanctum Gate!"
-        : "Strike or press Q (Pulse) on ONE crystal to trigger a massive domino chain!";
+        ? "Sprint north into the golden Crown Portal!"
+        : "Hit any prism or press Q (Pulse) for a MEGA CHAIN blast!";
       gravityPulseRecommended = this.chainOrbs.length > 0;
 
       if (simDt > 0) {
-        this.stepFreePlayer(simDt, input, sw.colliders, SMASH_ARENA_RADIUS - 0.7);
-        const cEv = stepMirrorClones(
-          this.smashClones,
+        this.stepFreePlayer(simDt, input, sw.colliders, ELEVATOR_RADIUS - 0.8);
+        const dEv = stepRiftDrones(
+          this.drones,
           this.player.pos.x,
           this.player.pos.z,
           this.invulnTimer > 0 || this.pulseShield.activeSec > 0,
           simDt,
-          SMASH_ARENA_RADIUS - 0.6,
-          sw.colliders,
+          ELEVATOR_RADIUS - 0.7,
         );
-        this.alertPrompt = cEv.telegraphLabel;
-        if (cEv.playerHit) {
-          this.applyPlayerDamage("Struck by a Mirror Clone!", `Rift Smash Arena · Wave ${this.smashWave}`);
+        this.alertPrompt = dEv.telegraphLabel;
+        if (dEv.playerHit) {
+          this.applyPlayerDamage("Blasted by a Rift Drone!", `Prism Elevator · Wave ${this.smashWave}`);
         }
-        for (const c of this.smashClones) {
-          if (c.action === "defeated") continue;
-          separateSolidActors(this.player.pos, HERO_COLLISION_RADIUS, c, CLONE_COLLISION_RADIUS, 0.55, 0.45);
+        for (const d of this.drones) {
+          if (d.action === "defeated") continue;
+          separateSolidActors(this.player.pos, HERO_COLLISION_RADIUS, d, DRONE_COLLISION_RADIUS, 0.6, 0.4);
         }
 
-        // Attack swings trigger BOTH crystal domino chains & clone slashes
         if (input.attackPressed && this.attackCooldown <= 0) {
           const swing = advanceComboStep(this.combo);
           this.currentSwingStep = swing.swingStep;
-          this.currentSwingColor = swing.swingStep === 3 ? "#fde047" : swing.swingStep === 2 ? "#fbbf24" : "#38bdf8";
-          this.attackCooldown = swing.swingStep === 3 ? 0.42 : 0.3;
+          this.currentSwingColor = swing.swingStep === 3 ? "#fde047" : swing.swingStep === 2 ? "#e879f9" : "#38bdf8";
+          this.attackCooldown = swing.swingStep === 3 ? 0.4 : 0.28;
           this.attackVisualTimer = swing.swingStep === 3 ? 0.28 : 0.22;
           sound.playComboSlash(swing.swingStep);
-          this.handleMeleeAgainstClones(this.smashClones, swing);
-          const triggered = this.triggerPrismChain(this.player.pos.x, this.player.pos.z, 5.4, 8.6);
-          if (triggered > 0) {
-            this.hitstopTimer = 0.04;
-          }
+          this.handleMeleeAgainstDrones(swing);
+          const triggered = this.triggerPrismChain(this.player.pos.x, this.player.pos.z, 5.8, 11);
+          if (triggered > 0) this.hitstopTimer = 0.04;
         }
 
-        // Wave progression when every crystal & clone is cleared
-        const remainingClones = this.smashClones.filter((c) => c.action !== "defeated").length;
-        if (!this.smashGateOpen && this.chainOrbs.length === 0 && remainingClones === 0 && this.activeBoltsInFlight === 0) {
+        const remainingDrones = this.drones.filter((d) => d.action !== "defeated").length;
+        if (!this.smashGateOpen && this.chainOrbs.length === 0 && remainingDrones === 0 && this.activeBoltsInFlight === 0) {
           this.smashWaveTransitionTimer += simDt;
-          if (this.smashWaveTransitionTimer >= 0.65) {
-            if (this.smashWave < SMASH_TOTAL_WAVES) {
+          if (this.smashWaveTransitionTimer >= 0.6) {
+            if (this.smashWave < ELEVATOR_TOTAL_WAVES) {
               sound.playVictory();
-              this.loadSmashWave(this.smashWave + 1);
+              this.loadElevatorWave(this.smashWave + 1);
             } else {
               this.smashGateOpen = true;
               sound.playVictory();
-              this.vfx.spawnHitBurst(0, 2.2, -SMASH_ARENA_RADIUS + 1.2, "#fde047", {
-                count: 20,
-                speed: 7.4,
-                ringScale: 6.8,
-              });
-              this.showToast("MEGA CLEAR! North Sanctum Gate Unlocked!", 3.0);
+              this.vfx.spawnHitBurst(0, 2.2, -ELEVATOR_RADIUS + 1.0, "#fde047", { count: 22, speed: 7.6, ringScale: 7.0 });
+              this.showToast("ASCENSION COMPLETE! Enter the Crown Portal!", 3.0);
             }
           }
         }
 
         if (this.smashGateOpen) {
-          const dGate = Math.hypot(this.player.pos.x, this.player.pos.z - (-SMASH_ARENA_RADIUS + 1.0));
-          if (dGate < 4.2) {
-            nearbyInter = { id: "enter_sanctum", label: "Enter Citadel Sanctum", kind: "level4_action" };
-            if (dGate < 2.8 || input.interactPressed) {
+          const dGate = Math.hypot(this.player.pos.x, this.player.pos.z - (-ELEVATOR_RADIUS + 1.0));
+          if (dGate < 4.5) {
+            nearbyInter = { id: "enter_sanctum", label: "Enter World-Eater Sanctum", kind: "level4_action" };
+            if (dGate < 3.0 || input.interactPressed) {
               sound.playGravityFlip(true);
               this.enterState("ARCHITECT_INTRO");
             }
@@ -1134,58 +1196,55 @@ export class Level04Controller {
       }
 
       heroMode = this.attackVisualTimer > 0 ? "point" : this.dodgeTimer > 0 ? "shock" : this.player.speedRatio > 0.1 ? "walk" : "stand";
-      this.updateThirdPersonCam(rawDt, sw.colliders, 9.2, 3.2, 1.4, SMASH_ARENA_RADIUS + 3.0);
-      sw.update(totalTime, { clones: this.smashClones, gateOpen: this.smashGateOpen, wave: this.smashWave });
+      this.updateThirdPersonCam(rawDt, sw.colliders, 9.6, 3.2, 1.4, ELEVATOR_RADIUS + 3.2);
+      sw.update(totalTime, { drones: this.drones, gateOpen: this.smashGateOpen, wave: this.smashWave });
     } else if (this.state === "ARCHITECT_INTRO") {
       // =========================================================================
-      // ZONE 3A — 4.4s CINEMATIC INTRO: THE RIFT ARCHITECT RISES
+      // ACT 3A — WORLD-EATER CROWN AWAKENING CINEMATIC
       // =========================================================================
       const bdw = this.setActiveZone("sanctum") as SanctumWorldBuild;
       hudMode = "cinematic";
-      activePreset = PRESET_SANCTUM;
-      const riseK = Math.min(1, Math.max(0, (this.stateT - 0.5) / 2.8));
+      activePreset = PRESET_SANCTUM_P1;
+      const riseK = Math.min(1, Math.max(0, (this.stateT - 0.3) / 2.6));
       const smoothRise = riseK * riseK * (3 - 2 * riseK);
-      dialogueSpeaker = "The Rift Architect";
-      dialogueText = "You shattered my dome... Now face the architect of the Broken World!";
-      subtitle = "The Rift Architect rises! Use Pillars, Anchors & Two-Color Prism chains!";
+      dialogueSpeaker = "The World-Eater Crown";
+      dialogueText = "You escaped my storm... Now watch the sky itself shatter!";
+      subtitle = "The World-Eater Crown awakens! Jump its beams & chain Prisms to break its shield!";
       heroMode = "point";
       heroExpr = "gasp";
-      this.camPos.set(4.5 * (1 - Math.min(1, this.stateT / 4.2)), 3.2 + smoothRise * 2.2, 13.6);
-      this.camLook.set(0, 2.2 + smoothRise * 1.4, -5.8);
+      this.camPos.set(4.5 * (1 - Math.min(1, this.stateT / 3.8)), 3.2 + smoothRise * 2.1, 14.5);
+      this.camLook.set(0, 2.8 + smoothRise * 1.4, -5.8);
       bdw.update(totalTime, {
         boss: this.boss,
         bossRiseK: smoothRise,
-        anchorReady: true,
+        pylonReady: true,
         tetherBeamAge: -1,
         finaleBeamK: 0,
         pacified: false,
       });
-      if (this.stateT >= 4.4) this.enterState("ARCHITECT_BOSS");
+      if (this.stateT >= 4.0) this.enterState("ARCHITECT_BOSS");
     } else if (this.state === "ARCHITECT_BOSS") {
       // =========================================================================
-      // ZONE 3B — 3-PHASE FINAL BOSS: THE RIFT ARCHITECT
+      // ACT 3B — 3-PHASE FINAL BOSS: THE WORLD-EATER CROWN
       // =========================================================================
       const bdw = this.setActiveZone("sanctum") as SanctumWorldBuild;
       hudMode = "combat";
-      activePreset = PRESET_SANCTUM;
-      bossName = "The Rift Architect";
-      objective = this.boss.shieldActive
-        ? "Pop a Gold Nova Prism or Gravity Anchor to Shatter His Shield!"
-        : this.boss.action === "staggered"
-          ? "SHIELD SHATTERED — Strike the Exposed Core!"
-          : `Phase ${this.boss.phase}/3 · Defeat The Rift Architect`;
+      activePreset = this.boss.phase === 3 ? PRESET_SANCTUM_P3 : this.boss.phase === 2 ? PRESET_SANCTUM_P2 : PRESET_SANCTUM_P1;
+      bossName = "The World-Eater Crown";
+      objective = this.boss.action === "staggered" || this.boss.action === "exposed"
+        ? "CORE EXPOSED — Rush In & Combo!"
+        : this.boss.shieldActive
+          ? "Chain Prisms, Press Q, or Fire a Sky-Pylon to Crack Its Shield!"
+          : `Phase ${this.boss.phase}/3 · Shatter The World-Eater Crown`;
 
       if (simDt > 0) {
-        this.stepFreePlayer(simDt, input, bdw.colliders, SANCTUM_ARENA_RADIUS - 0.7);
-        separateSolidActors(this.player.pos, HERO_COLLISION_RADIUS, this.boss, ARCHITECT_COLLISION_RADIUS, 1.0, 0.0);
-        for (const c of this.boss.clones) {
-          if (c.action === "defeated") continue;
-          separateSolidActors(this.player.pos, HERO_COLLISION_RADIUS, c, CLONE_COLLISION_RADIUS, 0.55, 0.45);
+        this.stepFreePlayer(simDt, input, bdw.colliders, SANCTUM_ARENA_RADIUS - 0.8);
+        if (this.boss.y < 2.8) {
+          separateSolidActors(this.player.pos, HERO_COLLISION_RADIUS, this.boss, CROWN_COLLISION_RADIUS, 1.0, 0.0);
         }
-        resolveCircleVsAABBs(this.player.pos, this.player.pos.y, PHYS.height, HERO_COLLISION_RADIUS, bdw.colliders);
-        clampToCircle(this.player.pos, SANCTUM_ARENA_RADIUS - 0.7);
+        clampToCircle(this.player.pos, SANCTUM_ARENA_RADIUS - 0.8);
 
-        const bEv = stepArchitectBoss(
+        const bEv = stepCrownBoss(
           this.boss,
           simDt,
           this.player.pos.x,
@@ -1193,157 +1252,147 @@ export class Level04Controller {
           this.player.pos.z,
           this.invulnTimer > 0 || this.pulseShield.activeSec > 0,
           SANCTUM_ARENA_RADIUS - 1.1,
-          bdw.colliders,
         );
         this.alertPrompt = bEv.alertPrompt;
         if (bEv.phaseChangedTo) {
           sound.playGravityFlip(false);
-          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.52);
-          this.showToast(`The Rift Architect enters Phase ${bEv.phaseChangedTo}!`, 2.4);
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.55);
+          this.showToast(`World-Eater Crown enters Phase ${bEv.phaseChangedTo}!`, 2.4);
         }
-        if (bEv.pillarBonk) {
+        if (bEv.slamImpact) {
           sound.playClash();
-          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.45);
-          this.seedArchitectPrisms(false);
-          this.spawnPopup(this.boss.x, 4.0, this.boss.z, "BONK! STAGGERED!", "#fde047", true, 1.0);
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.65);
+          this.vfx.spawnHitBurst(this.boss.slamTargetX, 0.8, this.boss.slamTargetZ, "#fb7185", {
+            count: 20,
+            speed: 7.4,
+            ringScale: 7.5,
+          });
         }
-        if (bEv.summonWave) {
-          this.seedArchitectPrisms(true);
-          this.showToast("Two-Color Prisms & Mirror Clones summoned!", 2.0);
+        if (bEv.summonPrisms) {
+          this.seedCrownPrisms();
+          this.showToast("Prisms dropped! Smash or press Q to blast the Crown!", 2.2);
         }
         if (bEv.playerDamaged && bEv.damageReason) {
-          this.applyPlayerDamage(bEv.damageReason, `The Rift Architect · Phase ${this.boss.phase}`);
+          this.applyPlayerDamage(bEv.damageReason, `World-Eater Crown · Phase ${this.boss.phase}`);
         }
 
-        // Gravity Anchor overload pedestals
-        if (this.anchorCooldown <= 0 && this.boss.action !== "staggered" && this.boss.action !== "defeated") {
-          for (let i = 0; i < bdw.anchorPositions.length; i++) {
-            const ap = bdw.anchorPositions[i];
-            const dAnchor = Math.hypot(this.player.pos.x - ap.x, this.player.pos.z - ap.z);
-            if (dAnchor < 3.0) {
-              nearbyInter = { id: `l4_anchor_${i}`, label: "Fire Gravity Anchor", kind: "level4_action" };
-              if (input.interactPressed || dAnchor < 1.8) {
-                this.anchorCooldown = 10.0;
+        // Golden Sky-Pylons overload & crash the Crown straight to the deck!
+        if (this.pylonCooldown <= 0 && this.boss.action !== "staggered" && this.boss.action !== "defeated") {
+          for (let i = 0; i < bdw.pylonPositions.length; i++) {
+            const pp = bdw.pylonPositions[i];
+            const dPylon = Math.hypot(this.player.pos.x - pp.x, this.player.pos.z - pp.z);
+            if (dPylon < 3.0) {
+              nearbyInter = { id: `l4_pylon_${i}`, label: "Fire Golden Sky-Pylon", kind: "level4_action" };
+              if (input.interactPressed || dPylon < 1.8) {
+                this.pylonCooldown = 9.0;
                 this.tetherBeamAge = 0;
-                staggerArchitectBoss(this.boss, 4.2);
+                staggerCrownBoss(this.boss, 4.2);
                 sound.playGravityFlip(true);
-                this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.48);
-                this.seedArchitectPrisms(false);
-                this.triggerPrismChain(this.boss.x, this.boss.z, 12.0, 9.0);
-                this.spawnPopup(this.boss.x, 4.2, this.boss.z, "ANCHOR OVERLOAD!", "#38bdf8", true, 0.95);
+                this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.52);
+                this.seedCrownPrisms();
+                this.triggerPrismChain(this.boss.x, this.boss.z, 13.0, 14);
+                this.spawnPopup(this.boss.x, this.boss.y + 2.2, this.boss.z, "PYLON OVERLOAD!", "#fde047", true, 1.0);
               }
             }
           }
         }
 
-        // Melee 3-hit combo + Prism chain triggers + Clone Blade Clashes
+        // 3-hit melee combo + Prism chain triggers
         if (input.attackPressed && this.attackCooldown <= 0) {
           const swing = advanceComboStep(this.combo);
           this.currentSwingStep = swing.swingStep;
           this.currentSwingColor = swing.isCounter ? "#fef08a" : swing.swingStep === 3 ? "#fde047" : swing.swingStep === 2 ? "#c084fc" : "#38bdf8";
-          this.attackCooldown = swing.swingStep === 3 ? 0.44 : 0.32;
+          this.attackCooldown = swing.swingStep === 3 ? 0.42 : 0.3;
           this.attackVisualTimer = swing.swingStep === 3 ? 0.28 : 0.22;
           sound.playComboSlash(swing.swingStep);
 
-          this.handleMeleeAgainstClones(this.boss.clones, swing);
-          this.triggerPrismChain(this.player.pos.x, this.player.pos.z, swing.isFinisher ? 8.2 : 5.2, 8.8);
+          this.triggerPrismChain(this.player.pos.x, this.player.pos.z, swing.isFinisher ? 8.6 : 5.6, 12);
 
-          const hit = strikeArchitectBoss(this.boss, this.player.pos.x, this.player.pos.z, 14);
+          const hit = strikeCrownBoss(this.boss, this.player.pos.x, this.player.pos.z, 15);
           if (hit.dealt > 0) {
             const extra = Math.round(hit.dealt * (swing.dmgMult - 1));
             const total = hit.dealt + extra;
             if (extra > 0) this.boss.hp = Math.max(0, this.boss.hp - extra);
             registerComboHit(this.combo);
             this.hitstopTimer = hit.weakPoint || swing.isFinisher ? 0.068 : 0.032;
-            this.shakeTrauma = Math.min(1, this.shakeTrauma + (hit.weakPoint ? 0.4 : 0.16));
-            this.vfx.spawnHitBurst(this.boss.x, 2.1, this.boss.z, hit.weakPoint ? "#fde047" : "#38bdf8", {
-              count: hit.weakPoint ? 15 : 8,
-              speed: 6.2,
-              ringScale: hit.weakPoint ? 4.8 : 2.8,
+            this.shakeTrauma = Math.min(1, this.shakeTrauma + (hit.weakPoint ? 0.44 : 0.16));
+            this.vfx.spawnHitBurst(this.boss.x, this.boss.y, this.boss.z, hit.weakPoint ? "#fde047" : "#38bdf8", {
+              count: hit.weakPoint ? 16 : 8,
+              speed: 6.4,
+              ringScale: hit.weakPoint ? 5.0 : 2.8,
             });
             this.spawnPopup(
               this.boss.x,
-              3.4,
+              this.boss.y + 1.8,
               this.boss.z,
               swing.isCounter ? `COUNTER -${total}` : hit.weakPoint ? `CRIT -${total}` : `-${total}`,
               hit.weakPoint || swing.isCounter ? "#fde047" : "#f8fafc",
               hit.weakPoint || swing.isCounter,
             );
-            if (this.boss.hp <= 0) this.celebrateArchitectDefeat();
+            if (this.boss.hp <= 0) this.celebrateCrownDefeat();
           }
         }
 
         gravityPulseRecommended =
           this.chainOrbs.length >= 2 ||
-          (this.pulseShield.cooldownSec <= 0 && (this.boss.shieldActive || this.boss.action === "windup_ring"));
+          (this.pulseShield.cooldownSec <= 0 && (this.boss.shieldActive || this.boss.action === "windup_beam"));
       }
 
       heroMode = this.attackVisualTimer > 0 ? "point" : this.dodgeTimer > 0 ? "shock" : this.player.speedRatio > 0.1 ? "walk" : "stand";
-      this._bossFocus.set(this.boss.x, 2.5, this.boss.z);
+      this._bossFocus.set(this.boss.x, Math.max(2.2, this.boss.y * 0.75), this.boss.z);
       this.updateCombatCam(rawDt, this._bossFocus);
       bdw.update(totalTime, {
         boss: this.boss,
         bossRiseK: 1,
-        anchorReady: this.anchorCooldown <= 0,
+        pylonReady: this.pylonCooldown <= 0,
         tetherBeamAge: this.tetherBeamAge,
         finaleBeamK: 0,
         pacified: false,
       });
     } else if (this.state === "WORLD_REBORN") {
+      // =========================================================================
+      // FINALE — WORLD REBORN (RADIANT SUNLIGHT RESTORATION)
+      // =========================================================================
       const bdw = this.setActiveZone("sanctum") as SanctumWorldBuild;
       hudMode = "cinematic";
-      const k = Math.min(1, Math.max(0, (this.stateT - 0.8) / 4.2));
-      activePreset = blendStylePresets(PRESET_SANCTUM, STYLE_PRESETS.day, k);
-      dialogueSpeaker = "MindDoodlers";
-      dialogueText = "The Rift closes in a pillar of golden light. The entire sky is whole again!";
-      subtitle = "The Shattered Rift is mended — you conquered all 4 levels!";
-      heroMode = this.stateT < 2.2 ? "point" : "stand";
-      heroExpr = "smile";
-      this.camPos.set(Math.sin(this.stateT * 0.5) * 10.5, 4.2 + k * 5.8, 13.8 - k * 2.0);
-      this.camLook.set(0, 2.4 + k * 6.5, 0);
+      activePreset = PRESET_REBORN;
+      const k = Math.min(1, this.stateT / 4.2);
+      dialogueSpeaker = "The Sky Restored";
+      dialogueText = "The World-Eater Crown is shattered — sunlight floods back across the Broken World!";
+      subtitle = "The Broken World is reborn in radiant daylight.";
+      heroMode = "cheer";
+      heroExpr = "happy";
+      this.camPos.set(Math.sin(k * 0.9) * 5.2, 3.0 + k * 0.8, 13.8);
+      this.camLook.set(0, 2.2, -1.5);
       bdw.update(totalTime, {
         boss: this.boss,
         bossRiseK: 1,
-        anchorReady: true,
+        pylonReady: false,
         tetherBeamAge: -1,
-        finaleBeamK: k,
+        finaleBeamK: Math.min(1, this.stateT / 1.4),
         pacified: true,
       });
-      if (this.stateT >= 6.0) this.enterState("LEVEL4_COMPLETE");
-    } else if (this.state === "LEVEL4_COMPLETE") {
+      if (this.stateT >= 5.2) this.enterState("LEVEL4_COMPLETE");
+    } else {
+      // LEVEL4_COMPLETE
       const bdw = this.setActiveZone("sanctum") as SanctumWorldBuild;
       hudMode = "complete";
-      activePreset = STYLE_PRESETS.day;
-      this.camPos.set(11.0 + Math.sin(totalTime * 0.22) * 3.0, 7.6, 8.8 + Math.cos(totalTime * 0.22) * 3.0);
-      this.camLook.set(0, 3.8, 0);
+      activePreset = PRESET_REBORN;
+      heroMode = "cheer";
+      heroExpr = "happy";
+      this.camPos.set(Math.sin(totalTime * 0.25) * 12, 5.2, Math.cos(totalTime * 0.25) * 12);
+      this.camLook.set(0, 2.4, 0);
       bdw.update(totalTime, {
         boss: this.boss,
         bossRiseK: 1,
-        anchorReady: true,
+        pylonReady: false,
         tetherBeamAge: -1,
-        finaleBeamK: 1,
+        finaleBeamK: 0.55,
         pacified: true,
       });
     }
 
-    // Apply camera + subtle impact shake
-    const shakeAmp = this.shakeTrauma * this.shakeTrauma * 0.34;
-    camera.position.set(
-      this.camPos.x + Math.sin(totalTime * 52) * shakeAmp,
-      this.camPos.y + Math.cos(totalTime * 59) * shakeAmp,
-      this.camPos.z,
-    );
-    camera.lookAt(this.camLook);
-
-    // Practical shader light accent
-    if (this.state === "ARCHITECT_BOSS" && this.boss.coreExposed > 0.3) {
-      STYLE_UNIFORMS.uCharAccentPos.value.set(this.boss.x, 2.5, this.boss.z + 1.1);
-      STYLE_UNIFORMS.uCharAccentCol.value.set(this.boss.action === "staggered" ? "#fde047" : "#38bdf8");
-      STYLE_UNIFORMS.uCharAccentIntensity.value = 1.45 * this.boss.coreExposed;
-    } else {
-      STYLE_UNIFORMS.uCharAccentIntensity.value = 0;
-    }
-
+    // Apply hero transform & stride via GameDoodleActor.update
     this.hero.update({
       pos: this.player.pos,
       yaw: this.player.yaw,
@@ -1352,27 +1401,21 @@ export class Level04Controller {
       camPos: camera.position,
       mode: heroMode,
       phase: this.player.walkPhase,
-      expr: heroExpr,
+      expr: this.heroHitFlash > 0 ? "wince" : heroExpr,
       squash: this.player.squash,
-      tilt: 0,
       timeSec: totalTime,
       grounded: this.player.grounded,
-      hitFlash: this.heroHitFlash > 0 ? Math.min(1, this.heroHitFlash * 4.0) : 0,
+      surfaceY: 0,
+      hitFlash: this.heroHitFlash > 0 ? 1 : 0,
     });
-
     if (this.pulseShield.activeSec > 0) {
       this.pulseWaveGroup.visible = true;
-      const fadeEnd = this.pulseShield.activeSec < 0.5 ? 0.55 + Math.sin(totalTime * 32) * 0.35 : 1.0;
-      this.pulseWaveGroup.position.set(this.player.pos.x, this.player.pos.y + 0.95, this.player.pos.z);
-      this.pulseWaveGroup.rotation.y = totalTime * 1.5;
-      this.pulseRingA.rotation.z = totalTime * 3.6;
-      this.pulseRingB.rotation.z = -totalTime * 3.0;
-      this.pulseCoreMat.opacity = 0.22 * fadeEnd;
-      this.pulseRingMat.opacity = 0.86 * fadeEnd;
+      this.pulseWaveGroup.position.set(this.player.pos.x, this.player.pos.y + 1.0, this.player.pos.z);
+      this.pulseRingA.rotation.y = totalTime * 5;
+      this.pulseRingB.rotation.z = -totalTime * 6;
     } else {
       this.pulseWaveGroup.visible = false;
     }
-
     updateSlashArcMesh(
       this.heroSlash,
       this.player.pos.x,
@@ -1381,17 +1424,41 @@ export class Level04Controller {
       this.player.yaw,
       this.attackVisualTimer,
       this.currentSwingStep === 3 ? 0.28 : 0.22,
-      1.08,
+      1.0,
       this.currentSwingStep,
       this.currentSwingColor,
     );
     this.vfx.syncChainOrbs(this.chainOrbs, totalTime);
+    this.orbMeshPool.count = 0;
 
-    const activeClonesCount =
-      this.state === "SMASH_ARENA"
-        ? this.smashClones.filter((c) => c.action !== "defeated").length
-        : this.boss.clones.filter((c) => c.action !== "defeated").length;
+    // Apply camera with micro trauma shake
+    const shake = this.shakeTrauma * this.shakeTrauma * 0.34;
+    camera.position.set(
+      this.camPos.x + (shake > 0.01 ? (Math.sin(totalTime * 47) * shake) : 0),
+      this.camPos.y + (shake > 0.01 ? (Math.cos(totalTime * 53) * shake) : 0),
+      this.camPos.z,
+    );
+    camera.lookAt(this.camLook);
+    STYLE_UNIFORMS.uCharAccentIntensity.value = this.state === "ARCHITECT_BOSS" && this.boss.coreExposed > 0.3 ? 0.85 : 0.0;
 
+    // Project popups into screen space
+    const projectedPopups: CombatPopupDto[] = [];
+    for (let i = 0; i < this.popups.length; i++) {
+      const p = this.popups[i];
+      this._projV.set(p.wx, p.wy + (p.age / p.life) * 0.9, p.wz).project(camera);
+      if (this._projV.z > 1) continue;
+      projectedPopups.push({
+        id: p.id,
+        xPct: Math.max(10, Math.min(90, (this._projV.x * 0.5 + 0.5) * 100)),
+        yPct: Math.max(12, Math.min(82, (-this._projV.y * 0.5 + 0.5) * 100)),
+        text: p.text,
+        color: p.color,
+        ageRatio: p.age / p.life,
+        big: p.big,
+      });
+    }
+
+    const readyOrbs = countReadyChainOrbs(this.chainOrbs, this.player.pos.x, this.player.pos.z, 8.5);
     const l4Hud: Level4HudData = {
       state: this.state,
       hudMode,
@@ -1399,83 +1466,81 @@ export class Level04Controller {
       playerHp: this.playerHp,
       playerMaxHp: this.playerMaxHp,
       gravDir: this.player.gravDir,
-      beaconsActivated: this.activatedBeacons.size,
-      beaconsTotal: RIFT_BEACONS.length,
+      beaconsActivated: this.shatteredGates.size,
+      beaconsTotal: CHASE_GATES.length,
+      chaseProgress: this.state === "RIFT_ISLES" ? getChaseProgress(this.player.pos.z) : undefined,
+      chaseStormGap: this.state === "RIFT_ISLES" ? Math.max(0, this.stormZ - this.player.pos.z) : undefined,
       smashWave: this.smashWave,
-      smashWavesTotal: SMASH_TOTAL_WAVES,
+      smashWavesTotal: ELEVATOR_TOTAL_WAVES,
       smashCrystalsLeft: this.chainOrbs.length,
-      clonesActive: activeClonesCount,
+      clonesActive: this.state === "SMASH_ARENA" ? this.drones.filter((d) => d.action !== "defeated").length : 0,
       bossName,
       bossHp: this.boss.hp,
       bossMaxHp: this.boss.maxHp,
       bossPhase: this.boss.phase,
       bossStaggered: this.boss.action === "staggered" || this.boss.action === "exposed",
       bossShielded: this.boss.shieldActive,
-      gravityPulseCooldown:
-        this.pulseShield.activeSec > 0 ? 1 : Math.min(1, this.pulseShield.cooldownSec / GRAVITY_PULSE_COOLDOWN),
-      gravityPulseCooldownSec: Math.max(0, this.pulseShield.cooldownSec),
+      gravityPulseCooldown: Math.min(1, this.pulseShield.cooldownSec / GRAVITY_PULSE_COOLDOWN),
+      gravityPulseCooldownSec: this.pulseShield.cooldownSec,
       gravityPulseActive: this.pulseShield.activeSec > 0,
-      gravityPulseActiveSec: Math.max(0, this.pulseShield.activeSec),
+      gravityPulseActiveSec: this.pulseShield.activeSec,
       gravityPulseRecommended,
       dodgeCooldown: Math.min(1, this.dodgeCooldown / 0.85),
-      attackCooldown: Math.min(1, this.attackCooldown / 0.4),
+      attackCooldown: Math.min(1, this.attackCooldown / 0.42),
       dialogueSpeaker,
       dialogueText,
       alertPrompt: this.alertPrompt,
       bossRetries: this.bossRetries,
-      canSkipCinematic: hudMode === "cinematic",
+      canSkipCinematic: this.state === "ARCHITECT_INTRO" || this.state === "WORLD_REBORN",
       outOfHearts: this.outOfHearts,
       outReason: this.outReason,
       outLocationLabel: this.outLocationLabel,
       comboStreak: this.combo.streak,
       comboStep: this.combo.step,
       perfectDodgeActive: this.combo.counterWindowSec > 0,
-      readyChainOrbs:
-        this.state === "SMASH_ARENA" || this.state === "ARCHITECT_BOSS"
-          ? countReadyChainOrbs(this.chainOrbs, this.player.pos.x, this.player.pos.z, 12.0)
-          : 0,
+      readyChainOrbs: readyOrbs,
       activeChainCount: this.combo.activeChainCount,
-      popups: this.projectPopups(camera),
+      popups: projectedPopups,
     };
 
     return {
       preset: activePreset,
-      focusDist: camera.position.distanceTo(hudMode === "cinematic" ? this.camLook : this.player.pos),
-      dofScale: hudMode === "cinematic" ? 0.85 : 0.25,
+      focusDist: 10.5,
+      dofScale: this.state === "RIFT_ISLES" ? 0.55 : 0.72,
       hud: {
         activeLevel: 4,
-        phase: this.state === "LEVEL4_COMPLETE" ? "complete" : hudMode === "cinematic" ? "cutscene" : "playing",
+        phase: this.state === "LEVEL4_COMPLETE" ? "complete" : this.state === "ARCHITECT_INTRO" || this.state === "WORLD_REBORN" ? "cutscene" : "playing",
         objective,
         hint,
         nearbyInteractable: nearbyInter,
         gravDir: this.player.gravDir,
-        orbsCollected: this.state === "SMASH_ARENA" ? this.smashWave : this.activatedBeacons.size,
-        orbsTotal: this.state === "SMASH_ARENA" ? SMASH_TOTAL_WAVES : RIFT_BEACONS.length,
+        orbsCollected: this.state === "SMASH_ARENA" ? this.smashWave : this.shatteredGates.size,
+        orbsTotal: this.state === "SMASH_ARENA" ? ELEVATOR_TOTAL_WAVES : CHASE_GATES.length,
         checkpointToast: this.toastText,
         cutsceneSubtitle: subtitle,
         cutsceneProgress:
           this.state === "ARCHITECT_INTRO"
-            ? Math.min(1, this.stateT / 4.4)
+            ? Math.min(1, this.stateT / 4.0)
             : this.state === "WORLD_REBORN"
-              ? Math.min(1, this.stateT / 6.0)
+              ? Math.min(1, this.stateT / 5.2)
               : 0,
         elapsedSec: this.elapsedSec,
         gravityFlips: this.gravityFlips,
         fps: measuredFps,
-        level2: null,
-        level3: null,
         level4: l4Hud,
       },
     };
   }
 
   public dispose(): void {
-    this.hero.dispose();
-    this.vfx.dispose();
     this.zoneMgr.release((w) => {
       this.root.remove(w.root);
       w.dispose();
     });
-    disposeObject3D(this.root);
+    this.vfx.dispose();
+    disposeObject3D(this.orbMeshPool);
+    disposeObject3D(this.hero.group);
+    disposeObject3D(this.pulseWaveGroup);
+    disposeObject3D(this.heroSlash);
   }
 }

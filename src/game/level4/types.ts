@@ -1,63 +1,77 @@
 /**
- * Core Types for Level 4 — The Shattered Rift (`src/game/level4/types.ts`).
+ * Core Types for Level 4 — Collapse of the Sky Citadel (`src/game/level4/types.ts`).
  */
 import type { CombatPopupDto, GravityDir } from "../types";
 
 export type Level4State =
-  | "RIFT_ISLES"
-  | "SMASH_ARENA"
-  | "ARCHITECT_INTRO"
-  | "ARCHITECT_BOSS"
-  | "WORLD_REBORN"
+  | "RIFT_ISLES" // Act 1: The Shattering Sky-Bridge (Storm Chase + Chain Gates)
+  | "SMASH_ARENA" // Act 2: The Rising Prism Elevator (3-Wave Chain-Smash Sub-Game)
+  | "ARCHITECT_INTRO" // Act 3A: World-Eater Crown Awakening Cinematic
+  | "ARCHITECT_BOSS" // Act 3B: The World-Eater Crown (3-Phase Final Boss)
+  | "WORLD_REBORN" // Finale: Sunlit restoration beam
   | "LEVEL4_COMPLETE";
 
 export type Level4CheckpointId = "CP1" | "CP2" | "CP3";
 
 export type Level4HudMode = "explore" | "smash" | "combat" | "cinematic" | "complete";
 
-export type ArchitectAction =
-  | "idle"
-  | "windup_slash"
-  | "slash"
-  | "windup_charge"
-  | "charge"
-  | "summon_prisms"
-  | "windup_ring"
-  | "shockwave_ring"
-  | "staggered"
+export type CrownBossAction =
+  | "glide"
+  | "prism_rain"
+  | "windup_beam"
+  | "laser_sweep"
+  | "windup_skyfall"
+  | "skyfall_slam"
   | "exposed"
+  | "staggered"
   | "defeated";
 
-export interface MirrorCloneState {
+export interface RiftDroneState {
   id: number;
   x: number;
+  y: number;
   z: number;
   yaw: number;
   hp: number;
-  action: "circle" | "windup_lunge" | "lunge" | "staggered" | "defeated";
+  action: "orbit" | "windup_dash" | "dash" | "staggered" | "defeated";
   timer: number;
+  orbitAngle: number;
+  orbitRadius: number;
+  dashDirX: number;
+  dashDirZ: number;
   hitFlash: number;
   didDamage: boolean;
 }
 
-export interface ArchitectBossState {
+export interface CrownBossState {
   x: number;
+  y: number;
   z: number;
   yaw: number;
   hp: number;
   maxHp: number;
   phase: 1 | 2 | 3;
-  action: ArchitectAction;
+  action: CrownBossAction;
   actionTimer: number;
   cycleCount: number;
   shieldActive: boolean;
-  coreExposed: number; // 0..1 visual chest core glow
+  coreExposed: number; // 0..1 visual core flare
   hitFlashTimer: number;
   didDamageThisAction: boolean;
-  shockwaveRadius: number; // -1 when inactive
+  // Rotating ground laser sweep
+  beamActive: boolean;
+  beamTelegraph: boolean;
+  beamAngle: number;
+  beamSpeed: number;
+  beamHitPlayer: boolean;
+  // Skyfall slam shockwave & target ring
+  slamTargetX: number;
+  slamTargetZ: number;
+  slamRingProgress: number; // 0..1 telegraph fill, -1 inactive
+  shockwaveRadius: number; // -1 inactive
   shockwaveHitPlayer: boolean;
-  anchorCooldown: number;
-  clones: MirrorCloneState[];
+  orbitAngle: number;
+  pylonCooldown: number;
 }
 
 export interface Level4SaveData {
@@ -73,8 +87,12 @@ export interface Level4HudData {
   playerHp: number;
   playerMaxHp: number;
   gravDir: GravityDir;
+  /** Repurposed cleanly for Act 1 Crystal Gates shattered */
   beaconsActivated: number;
   beaconsTotal: number;
+  /** Act 1 Storm Chase telemetry (0..1 progress & storm gap in meters) */
+  chaseProgress?: number;
+  chaseStormGap?: number;
   smashWave: number; // 1..3
   smashWavesTotal: number;
   smashCrystalsLeft: number;
