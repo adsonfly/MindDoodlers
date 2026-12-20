@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import type { Level2HudData } from "./level2/types";
 import type { Level3HudData } from "./level3/types";
+import type { Level4HudData } from "./level4/types";
 
 export type GamePhase = "title" | "opening" | "playing" | "cutscene" | "complete";
 
@@ -66,7 +67,7 @@ export interface PlayerState {
   checkpointId: string;
 }
 
-export type ActiveLevel = 1 | 2 | 3;
+export type ActiveLevel = 1 | 2 | 3 | 4;
 
 export interface InputState {
   moveX: number; // -1..1 (right positive)
@@ -88,7 +89,7 @@ export interface HudSnapshot {
   phase: GamePhase;
   objective: string;
   hint: string | null;
-  nearbyInteractable: { id: string; label: string; kind: Interactable["kind"] | "level2_action" | "level3_action" } | null;
+  nearbyInteractable: { id: string; label: string; kind: Interactable["kind"] | "level2_action" | "level3_action" | "level4_action" } | null;
   gravDir: GravityDir;
   orbsCollected: number;
   orbsTotal: number;
@@ -101,6 +102,7 @@ export interface HudSnapshot {
   fps: number;
   level2?: Level2HudData | null;
   level3?: Level3HudData | null;
+  level4?: Level4HudData | null;
 }
 
 export interface CombatPopupDto {

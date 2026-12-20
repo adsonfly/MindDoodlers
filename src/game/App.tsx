@@ -10,6 +10,7 @@ import { AdMobReviveModal } from "./AdMobReviveModal";
 import { GameCanvas } from "./GameCanvas";
 import type { Level2State } from "./level2/types";
 import type { Level3State } from "./level3/types";
+import type { Level4State } from "./level4/types";
 import {
   detectRealMobile,
   loadGraphicsQuality,
@@ -38,6 +39,7 @@ const INITIAL_HUD: HudSnapshot = {
   fps: 60,
   level2: null,
   level3: null,
+  level4: null,
 };
 
 export const App: React.FC = () => {
@@ -51,35 +53,45 @@ export const App: React.FC = () => {
   const initialAutostart = qs.get("autostart") === "1";
   const initialLevel2At = qs.get("level2At") as Level2State | null;
   const initialLevel3At = qs.get("level3At") as Level3State | null;
-  const bootLevel3 = qs.get("level") === "3" || Boolean(initialLevel3At);
-  const bootLevel2 = !bootLevel3 && (qs.get("level") === "2" || Boolean(initialLevel2At));
+  const initialLevel4At = qs.get("level4At") as Level4State | null;
+  const bootLevel4 = qs.get("level") === "4" || Boolean(initialLevel4At);
+  const bootLevel3 = !bootLevel4 && (qs.get("level") === "3" || Boolean(initialLevel3At));
+  const bootLevel2 = !bootLevel4 && !bootLevel3 && (qs.get("level") === "2" || Boolean(initialLevel2At));
   const savedProgress = loadPlayerProgress();
   const explicitLevel1Query = Boolean(initialStoryAt !== null || initialPlayAt || qs.get("level") === "1");
-  const initialActiveLevel: ActiveLevel = bootLevel3
-    ? 3
-    : bootLevel2
-      ? 2
-      : explicitLevel1Query
-        ? 1
-        : savedProgress.currentLevel;
+  const initialActiveLevel: ActiveLevel = bootLevel4
+    ? 4
+    : bootLevel3
+      ? 3
+      : bootLevel2
+        ? 2
+        : explicitLevel1Query
+          ? 1
+          : savedProgress.currentLevel;
 
   const isMobile = detectRealMobile();
 
-  const initialBootPhase: GamePhase = bootLevel3
-    ? initialLevel3At === "LEVEL3_COMPLETE"
+  const initialBootPhase: GamePhase = bootLevel4
+    ? initialLevel4At === "LEVEL4_COMPLETE"
       ? "complete"
-      : initialLevel3At === "GIANT_AWAKENING" || initialLevel3At === "FINALE_RESTORE"
+      : initialLevel4At === "ARCHITECT_INTRO" || initialLevel4At === "WORLD_REBORN"
         ? "cutscene"
         : "playing"
-    : bootLevel2
-      ? initialLevel2At === "LEVEL2_COMPLETE"
+    : bootLevel3
+      ? initialLevel3At === "LEVEL3_COMPLETE"
         ? "complete"
-        : "playing"
-      : initialStoryAt !== null
-        ? "opening"
-        : initialPlayAt || initialAutostart
-          ? "playing"
-          : "title";
+        : initialLevel3At === "GIANT_AWAKENING" || initialLevel3At === "FINALE_RESTORE"
+          ? "cutscene"
+          : "playing"
+      : bootLevel2
+        ? initialLevel2At === "LEVEL2_COMPLETE"
+          ? "complete"
+          : "playing"
+        : initialStoryAt !== null
+          ? "opening"
+          : initialPlayAt || initialAutostart
+            ? "playing"
+            : "title";
 
   const [activeLevel, setActiveLevel] = useState<ActiveLevel>(initialActiveLevel);
   const [savedLevel, setSavedLevel] = useState<ActiveLevel>(savedProgress.currentLevel);
@@ -102,6 +114,8 @@ export const App: React.FC = () => {
   const [level2JumpRequest, setLevel2JumpRequest] = useState<{ state: Level2State; zone?: number; seq: number } | null>(null);
   const [startLevel3Signal, setStartLevel3Signal] = useState(0);
   const [level3JumpRequest, setLevel3JumpRequest] = useState<{ state: Level3State; seq: number } | null>(null);
+  const [startLevel4Signal, setStartLevel4Signal] = useState(0);
+  const [level4JumpRequest, setLevel4JumpRequest] = useState<{ state: Level4State; seq: number } | null>(null);
   const [skipCutsceneSignal, setSkipCutsceneSignal] = useState(0);
   const [respawnSignal, setRespawnSignal] = useState(0);
   const [reviveAdSignal, setReviveAdSignal] = useState(0);
@@ -130,7 +144,7 @@ export const App: React.FC = () => {
 
   // Sync game state to document.body.dataset.state for accessible/testable shell state
   useEffect(() => {
-    const outOfHearts = Boolean(hud.level2?.outOfHearts || hud.level3?.outOfHearts);
+    const outOfHearts = Boolean(hud.level2?.outOfHearts || hud.level3?.outOfHearts || hud.level4?.outOfHearts);
     const bodyState = outOfHearts
       ? "out_of_hearts"
       : paused
@@ -143,7 +157,7 @@ export const App: React.FC = () => {
     document.body.dataset.state = bodyState;
     document.body.dataset.level = String(activeLevel);
     document.body.dataset.quality = graphicsQuality;
-  }, [phase, paused, activeLevel, hud.level2?.outOfHearts, hud.level3?.outOfHearts, graphicsQuality]);
+  }, [phase, paused, activeLevel, hud.level2?.outOfHearts, hud.level3?.outOfHearts, hud.level4?.outOfHearts, graphicsQuality]);
 
   const handlePhaseChange = useCallback((next: GamePhase) => {
     setPhase(next);
@@ -195,6 +209,8 @@ export const App: React.FC = () => {
         level2JumpRequest={level2JumpRequest}
         startLevel3Signal={startLevel3Signal}
         level3JumpRequest={level3JumpRequest}
+        startLevel4Signal={startLevel4Signal}
+        level4JumpRequest={level4JumpRequest}
         skipCutsceneSignal={skipCutsceneSignal}
         respawnSignal={respawnSignal}
         reviveAdSignal={reviveAdSignal}
@@ -248,6 +264,20 @@ export const App: React.FC = () => {
           const updated = setPersistedCurrentLevel(3);
           setSavedLevel(updated.currentLevel);
           setLevel3JumpRequest((prev) => ({ state: st, seq: (prev?.seq ?? 0) + 1 }));
+        }}
+        onStartLevel4={() => {
+          requestLandscape();
+          setPaused(false);
+          const updated = setPersistedCurrentLevel(4, { level3Completed: true });
+          setSavedLevel(updated.currentLevel);
+          setStartLevel4Signal((s) => s + 1);
+        }}
+        onJumpLevel4={(st) => {
+          requestLandscape();
+          setPaused(false);
+          const updated = setPersistedCurrentLevel(4);
+          setSavedLevel(updated.currentLevel);
+          setLevel4JumpRequest((prev) => ({ state: st, seq: (prev?.seq ?? 0) + 1 }));
         }}
         onReplay={() => {
           setPaused(false);
@@ -319,6 +349,31 @@ export const App: React.FC = () => {
             setHud((prev) =>
               prev.level3
                 ? { ...prev, level3: { ...prev.level3, outOfHearts: false, playerHp: 3 } }
+                : prev,
+            );
+            setDeclineAdRestartSignal((s) => s + 1);
+          }}
+        />
+      )}
+      {hud.activeLevel === 4 && hud.level4?.outOfHearts && phase !== "title" && (
+        <AdMobReviveModal
+          levelNumber={4}
+          outReason={hud.level4.outReason}
+          outLocationLabel={hud.level4.outLocationLabel}
+          onClaimRevive={() => {
+            setPaused(false);
+            setHud((prev) =>
+              prev.level4
+                ? { ...prev, level4: { ...prev.level4, outOfHearts: false, playerHp: 3 } }
+                : prev,
+            );
+            setReviveAdSignal((s) => s + 1);
+          }}
+          onDeclineAndRestart={() => {
+            setPaused(false);
+            setHud((prev) =>
+              prev.level4
+                ? { ...prev, level4: { ...prev.level4, outOfHearts: false, playerHp: 3 } }
                 : prev,
             );
             setDeclineAdRestartSignal((s) => s + 1);

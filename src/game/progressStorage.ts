@@ -20,6 +20,7 @@ export interface PlayerProgressData {
   currentLevel: ActiveLevel;
   level1Completed: boolean;
   level2Completed?: boolean;
+  level3Completed?: boolean;
   level2Hearts: number;
   totalAdsClaimed: number;
 }
@@ -47,6 +48,7 @@ function resolveStorage(storage?: StorageLike): StorageLike | undefined {
 }
 
 function normalizeActiveLevel(val: unknown): ActiveLevel {
+  if (val === 4) return 4;
   if (val === 3) return 3;
   if (val === 2) return 2;
   return 1;
@@ -68,6 +70,7 @@ export function loadPlayerProgress(storage?: StorageLike): PlayerProgressData {
       currentLevel: lvl,
       level1Completed: Boolean(parsed.level1Completed),
       level2Completed: Boolean(parsed.level2Completed),
+      level3Completed: Boolean(parsed.level3Completed),
       level2Hearts: hearts,
       totalAdsClaimed: typeof parsed.totalAdsClaimed === "number" ? Math.max(0, parsed.totalAdsClaimed) : 0,
     };
@@ -81,6 +84,7 @@ export function savePlayerProgress(data: PlayerProgressData, storage?: StorageLi
     currentLevel: normalizeActiveLevel(data.currentLevel),
     level1Completed: Boolean(data.level1Completed),
     level2Completed: Boolean(data.level2Completed),
+    level3Completed: Boolean(data.level3Completed),
     level2Hearts: Math.max(0, Math.min(MAX_CHANCE_HEARTS, Math.floor(data.level2Hearts))),
     totalAdsClaimed: Math.max(0, Math.floor(data.totalAdsClaimed)),
   };
@@ -95,7 +99,7 @@ export function savePlayerProgress(data: PlayerProgressData, storage?: StorageLi
 
 export function setPersistedCurrentLevel(
   level: ActiveLevel,
-  opts?: { level1Completed?: boolean; level2Completed?: boolean },
+  opts?: { level1Completed?: boolean; level2Completed?: boolean; level3Completed?: boolean },
   storage?: StorageLike,
 ): PlayerProgressData {
   const prev = loadPlayerProgress(storage);
@@ -107,6 +111,7 @@ export function setPersistedCurrentLevel(
       currentLevel: nextLevel,
       level1Completed: prev.level1Completed || Boolean(opts?.level1Completed),
       level2Completed: Boolean(prev.level2Completed) || Boolean(opts?.level2Completed),
+      level3Completed: Boolean(prev.level3Completed) || Boolean(opts?.level3Completed),
     },
     storage,
   );

@@ -11,7 +11,7 @@
  */
 import type { GraphicsQuality } from "./style_core";
 
-export type ChapterId = "story" | "level1" | "level2" | "level3";
+export type ChapterId = "story" | "level1" | "level2" | "level3" | "level4";
 
 export interface StorageAdapter {
   getItem(key: string): string | null;
