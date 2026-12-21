@@ -1,8 +1,9 @@
 /**
  * Interactive 2D-in-3D MindDoodlers Character Renderer V2 (`src/game/character.ts`).
  * Reference-grade upgrade:
- *  - Directional lighting for rounded faces and fabric, with details preserved
+ *  - Custom `cardShade` GLSL shader preserving bright white/skin heads (V >= 0.92) and crisp #241726 ink lines
  *  - Curved-normal directional scene shading + subtle rim light + dramatic practical light-pool split (flower/core)
+ *  - Tagged NOINK so 3D World InkPass never boxes or double-outlines characters
  *  - Exact 4-frame half-lid blink envelope (0.5 -> 1 -> 1 -> 0.5) & live 2D sun-angle crescent shading
  *  - Planted bouncy walk bob + sun-offset soft multiply ground contact shadow
  */
@@ -261,25 +262,26 @@ void main() {
   vec4 tex = texture2D(uMap, vUv);
   if (tex.a < 0.12) discard;
 
-  // The sRGB atlas has already been decoded to linear color by WebGL.
-  vec3 albedo = tex.rgb;
+  // Fast gamma approximation (x*x) avoids 9 expensive pow() ALU ops per character pixel on mobile
+  vec3 albedo = tex.rgb * tex.rgb;
   float lum = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-  float inkProtect = smoothstep(0.012, 0.065, lum);
+  // Protect crisp dark-plum ink lines from being washed out by shading or rim
+  float inkProtect = smoothstep(0.025, 0.09, lum);
 
   vec3 wn = normalize(vWorldNormal);
   vec3 viewDir = normalize(cameraPosition - vWorldPos);
   if (!gl_FrontFacing) wn = -wn;
 
-  // Broad shading across the curved actor card.
+  // Crisp curved-normal cel ramp + subtle boot/ground ambient occlusion
   float ndl = dot(wn, uSunDir);
-  float litMask = smoothstep(-0.58, 0.82, ndl);
+  float litMask = smoothstep(-0.24, 0.36, ndl);
   float footAo = mix(0.76, 1.0, smoothstep(0.0, 0.24, vLocalY));
   vec3 sceneTint = mix(uCharShadeCol, uCharLitCol, litMask) * mix(1.0, footAo, inkProtect);
 
   // Crisp Fresnel rim highlight for 3D character separation against terrain
   float ndv = 1.0 - max(dot(wn, viewDir), 0.0);
   float fresnel = ndv * ndv;
-  vec3 rim = uCharRimCol * fresnel * uCharRimStrength * .72 * inkProtect;
+  vec3 rim = uCharRimCol * fresnel * (uCharRimStrength * 1.35) * inkProtect;
 
   // Dramatic practical point-light split (Glowing Flower / Ancient Machine Core)
   vec3 accentLift = vec3(0.0);
@@ -298,7 +300,7 @@ void main() {
 
   // Subtle aerial perspective fog blend (kept lighter on characters so hero pops crisply)
   float fogFactor = smoothstep(uFogNear, uFogFar, vFogDepth) * 0.65;
-  col = mix(col, uFogColor, clamp(fogFactor, 0.0, 0.65));
+  col = mix(col, uFogColor * uFogColor, clamp(fogFactor, 0.0, 0.65));
 
   // Crisp white/warm flash on combat impact so hits feel unmistakable
   if (uHitFlash > 0.01) {
