@@ -23,7 +23,7 @@
 .map-pin span, .sound-toggle, .story-btn, .adventure .pause-key {
   display: flex; justify-content: center; gap: 7px; align-items: center;
   background: var(--night); color: var(--cream); border-radius: 50%; border: 2px solid var(--cream);
-  box-shadow: 0 0 0 2px var(--ink), inset 0 2px #ffffff45, 0 4px 0 #19162d, 0 7px 12px #07183070;
+  box-shadow:inset 0 3px 4px #e6f5ff55, inset 0 -4px 6px #06132e66,0 4px 0 #566988,0 7px 13px #07183070;
   text-shadow: 0 2px var(--ink);
 }
 .map-pin span { width: clamp(29px,7.8vh,56px); aspect-ratio: 1; font-size: clamp(15px,4.2vh,30px); }
@@ -53,14 +53,14 @@
 .map-start strong {
   border-radius: 9px 9px 0 0; background: var(--night); border: 2px solid #ffdfa1; border-bottom: 0;
   color: #fff8e1; padding: .19em 1.1em .44em; margin-bottom: -6px; white-space: nowrap;
-  font-size: clamp(14px,3.8vh,34px); text-shadow: 0 2px 1px var(--ink); box-shadow: 0 0 0 2px var(--ink);
+  font-size:clamp(14px,3.8vh,34px); text-shadow:0 2px 1px var(--ink); box-shadow:0 4px 9px #28144373;
 }
 .map-start button {
   width: clamp(168px,51vh,420px); height: clamp(52px,14vh,125px); display:flex; align-items:center;
   justify-content:center; gap: .28em; padding: 0; border-radius: 999px; position: relative;
   color: #291530; font-size: clamp(32px,8.8vh,78px); letter-spacing: -.04em;
   background: radial-gradient(ellipse at 50% -25%, #fffbd0 2%, #ffe654 45%, #ffad0d 75%, #ff8d0d 95%);
-  box-shadow: inset 0 3px 1px #fff9bf, inset 0 -5px 2px #ed7e10, 0 0 0 2px #fff5bc, 0 0 0 5px #3a1b2c, 0 6px 0 3px #9b3907, 0 8px 0 4px #42162b, 0 12px 17px #17082580;
+  box-shadow:inset 0 4px 2px #fff9bf, inset 0 -7px 5px #f48111, 0 0 0 2px #fff5bc,0 6px 0 2px #ae470d,0 11px 16px #17082580;
   border: 2px solid #bd5414; text-shadow: 0 2px #fffbad;
 }
 .map-start button::before {
@@ -80,9 +80,9 @@
 .mission.battle { max-width: 27vw; }
 .mission .plaque, .adventure .enemy-life, .adventure .tip, .adventure .notice {
   display: flex; gap: 7px; align-items: center; font-size: clamp(12px,2.9vh,18px); font-weight: 900;
-  background: linear-gradient(155deg,#214160f5,#101832ef); border-radius: 12px 16px 14px 9px;
+  background:linear-gradient(#365c80f7,#182f50f5 63%,#152843f5); border-radius:18px;
   padding: .42em .87em; line-height: 1.2; border: 1.5px solid #ffe5ab; color:#fff6da;
-  box-shadow: 0 0 0 1.5px #171326, 0 3px 0 #10132b, inset 0 2px #ffffff21, 0 4px 10px #14171a3d;
+  box-shadow:inset 0 2px 2px #ffffff40,inset 0 -3px 5px #0d21547a,0 3px 0 #465775,0 5px 9px #13233866;
   text-shadow: 0 1.5px #0b1021;
 }
 .mission .goal { font-size:clamp(13px,3.35vh,22px); }
@@ -112,7 +112,7 @@
 .adventure .actions button {
   border-radius:50%!important; border:2px solid #fff1cd!important; text-shadow:0 2px #12102688;
   width:var(--diameter)!important; height:var(--diameter)!important; background-image:linear-gradient(160deg,#ffffff44,transparent 54%,#04092b59)!important;
-  box-shadow:0 0 0 2px #251b32, inset 0 2px 1px #fff7, inset 0 -5px 2px #04214766,0 4px 0 1px #211830,0 6px 9px #001b33aa!important;
+  box-shadow:inset 0 4px 4px #fffc, inset 0 -8px 8px #04214773,0 3px 0 #47648a,0 7px 10px #001b3399!important;
   font-size:clamp(10px,calc(var(--diameter)*.17),16px)!important; font-weight:900; color:var(--cream);
   padding: 0!important; display:flex; flex-direction:column; align-items:center; justify-content:center;
   letter-spacing:-.02em; transition:scale .1s;
@@ -124,7 +124,7 @@
 }
 .actions button.interact, .actions button[data-testid=pulse-btn]:enabled { background-color:#00aadc!important; }
 .actions button.interact svg { height:36%; color:var(--cream); filter:drop-shadow(0 2px 1px #194762); }
-.actions button.interact { box-shadow:0 0 0 3px #163353, inset 0 -6px #006890, inset 0 3px #b7ffff, 0 0 18px #61faff!important; }
+.actions button.interact { box-shadow:inset 0 -8px 8px #006e92, inset 0 4px 5px #b7ffff, 0 3px 0 #006890, 0 0 18px #61faff!important; }
 .actions button[data-testid=pulse-btn][data-active=true] { background-color:#98fae9!important; }
 .actions button[data-testid=attack-btn] { font-size:clamp(11px,calc(var(--diameter)*.17),18px)!important; }
 .actions button.interact.long { width:auto!important; height:auto!important; border-radius:18px!important; padding:12px 16px!important; font-size:clamp(12px,2.8vh,17px)!important; max-width:25vw; }
@@ -132,7 +132,7 @@
 .adventure .field-hint { position:absolute; left:50%; transform:translateX(-50%); top: 22%; text-shadow:0 1px #19162d; color:#fff; text-align:center; }
 .adventure .pause-sheet, .adventure .results {
   background:radial-gradient(ellipse at top,#244866 0%,#121c37 62%,#11142e 100%)!important;
-  border:2px solid #ffdb8d!important; box-shadow:0 0 0 3px #141129,0 18px 70px #0a142fad;
+  border:2px solid #ffdb8d!important; box-shadow:inset 0 4px 9px #7298c555,0 16px 52px #0a142fad;
 }
 .adventure .results { border:none!important; overflow-y:auto; justify-content:safe center!important; }
 .adventure .results h2 { color:#ffe499; text-shadow:0 3px #141326; }

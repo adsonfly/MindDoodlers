@@ -304,6 +304,22 @@ export const pbrEmissiveSign = (tex: THREE.Texture, emissiveHex = "#ffdca8", emi
     metalness: 0.20,
   });
 
+type EdgeOptions = { radius?: number; segments?: number; sharp?: boolean };
+
+/** Roll just the visible edges inward. The original dimensions still define
+ * collision surfaces and platforms. Preserve fine trim and low-cost geometry. */
+export function propGeometry(w: number, h: number, d: number, opts: EdgeOptions = {}) {
+  const size = Math.min(w, h, d);
+  if (kitLowPolyGeometry || opts.sharp || opts.radius === 0 || size < .105) {
+    return new THREE.BoxGeometry(w, h, d);
+  }
+  const radius = Math.min(size * .36, opts.radius ?? Math.min(.19, size * .21));
+  if (radius < .015) return new THREE.BoxGeometry(w, h, d);
+  // Spend the extra arc segments only on large, visible bevels.
+  const segments = opts.segments ?? (radius >= .15 ? 2 : 1);
+  return new RoundedBoxGeometry(w, h, d, segments, radius);
+}
+
 export function pbrBox(
   parent: THREE.Object3D,
   w: number,
@@ -313,11 +329,9 @@ export function pbrBox(
   x: number,
   y: number,
   z: number,
-  opts: { rx?: number; ry?: number; rz?: number; cast?: boolean; recv?: boolean; radius?: number; segments?: number; sharp?: boolean } = {},
+  opts: EdgeOptions & { rx?: number; ry?: number; rz?: number; cast?: boolean; recv?: boolean } = {},
 ): THREE.Mesh {
-  const r = opts.sharp || kitLowPolyGeometry ? 0 : (opts.radius ?? Math.min(0.032, Math.min(w, h, d) * 0.16));
-  const useRounded = r >= 0.02 && Math.min(w, h, d) > 0.22;
-  const geo = useRounded ? new RoundedBoxGeometry(w, h, d, opts.segments ?? 1, r) : new THREE.BoxGeometry(w, h, d);
+  const geo = propGeometry(w, h, d, opts);
   const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
   if (opts.rx || opts.ry || opts.rz) m.rotation.set(opts.rx ?? 0, opts.ry ?? 0, opts.rz ?? 0);
@@ -339,7 +353,8 @@ export function pbrCyl(
   opts: { seg?: number; rx?: number; ry?: number; rz?: number; cast?: boolean; recv?: boolean } = {},
 ): THREE.Mesh {
   const baseSeg = opts.seg ?? 16;
-  const seg = kitLowPolyGeometry && baseSeg > 10 ? Math.max(8, Math.round(baseSeg * 0.65)) : baseSeg;
+  const seg = kitLowPolyGeometry ? Math.min(baseSeg, Math.max(8, Math.round(baseSeg * .65)))
+    : Math.max(rt + rb > .8 ? 16 : 10, baseSeg);
   const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat);
   m.position.set(x, y, z);
   if (opts.rx || opts.ry || opts.rz) m.rotation.set(opts.rx ?? 0, opts.ry ?? 0, opts.rz ?? 0);

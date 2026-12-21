@@ -180,7 +180,7 @@ export function detectRealMobile(): boolean {
   return coarse && navigator.maxTouchPoints > 0;
 }
 
-/** Use the balanced profile (HD on phones) unless the player explicitly chose a preset. */
+/** Start on High unless a player already chose a preset. */
 export function loadGraphicsQuality(_isMobile: boolean, storage?: StorageLike): StoredGraphicsQuality {
   try {
     const store = resolveStorage(storage);
@@ -189,7 +189,7 @@ export function loadGraphicsQuality(_isMobile: boolean, storage?: StorageLike): 
   } catch {
     // Ignore storage errors
   }
-  return "medium";
+  return "high";
 }
 
 export function saveGraphicsQuality(quality: StoredGraphicsQuality, storage?: StorageLike): void {

@@ -469,8 +469,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     sun.shadow.camera.right = 22;
     sun.shadow.camera.top = 22;
     sun.shadow.camera.bottom = -22;
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.02;
+    sun.shadow.bias = -0.00035;
+    sun.shadow.normalBias = 0.032;
+    sun.shadow.radius = 2.1;
+    // A cool light from behind separates the player and props from the sky.
+    // Parenting it to the hemisphere light also disables it for the story rig.
+    const backLight = new THREE.DirectionalLight(dayPreset.rimCol, .68);
+    backLight.position.set(-6, 4, -8);
+    hemi.add(backLight);
     scene.add(hemi, sun, sun.target);
 
     const camera = new THREE.PerspectiveCamera(48, container.clientWidth / Math.max(1, container.clientHeight), 0.2, 400);
@@ -738,6 +744,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let activePreset: StylePreset = STYLE_PRESETS.day;
     let lastAppliedPreset: StylePreset | null = STYLE_PRESETS.day;
     let lastMoodBlend = 0;
+    let lastForestPreset = STYLE_PRESETS.day;
     let frozenRendered = false;
 
     const applyPresetToScene = (p: StylePreset) => {
@@ -754,13 +761,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       hemi.color.set(p.hemiSky);
       hemi.groundColor.set(p.hemiGround);
       hemi.intensity = p.hemiIntensity;
+      backLight.color.set(p.rimCol);
+      backLight.intensity = .38 + p.rimStrength * 1.35;
       sun.color.set(p.sunCol);
       sun.intensity = p.sunIntensity;
     };
 
     const applyGameplayMood = (invBlend: number) => {
       const k = Math.max(0, Math.min(1, invBlend));
-      if (lastAppliedPreset === activePreset && Math.abs(k - lastMoodBlend) < 0.004) return;
+      if (lastForestPreset === activePreset && Math.abs(k - lastMoodBlend) < 0.004) return;
       lastMoodBlend = k;
       const p =
         k <= 0.005
@@ -768,6 +777,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           : k >= 0.995
             ? STYLE_PRESETS.inverted
             : blendStylePresets(STYLE_PRESETS.day, STYLE_PRESETS.inverted, k);
+      lastForestPreset = p;
       applyPresetToScene(p);
     };
 
@@ -1923,6 +1933,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           fogNear: fog.near,
           fogFar: fog.far,
         });
+        // The forest's visual path sits on top of the rock collider. Seat
+        // the boots and contact shadow on the finish without moving physics.
+        if (curPhase === "playing" && player.grounded && player.gravDir < 0 && player.pos.y >= -.16 && player.pos.y < .045) {
+          const onPad = Math.hypot(player.pos.x + 1.4, player.pos.z - 3.6) <= 1.12;
+          hero.group.position.y += (onPad ? .135 : .045) - player.pos.y;
+        }
       }
 
       const focusDist =

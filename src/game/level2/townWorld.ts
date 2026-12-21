@@ -13,7 +13,7 @@ import { painted, marketFlags, inlay } from "../chapterArt";
  *  - 5 animated MindDoodlers townspeople reacting to the town & theft
  */
 import * as THREE from "three";
-import { makeCanvasTex, pbrBox, pbrBrass, pbrCyl, pbrStd } from "../../engine/pbr_kit";
+import { propGeometry, makeCanvasTex, pbrBox, pbrBrass, pbrCyl, pbrStd } from "../../engine/pbr_kit";
 import { disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../../engine/style_core";
 import {
   addGlowHalo,
@@ -79,9 +79,8 @@ function makeShopSignTex(title: string, subtitle: string, accent = "#c94c38"): T
   return makeCanvasTex(256, 96, (g, w, h) => {
     g.fillStyle = "#f4e6cc";
     g.fillRect(0, 0, w, h);
-    g.strokeStyle = "#3a2318";
-    g.lineWidth = 8;
-    g.strokeRect(4, 4, w - 8, h - 8);
+    g.fillStyle = "#ca964d";
+    g.fillRect(0, h - 5, w, 5);
     g.fillStyle = accent;
     g.fillRect(10, 10, w - 20, 10);
     g.fillStyle = "#241726";
@@ -102,7 +101,7 @@ function makeClockFaceTex(): THREE.CanvasTexture {
     g.beginPath();
     g.arc(cx, cy, 118, 0, Math.PI * 2);
     g.fill();
-    g.strokeStyle = "#241726";
+    g.strokeStyle = "#b37735";
     g.lineWidth = 10;
     g.stroke();
     g.strokeStyle = "#4d3524";
@@ -537,7 +536,7 @@ export function buildTownWorld(): TownWorldBuild {
   const waCone = new THREE.Mesh(new THREE.ConeGeometry(0.48, 0.72, 4), wellArrowMat);
   waCone.rotation.x = Math.PI;
   waCone.position.y = -0.36;
-  const waStem = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.65, 0.24), wellArrowMat);
+  const waStem = new THREE.Mesh(propGeometry(0.24, 0.65, 0.24), wellArrowMat);
   waStem.position.y = 0.28;
   wellDownArrow.add(waCone, waStem);
   wellDownArrow.visible = false;

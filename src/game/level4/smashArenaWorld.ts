@@ -1,3 +1,4 @@
+import { propGeometry } from "../../engine/pbr_kit";
 import { painted, inlay } from "../chapterArt";
 /**
  * Level 4 Act 2 — The Rising Prism Elevator (`src/game/level4/smashArenaWorld.ts`).
@@ -143,11 +144,11 @@ export function buildSmashArenaWorld(): SmashArenaWorldBuild {
   // North Crown Ascension Gate (opens in blazing gold after Wave 3!)
   const gateGroup = new THREE.Group();
   gateGroup.position.set(0, 0, -ELEVATOR_RADIUS + 0.9);
-  const gL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 6.4, 1.1), brassMat);
+  const gL = new THREE.Mesh(propGeometry(1.1, 6.4, 1.1), brassMat);
   gL.position.set(-2.6, 3.2, 0);
   const gR = gL.clone();
   gR.position.x = 2.6;
-  const gTop = new THREE.Mesh(new THREE.BoxGeometry(6.6, 1.1, 1.2), brassMat);
+  const gTop = new THREE.Mesh(propGeometry(6.6, 1.1, 1.2), brassMat);
   gTop.position.set(0, 6.4, 0);
   const portalMat = new THREE.MeshBasicMaterial({
     color: "#334155",

@@ -17,6 +17,7 @@ import {
   pbrGold,
   pbrStd,
   pbrWetGround,
+  propGeometry,
 } from "../engine/pbr_kit";
 import { addBoulderCluster, addTimberFence } from "../engine/ref_props";
 import { applyStylizedToon, disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../engine/style_core";
@@ -24,7 +25,6 @@ import {
   addContactShadowDisc,
   addDistantFloatingPillars,
   addGlowHalo,
-  addInkHull,
   addIronChest,
   addPuffyCloudCluster,
   addStylizedGrassField,
@@ -78,13 +78,18 @@ export interface Level1SceneRefs {
 
 function makeSignTex(title: string, subtitle: string): THREE.CanvasTexture {
   return makeCanvasTex(512, 256, (g, w, h) => {
-    g.fillStyle = "#d49b5c";
+    const oak = g.createLinearGradient(0, 0, 0, h);
+    oak.addColorStop(0, "#ffd797");
+    oak.addColorStop(.25, "#edb46f");
+    oak.addColorStop(1, "#c48848");
+    g.fillStyle = oak;
     g.fillRect(0, 0, w, h);
-    g.fillStyle = "rgba(255, 240, 210, 0.25)";
-    g.fillRect(0, 0, w, 34);
-    g.strokeStyle = "#3e2214";
-    g.lineWidth = 14;
-    g.strokeRect(8, 8, w - 16, h - 16);
+    g.fillStyle = "#ffdd92";
+    for (const x of [32, w - 32]) {
+      g.beginPath();
+      g.arc(x, h / 2, 8, 0, Math.PI * 2);
+      g.fill();
+    }
     g.fillStyle = "#241726";
     g.font = "900 42px 'Segoe UI', sans-serif";
     g.textAlign = "center";
@@ -210,7 +215,7 @@ function makeGlowingFlower(
 
   for (let i = 0; i < 6; i++) {
     const ang = (i / 6) * Math.PI * 2;
-    const petal = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), petalMat);
+    const petal = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 10), petalMat);
     petal.scale.set(0.75, 0.36, 1.48);
     petal.position.set(Math.sin(ang) * 0.29, 0.04, Math.cos(ang) * 0.29);
     petal.rotation.y = ang;
@@ -237,7 +242,7 @@ function addLanternPost(
   pbrCyl(g, 0.065, 0.09, 1.52, woodMat, 0, 0.76, 0, { seg: 8 });
   pbrBox(g, 0.42, 0.08, 0.09, woodMat, 0.16, 1.44, 0, { radius: 0.02 });
   pbrBox(g, 0.16, 0.05, 0.16, ironMat, 0.32, 1.36, 0, { radius: 0.01 });
-  const bulb = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), bulbMat);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 8), bulbMat);
   bulb.position.set(0.32, 1.24, 0);
   g.add(bulb);
   addGlowHalo(g, 0.32, 1.24, 0, "#fbbf24", 1.35, 0.55);
@@ -290,7 +295,7 @@ function buildGear(radius: number, teeth: number, thickness: number, mat: THREE.
   g.add(hub);
   for (let i = 0; i < teeth; i++) {
     const ang = (i / teeth) * Math.PI * 2;
-    const tooth = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.22, radius * 0.28, thickness * 0.92), mat);
+    const tooth = new THREE.Mesh(propGeometry(radius * 0.22, radius * 0.28, thickness * 0.92), mat);
     tooth.position.set(Math.cos(ang) * (radius + radius * 0.08), Math.sin(ang) * (radius + radius * 0.08), 0);
     tooth.rotation.z = ang;
     g.add(tooth);
@@ -387,9 +392,9 @@ export function buildLevel1(): Level1SceneRefs {
   addLanternPost(root, 1.65, 0, 2.9, plankMat, lanternIronMat, lanternBulbMat);
 
   // Hand-painted wooden signpost at clearing
-  pbrCyl(root, 0.07, 0.095, 1.42, plankMat, 2.3, 0.71, 10.6);
+  pbrCyl(root, 0.07, 0.095, 1.42, plankMat, 2.36, 0.71, 10.43);
   const signMat = pbrStd("#ffffff", { map: makeSignTex("ANCIENT TOWER", "CROSS THE CANYON →"), roughness: 0.74 });
-  pbrBox(root, 1.4, 0.68, 0.09, signMat, 2.3, 1.28, 10.6, { ry: -0.35, radius: 0.02 });
+  pbrBox(root, 1.4, 0.68, 0.18, signMat, 2.3, 1.28, 10.6, { ry: -0.35, radius: 0.06, segments: 2 });
 
   // Cozy timber fences, climbing crate & signature reference iron-banded chest (`short12`/`short13`)
   addTimberFence(root, -6.5, 12.6, -3.2, 13.0, 3, 0.95);
@@ -491,7 +496,8 @@ export function buildLevel1(): Level1SceneRefs {
   flower.group.scale.setScalar(1.23);
   flower.head.rotation.x = .58;
   addGlowHalo(root, -2.6, 1.18, 4.0, "#38bdf8", 2.6, 0.75);
-  addInkHull(flower.group.children[0] as THREE.Mesh, 1.05, pool);
+  // Give the blue flower a local pool of light on the surrounding stone.
+  const flowerLight = addPbrPointLight(root, "#49dfff", 2.4, 3.8, -2.6, 1.08, 4.18);
 
   // Raised beveled stone plinth + glowing cyan halo ring sitting proudly ABOVE the cobble floor (top = 0.045)
   pbrCyl(root, 1.18, 1.32, 0.08, ruinStoneMat, -1.4, 0.08, 3.6, { seg: 20, cast: false });
@@ -547,7 +553,7 @@ export function buildLevel1(): Level1SceneRefs {
   });
   const arrowTip = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.42, 4), arrowMat);
   arrowTip.position.y = 0.24;
-  const arrowStem = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.14), arrowMat);
+  const arrowStem = new THREE.Mesh(propGeometry(0.14, 0.36, 0.14), arrowMat);
   arrowStem.position.y = -0.1;
   gravityUpArrow.add(arrowTip, arrowStem);
   markNoInk(gravityUpArrow);
@@ -601,13 +607,13 @@ export function buildLevel1(): Level1SceneRefs {
   const goldTrim = makePaintedMetalMat("#d59546", .35);
   // Ornate stepped stone pillars flanking the sky arches (solid obstacles!)
   for (const [px, pz] of [[-5.6, 4.4], [4.5, 4.4], [-4.8, -9.2], [4.8, -9.2]] as const) {
-    const pil = pbrBox(root, 1.15, 7.4, 1.15, columnMat, px, 3.6, pz, { radius: .1 });
+    const pil = pbrBox(root, 1.15, 7.4, 1.15, columnMat, px, 3.6, pz, { radius: .22 });
     for (const y of [.66, 5.76]) {
       pbrBox(root, 1.31, .15, 1.31, goldTrim, px, y, pz, {radius:.03});
       pbrBox(root, 1.27, .18, 1.27, grassMat, px, y+.17, pz, {radius:.06});
     }
-    pbrBox(root, 1.5, 0.45, 1.5, ruinStoneMat, px, 0.22, pz, { radius: 0.06 });
-    pbrBox(root, 1.45, 0.42, 1.45, ruinStoneMat, px, 6.95, pz, { radius: 0.06 });
+    pbrBox(root, 1.5, 0.45, 1.5, ruinStoneMat, px, 0.22, pz, { radius: 0.14, segments: 2 });
+    pbrBox(root, 1.45, 0.42, 1.45, ruinStoneMat, px, 6.95, pz, { radius: 0.13, segments: 2 });
     camBlockers.push(pil);
     colliders.push({
       id: `l1_pillar_${px}_${pz}`,
@@ -901,7 +907,9 @@ export function buildLevel1(): Level1SceneRefs {
     riverTex.offset.x = (timeSec * 0.12) % 1;
 
     flower.group.children[4].rotation.y = timeSec * 0.7;
-    flower.mat.emissiveIntensity = 1.35 + Math.sin(timeSec * 2.8) * 0.2;
+    const pulse = Math.sin(timeSec * 2.8);
+    flower.mat.emissiveIntensity = .82 + pulse * .12;
+    flowerLight.intensity = 2.4 + pulse * .45;
 
     // Animate rising holographic rings & upward arrow above Gravity Reversal Pad
     for (let idx = 0; idx < gravityLiftRings.length; idx++) {

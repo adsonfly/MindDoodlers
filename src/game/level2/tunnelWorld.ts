@@ -12,7 +12,7 @@
  *  - Shares primitive geometries, materials, and contact-shadow textures across all obstacles (zero mid-chase allocations).
  */
 import * as THREE from "three";
-import { makeCanvasTex, pbrBox, pbrCyl, pbrStd } from "../../engine/pbr_kit";
+import { propGeometry, makeCanvasTex, pbrBox, pbrCyl, pbrStd } from "../../engine/pbr_kit";
 import { computeActiveObstacleRange } from "../../engine/performanceManager";
 import { applyStylizedToon, disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../../engine/style_core";
 import { makePaintedMetalMat, texAshlarStone, texPaintedPlanks } from "../../engine/stylized_kit";
@@ -455,16 +455,16 @@ export function buildTunnelWorld(): TunnelWorldBuild {
   buildCurvedTunnelShellChunk(zone3Group, 284, 432, 34, tunnelMat);
   buildCurvedTunnelShellChunk(zone4Group, 422, TUNNEL_LENGTH + 18, 36, tunnelMat);
 
-  addInstancedBatch(zone1Group, new THREE.BoxGeometry(0.34, 4.8, 0.36), woodMat, woodPostMats);
-  addInstancedBatch(zone1Group, new THREE.BoxGeometry(7.6, 0.36, 0.42), woodMat, woodBeamMats);
+  addInstancedBatch(zone1Group, propGeometry(0.34, 4.8, 0.36), woodMat, woodPostMats);
+  addInstancedBatch(zone1Group, propGeometry(7.6, 0.36, 0.42), woodMat, woodBeamMats);
   addInstancedBatch(zone1Group, new THREE.OctahedronGeometry(0.22, 0), beaconAmberMat, lampMats, true);
   addInstancedBatch(zone2Group, new THREE.SphereGeometry(0.58, 8, 6), beaconAmberMat, podMats, true);
   addInstancedBatch(zone3Group, new THREE.DodecahedronGeometry(0.55, 0), darkRockMat, crystalBaseMats);
   addInstancedBatch(zone3Group, new THREE.ConeGeometry(0.38, 1.85, 6), crystalCyanMat, crystalCyanMats);
   addInstancedBatch(zone3Group, new THREE.ConeGeometry(0.38, 1.85, 6), crystalVioletMat, crystalVioletMats);
-  addInstancedBatch(zone4Group, new THREE.BoxGeometry(0.42, 5.1, 0.45), ironMat, ironPostMats);
-  addInstancedBatch(zone4Group, new THREE.BoxGeometry(7.6, 0.45, 0.48), ironMat, ironBeamMats);
-  addInstancedBatch(zone4Group, new THREE.BoxGeometry(0.65, 0.2, 0.25), beaconRedMat, redLightMats, true);
+  addInstancedBatch(zone4Group, propGeometry(0.42, 5.1, 0.45), ironMat, ironPostMats);
+  addInstancedBatch(zone4Group, propGeometry(7.6, 0.45, 0.48), ironMat, ironBeamMats);
+  addInstancedBatch(zone4Group, propGeometry(0.65, 0.2, 0.25), beaconRedMat, redLightMats, true);
 
   const zoneBatches = [
     { minD: 0, maxD: 152, group: zone1Group },

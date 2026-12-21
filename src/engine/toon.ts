@@ -9,7 +9,7 @@ const WHITE = "#ffffff";
 const MOUTH = "#4d1a28";
 const TONGUE = "#e86e78";
 type C3 = [number, number, number];
-const SH_SKIN: C3 = [0.87, 0.85, 0.94];
+const SH_SKIN: C3 = [0.71, 0.72, 0.82];
 const SH_CLOTH: C3 = [0.62, 0.64, 0.76];
 const SH_FELT: C3 = [0.60, 0.60, 0.72];
 
@@ -354,7 +354,9 @@ export class Pen {
     for (const [x, y] of pts) { cx += x / n; cy += y / n; }
     const [gx, gy] = this.P(cx + Math.cos(light) * shift * R, cy + Math.sin(light) * shift * R);
     const gr = g.createRadialGradient(gx, gy, 0, gx, gy, r1 * R);
-    gr.addColorStop(0, base); gr.addColorStop(r0 / r1, base); gr.addColorStop(1, shadow);
+    gr.addColorStop(0, mix(base, "#fff8e9", .16));
+    gr.addColorStop(Math.min(.5, .45 * r0 / r1), base);
+    gr.addColorStop(1, shadow);
     this.path(pts, true); g.fillStyle = gr; g.fill();
   }
   gradFill(pts: P2[], base: string, shadow: string, light: number, flat = 0.22) {
@@ -748,7 +750,7 @@ const hatOn = (p: Pen, o: Outfit, hp: P2[], H: Blob, cx: number, hc: number, lig
     }
     const col = o.hat === "cap" ? (o.cap ?? "#4d6b8a") : (o.hair ?? "#5a3b2a");
     p.shadedFill(arc, col, mul(col, SH_FELT), light, H.a, 0.35);
-    p.poly(arc, null, ow);
+    if (o.hat === "cap") p.poly(arc, null, ow * .32, shade(col, .72));
     if (o.hat === "hair") {
       const s = side ? -1 : facing || 1;
       p.stroke([[cx + s * 10 * u, cut - 30 * u], [cx + s * 2 * u, cut - 12 * u]], 1.2 * u);
@@ -1429,7 +1431,6 @@ const drawClothingOverlays = (
     p.band([[tcx - 0.56 * T_a, sy], [tcx + 0.56 * T_a, sy]], o.scarf, 9 * u, 2.0 * u, "round");
     p.poly([[sx - 6 * u, sy + 2 * u], [sx + 7 * u, sy + 2 * u], [sx + 10 * u, sy + 26 * u], [sx - 4 * u, sy + 24 * u]], o.scarf, 2.0 * u);
   }
-  p.inkRing(tp, ow, thick);
   // White animal-tooth pendant worn around neck
   if (o.cavemanHide && !side) {
     const nx = tcx + 2 * u * facing, ny = chin + 0.08 * HH;
@@ -1776,7 +1777,6 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
     const D: Blob = { a: 0.5 * W * 0.98, b: 0.5 * ((sole - 0.35 * HH) - (chin - 0.2 * HH)), nTop: 2.0, nBot: 3.0, egg: 0.35, asym: 0.03 * facing, rot: 0, noise: 0.006, seed: seed + 9 };
     const dp = blobPts(300, sole - 0.35 * HH - D.b, D);
     p.gradFill(dp, o.dress!, mul(o.dress!, SH_CLOTH), light);
-    p.inkRing(dp, ow, thick);
     const Sw: Blob = { a: 0.37 * W, b: 0.3 * HH, nTop: 2.2, nBot: 2.4, egg: 0.1, asym: 0, rot: 0, noise: 0.006, seed: seed + 8 };
     const sp = blobPts(300, chin + 0.12 * HH, Sw);
     drawClothingOverlays(p, o, sp, 300, chin, torsoBot, HH, Sw.a, u, facing, light, thick, ow * 0.9, false);
@@ -1807,7 +1807,6 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
   hatBehind(p, o, H, 300, hc, light, thick, ow, false);
   const hp = blobPts(300, hc, H);
   p.shadedFill(hp, skin, mul(skin, SH_SKIN), light, H.a);
-  p.inkRing(hp, ow, thick);
   hatOn(p, o, hp, H, 300, hc, light, seed, facing, false);
   const brim = !!o.hat && o.hat !== "hair" && o.hat !== "bonnet" && o.hat !== "cap" && o.hat !== "straw_cap";
   faceFront(p, 300, hc, W, expr, facing, look, lid, brim, skin, o.moustache, o.build === "stout", sweat, lookY);
@@ -1983,7 +1982,6 @@ export const bodySide = (p: Pen, o: Outfit, opts: SideOpts) => {
   hatBehind(p, o, H, hx, hc, light, thick, ow, true);
   const hp = blobPts(hx, hc, H);
   p.shadedFill(hp, skin, mul(skin, SH_SKIN), light, H.a);
-  p.inkRing(hp, ow, thick);
   hatOn(p, o, hp, H, hx, hc, light, seed, 1, true);
   const brim = !!o.hat && o.hat !== "hair" && o.hat !== "bonnet" && o.hat !== "cap" && o.hat !== "straw_cap";
   faceSide(p, hx, hc, W, expr, lid, brim, skin, o.moustache, o.build === "stout", sweat, lookY);
@@ -2009,7 +2007,7 @@ export const bodyBack = (p: Pen, o: Outfit, opts: FrontOpts) => {
   const chin = torsoBot - Bd.torso * HH, hc = chin - H.b, hipY = torsoBot - 0.12 * HH;
   const thick = thickAngle(light), ow = 5 * u;
   const legCol = mix(o.pants, INK, 0.48), armCol = mix(o.sleeves ?? o.jacket, INK, 0.32), footCol = o.boots;
-  const legW = 5.8 * u, footW = 7.5 * u;
+  const legW = 7.5 * u, footW = 9 * u;
 
   // 1) Back Legs + Heels (pronounced alternating step lift, knee flare & heel tilt for 3rd-person readability)
   p.rot = null;
@@ -2047,13 +2045,13 @@ export const bodyBack = (p: Pen, o: Outfit, opts: FrontOpts) => {
     const elbowX = sx + side * (14 * u + Math.abs(sw) * 4 * u);
     const handX = sx + side * (9 * u - side * sw * 5 * u);
     const pts: P2[] = [[sx, sy], [elbowX, (sy + armY) * 0.5], [handX, armY]];
-    p.stroke(curve(pts[0], pts[1], pts[2]), 5.2 * u, armCol);
+    p.stroke(curve(pts[0], pts[1], pts[2]), 7 * u, armCol);
     drawHandDot(p, pts[2][0], pts[2][1], u, false);
   }
 
   // Back dress/cape or jacket fill (clean, zero chest buttons/cravat!)
   const backCol = o.royalCape ?? o.dress ?? o.jacket;
-  p.gradFill(tp, backCol, mul(backCol, SH_CLOTH), light);
+  p.shadedFill(tp, backCol, mul(backCol, SH_CLOTH), light, T.b, .32, .8, 1.28);
   p.clip(tp, () => {
     if (o.royalCape) {
       p.poly([[tcx - 1.2 * T.a, chin], [tcx + 1.2 * T.a, chin], [tcx + 1.2 * T.a, chin + 0.30 * HH], [tcx - 1.2 * T.a, chin + 0.30 * HH]], "#faf5ee", 2.0 * u);
@@ -2062,7 +2060,6 @@ export const bodyBack = (p: Pen, o: Outfit, opts: FrontOpts) => {
       p.band([[tcx - 1.3 * T.a, torsoBot - 0.34 * HH], [tcx + 1.3 * T.a, torsoBot - 0.34 * HH]], o.ropeBelt ?? o.belt ?? "#4a2c24", 6.5 * u, 1.6 * u);
     }
   });
-  p.inkRing(tp, ow, thick);
 
   // 3) Full Back of Head (Hair dome / Caveman spikes / Bun / Cap / Tophat — zero eyes/mouth!)
   const Ah = A + headTilt, [cpx, cpy] = rotAbout([300, chin], rad(A), [300, hipY]);
@@ -2078,7 +2075,6 @@ export const bodyBack = (p: Pen, o: Outfit, opts: FrontOpts) => {
         ? (o.hair ?? "#e6e2dc")
         : (o.hair ?? "#663d24");
   p.shadedFill(hp, hCol, mul(hCol, useWhiteBack ? SH_SKIN : SH_FELT), light, H.a, useWhiteBack ? 0.25 : 0.32);
-  p.inkRing(hp, ow, thick);
   if (o.hat === "crown" || useWhiteBack) hatOn(p, o, hp, H, 300, hc, light, seed, 0, false);
   p.rot = null;
 };

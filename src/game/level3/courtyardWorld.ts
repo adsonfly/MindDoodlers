@@ -9,7 +9,7 @@ import { painted, inlay } from "../chapterArt";
  *  - Batched static geometry via `mergeStaticMeshesByMaterial` for smooth 30 FPS mobile play
  */
 import * as THREE from "three";
-import { makeCanvasTex, pbrBox, pbrCyl, pbrStd } from "../../engine/pbr_kit";
+import { propGeometry, makeCanvasTex, pbrBox, pbrCyl, pbrStd } from "../../engine/pbr_kit";
 import { disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../../engine/style_core";
 import {
   addDistantFloatingPillars,
@@ -325,11 +325,11 @@ export function buildCourtyardWorld(): CourtyardWorldBuild {
   // Rotating Giant Clock Hands (dynamic!)
   const clockHandsPivot = new THREE.Group();
   clockHandsPivot.position.set(0, 18.2, 4.5);
-  const hourHand = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.0, 0.14), ironMat);
+  const hourHand = new THREE.Mesh(propGeometry(0.32, 2.0, 0.14), ironMat);
   hourHand.position.y = 0.85;
   const hourPivot = new THREE.Group();
   hourPivot.add(hourHand);
-  const minHand = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.85, 0.14), crimsonMat);
+  const minHand = new THREE.Mesh(propGeometry(0.22, 2.85, 0.14), crimsonMat);
   minHand.position.y = 1.25;
   const minPivot = new THREE.Group();
   minPivot.add(minHand);

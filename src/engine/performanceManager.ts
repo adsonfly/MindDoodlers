@@ -49,7 +49,7 @@ export function saveFpsCap(cap: 30 | 60, storage?: StorageAdapter): void {
 export function getPresetDisplayName(quality: GraphicsQuality): string {
   if (quality === "low") return "Low (Ultra Cool)";
   if (quality === "medium") return "Balanced (Smooth)";
-  return "High (Ink & Bloom)";
+  return "High (Full HD & Bloom)";
 }
 
 /**

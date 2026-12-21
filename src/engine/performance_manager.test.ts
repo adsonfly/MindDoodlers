@@ -140,7 +140,7 @@ test("FPS cap defaults to 60 FPS on both mobile and desktop and persists 30/60 o
 
   assert.equal(getPresetDisplayName("low"), "Low (Ultra Cool)");
   assert.equal(getPresetDisplayName("medium"), "Balanced (Smooth)");
-  assert.equal(getPresetDisplayName("high"), "High (Ink & Bloom)");
+  assert.equal(getPresetDisplayName("high"), "High (Full HD & Bloom)");
 });
 
 test("BoundedAssetCache reuses shared textures, enforces LRU cap, and disposes evicted and cleared assets", () => {

@@ -1,8 +1,7 @@
 /**
  * Core Stylized Rendering Presets, Shared Shader Uniforms & Pure Math (`src/engine/style_core.ts`).
  * Implements the reference visual grammar:
- *  - NOINK tagging so 2D characters, sky, clouds, and FX are excluded from 3D world outlines
- *  - Stylized two-tone lighting & colored shadows (warm day, violet-blue golden/sunset, indigo night)
+ *  - Soft directional shading, surface highlights and colored bounce light
  *  - 4-frame half-lid blink envelope (0.5 -> 1 -> 1 -> 0.5)
  *  - Live 2D screen-space sun angle for character crescent shading & thick-thin ink weighting
  *  - Automatic GPU / Mobile / Software-WebGL quality tier selection
@@ -64,9 +63,7 @@ export interface StylePreset {
   fogFar: number;
   /** 5-stop sky dome gradient (horizon -> zenith) */
   skyStops: [string, string, string, string, string];
-  /** Color grading & ink parameters */
-  inkCol: string;
-  inkStrength: number;
+  /** Color grading parameters */
   gradeShadowLift: [number, number, number];
   gradeGain: [number, number, number];
   gradeSaturation: number;
@@ -80,11 +77,11 @@ export const STYLE_PRESETS: Record<StyleMood, StylePreset> = {
   day: {
     sunAzDeg: 64,
     sunElDeg: 46,
-    sunCol: "#fff6e2",
-    sunIntensity: 2.35,
-    hemiSky: "#cbe6ff",
-    hemiGround: "#8e7d62",
-    hemiIntensity: 0.92,
+    sunCol: "#ffedce",
+    sunIntensity: 2.85,
+    hemiSky: "#dbeeff",
+    hemiGround: "#b69478",
+    hemiIntensity: 1.23,
     litCol: "#fffaf0",
     shadeCol: "#6d7fa8", // saturated cool-lavender sky shadow (~0.52 luminance, never grey)
     rimCol: "#c8e8ff",
@@ -97,12 +94,10 @@ export const STYLE_PRESETS: Record<StyleMood, StylePreset> = {
     fogNear: 26,
     fogFar: 170,
     skyStops: ["#d8ecf7", "#a8d6f6", "#6ab3f0", "#3d8ee8", "#2674dd"],
-    inkCol: "#0e0c14",
-    inkStrength: 0.88,
     gradeShadowLift: [0.014, 0.012, 0.022],
     gradeGain: [1.03, 1.01, 0.99],
-    gradeSaturation: 1.14,
-    gradeContrast: 1.04,
+    gradeSaturation: 1.06,
+    gradeContrast: 1.02,
     gradeVignette: 0.14,
     bloomStrength: 0.42,
     dofBlur: 0.28,
@@ -114,7 +109,7 @@ export const STYLE_PRESETS: Record<StyleMood, StylePreset> = {
     sunIntensity: 2.75,
     hemiSky: "#dfa5bc",
     hemiGround: "#594462",
-    hemiIntensity: 0.72,
+    hemiIntensity: 1.12,
     litCol: "#ffe1b5",
     shadeCol: "#56507d", // reference violet-blue sunset shadow (B > R)
     rimCol: "#ffd28a",
@@ -127,8 +122,6 @@ export const STYLE_PRESETS: Record<StyleMood, StylePreset> = {
     fogNear: 20,
     fogFar: 145,
     skyStops: ["#ffd392", "#f29a74", "#b56384", "#6e4687", "#422e66"],
-    inkCol: "#181024",
-    inkStrength: 0.88,
     gradeShadowLift: [0.022, 0.014, 0.036],
     gradeGain: [1.06, 0.99, 0.96],
     gradeSaturation: 1.18,
@@ -144,7 +137,7 @@ export const STYLE_PRESETS: Record<StyleMood, StylePreset> = {
     sunIntensity: 2.1,
     hemiSky: "#a65c82",
     hemiGround: "#3b284f",
-    hemiIntensity: 0.65,
+    hemiIntensity: 1.06,
     litCol: "#ffc699",
     shadeCol: "#4a3b6b", // dramatic violet cataclysm shadow
     rimCol: "#8fdcff",
@@ -157,8 +150,6 @@ export const STYLE_PRESETS: Record<StyleMood, StylePreset> = {
     fogNear: 14,
     fogFar: 105,
     skyStops: ["#ee8a4e", "#c24e66", "#763063", "#3e1d52", "#221038"],
-    inkCol: "#140b1f",
-    inkStrength: 0.9,
     gradeShadowLift: [0.024, 0.012, 0.038],
     gradeGain: [1.07, 0.97, 0.98],
     gradeSaturation: 1.2,
@@ -174,7 +165,7 @@ export const STYLE_PRESETS: Record<StyleMood, StylePreset> = {
     sunIntensity: 1.65,
     hemiSky: "#4c6fa8",
     hemiGround: "#29224a",
-    hemiIntensity: 0.72,
+    hemiIntensity: 1.24,
     litCol: "#ccefff",
     shadeCol: "#2e2b54", // rich indigo-violet underground shadow (L* >= 20)
     rimCol: "#5ce1ff",
@@ -187,8 +178,6 @@ export const STYLE_PRESETS: Record<StyleMood, StylePreset> = {
     fogNear: 10,
     fogFar: 55,
     skyStops: ["#262a52", "#1e2246", "#181b3b", "#131632", "#0f1229"],
-    inkCol: "#0c0a1a",
-    inkStrength: 0.92,
     gradeShadowLift: [0.016, 0.018, 0.042],
     gradeGain: [0.97, 1.02, 1.07],
     gradeSaturation: 1.16,
@@ -204,7 +193,7 @@ export const STYLE_PRESETS: Record<StyleMood, StylePreset> = {
     sunIntensity: 1.55,
     hemiSky: "#4468a6",
     hemiGround: "#222546",
-    hemiIntensity: 0.68,
+    hemiIntensity: 1.25,
     litCol: "#d6ebff",
     shadeCol: "#2d3560", // midnight indigo-blue shadow
     rimCol: "#67e8f9",
@@ -217,8 +206,6 @@ export const STYLE_PRESETS: Record<StyleMood, StylePreset> = {
     fogNear: 12,
     fogFar: 68,
     skyStops: ["#25406b", "#1a2f59", "#132148", "#0c1638", "#08102a"],
-    inkCol: "#0b0d1e",
-    inkStrength: 0.9,
     gradeShadowLift: [0.014, 0.02, 0.044],
     gradeGain: [0.96, 1.02, 1.08],
     gradeSaturation: 1.18,
@@ -234,7 +221,7 @@ export const STYLE_PRESETS: Record<StyleMood, StylePreset> = {
     sunIntensity: 2.2,
     hemiSky: "#8ed4ff",
     hemiGround: "#4f467a",
-    hemiIntensity: 0.88,
+    hemiIntensity: 1.14,
     litCol: "#f2fbff",
     shadeCol: "#5a5c96", // cool periwinkle-violet inverted shadow
     rimCol: "#67e8f9",
@@ -247,8 +234,6 @@ export const STYLE_PRESETS: Record<StyleMood, StylePreset> = {
     fogNear: 24,
     fogFar: 155,
     skyStops: ["#bce2f5", "#86c0ee", "#5696e2", "#3a6cc9", "#284ba8"],
-    inkCol: "#110e20",
-    inkStrength: 0.88,
     gradeShadowLift: [0.016, 0.016, 0.032],
     gradeGain: [1.0, 1.02, 1.05],
     gradeSaturation: 1.16,
@@ -280,7 +265,7 @@ export const STYLE_UNIFORMS = {
   uWindTime: { value: 0.0 },
 };
 
-/** Tag an Object3D subtree so the 3D World InkPass skips it (characters, sky, clouds, beams, particles). */
+/** Keep independent effects and character meshes in their own batching group. */
 export function markNoInk<T extends THREE.Object3D>(obj: T): T {
   obj.userData.noInk = true;
   obj.traverse((child) => {
@@ -572,8 +557,8 @@ function phonePixelRatio(target: 720 | 1080, dpr: number, width: number, height:
 /**
  * Resolve complete GPU, resolution, shadow, post-processing, and character VRAM budgets
  * from the user's chosen GraphicsQuality ("low" | "medium" | "high") and device profile.
- * The phone default uses a single render pass. Full HD keeps the optional
- * ink and bloom passes. Low remains available for battery saving.
+ * High uses the full lighting and bloom pipeline. Lower tiers retain
+ * single-pass rendering for battery saving and software WebGL.
  */
 export function resolveGraphicsProfile(opts: {
   quality: GraphicsQuality;
@@ -664,7 +649,7 @@ export function resolveGraphicsProfile(opts: {
       actorEnableHeadTilt: false,
       npcUpdateHz: 8,
       npcCullDist: 32,
-      lowPolyGeometry: opts.isMobile,
+      lowPolyGeometry: false,
       textureScale: 1,
     };
   }
@@ -677,7 +662,7 @@ export function resolveGraphicsProfile(opts: {
     shadows: true,
     shadowMapSize: 1024,
     postScale: 1.0,
-    envIntensity: 0.34,
+    envIntensity: 0.54,
     actorCanvasScale: 0.72,
     actorSingleCanvas: false,
     actorMaxCache: 28,
@@ -951,8 +936,6 @@ export function blendStylePresets(a: StylePreset, b: StylePreset, rawK: number):
       lerpHex(a.skyStops[3], b.skyStops[3], k),
       lerpHex(a.skyStops[4], b.skyStops[4], k),
     ],
-    inkCol: lerpHex(a.inkCol, b.inkCol, k),
-    inkStrength: lerpNum(a.inkStrength, b.inkStrength, k),
     gradeShadowLift: lerpV3(a.gradeShadowLift, b.gradeShadowLift, k),
     gradeGain: lerpV3(a.gradeGain, b.gradeGain, k),
     gradeSaturation: lerpNum(a.gradeSaturation, b.gradeSaturation, k),
@@ -981,9 +964,8 @@ export function applyStylePresetToUniforms(p: StylePreset): void {
 }
 
 /**
- * Inject stylized two-tone cel shading + colored shadows + sky rim into a MeshStandardMaterial or MeshLambertMaterial.
- * Preserves shadow maps, point lights, emissive HDR (for selective bloom), and Three.js fog.
- * Matte stylized world surfaces use MeshLambertMaterial to skip expensive GGX & PMREM CubeUV IBL on mobile GPUs.
+ * Add soft sky bounce and a view-dependent edge reflection while keeping
+ * the actual scene lights, shadow visibility and material roughness intact.
  */
 export function applyStylizedToon<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(
   mat: T,
@@ -1002,28 +984,8 @@ export function applyStylizedToon<T extends THREE.MeshStandardMaterial | THREE.M
     shader.uniforms.uStyleRimCol = STYLE_UNIFORMS.uRimCol;
     shader.uniforms.uStyleRimStrength = STYLE_UNIFORMS.uRimStrength;
 
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        "#include <common>",
-        `#include <common>
-        varying vec3 vStyleWorldNormal;
-        varying vec3 vStyleWorldPos;`,
-      )
-      .replace(
-        "#include <worldpos_vertex>",
-        `#include <worldpos_vertex>
-        vStyleWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
-        vStyleWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
-      );
-
-    const metalChunk = metalBand
-      ? `
-        vec3 halfV = normalize(sunDir + viewDirW);
-        float specBand = smoothstep(0.76, 0.86, max(dot(wn, halfV), 0.0));
-        float secBand = smoothstep(0.42, 0.56, max(dot(wn, normalize(vec3(-sunDir.x, 0.7, -sunDir.z))), 0.0)) * 0.28;
-        stylizedLit += diffuseColor.rgb * (specBand * 0.65 + secBand) * uStyleLitCol;`
-      : "";
-
+    // Use the fragment normal after the normal matrix, instancing, and bump
+    // maps. A model-matrix normal distorts lighting on scaled and curved props.
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
@@ -1033,40 +995,28 @@ export function applyStylizedToon<T extends THREE.MeshStandardMaterial | THREE.M
         uniform vec3 uStyleShadeCol;
         uniform vec3 uStyleRimCol;
         uniform float uStyleRimStrength;
-        varying vec3 vStyleWorldNormal;
-        varying vec3 vStyleWorldPos;`,
+        `,
       )
       .replace(
         "#include <opaque_fragment>",
         `
-        vec3 wn = normalize(vStyleWorldNormal);
-        vec3 sunDir = uStyleSunDir;
-        vec3 viewDirW = normalize(cameraPosition - vStyleWorldPos);
-
-        float ndl = dot(wn, sunDir);
-        float celBand = smoothstep(-0.06, 0.20, ndl);
-        float pbrLuma = dot(outgoingLight - totalEmissiveRadiance, vec3(0.299, 0.587, 0.114));
-        float shadowCue = smoothstep(0.05, 0.30, pbrLuma);
-        float sunTerm = clamp(celBand * (0.38 + 0.62 * shadowCue), 0.0, 1.0);
-
-        vec3 albedo = diffuseColor.rgb;
-        vec3 shadeTint = max(uStyleShadeCol * 0.76, vec3(${shadeFloor.toFixed(2)} * 0.32));
-        vec3 stylizedLit = albedo * mix(shadeTint, uStyleLitCol * 1.04, sunTerm);
-        // Subtle sky-hemisphere lift preserves crisp storybook separation even when IBL is disabled on mobile
-        stylizedLit += albedo * uStyleLitCol * (0.09 * (0.5 + 0.5 * wn.y));
-
-        float ndv = 1.0 - max(dot(wn, viewDirW), 0.0);
-        float fresnel = ndv * ndv * ndv;
-        float upMask = smoothstep(-0.2, 0.7, wn.y);
-        stylizedLit += uStyleRimCol * fresnel * (0.35 + 0.65 * upMask) * uStyleRimStrength * ${rimBoost.toFixed(2)};
-        ${metalChunk}
-
-        vec3 pbrNoEmissive = max(outgoingLight - totalEmissiveRadiance, vec3(0.0));
-        vec3 localLift = max(pbrNoEmissive - albedo * 0.95, vec3(0.0)) * 0.42;
-        outgoingLight = mix(pbrNoEmissive, stylizedLit, 0.84) + localLift + totalEmissiveRadiance;
+        vec3 wn = inverseTransformDirection(normal, viewMatrix);
+        vec3 viewDirW = inverseTransformDirection(normalize(vViewPosition), viewMatrix);
+        float sky = clamp(0.5 + 0.5 * wn.y, 0.0, 1.0);
+        float facingSun = clamp(dot(wn, uStyleSunDir) * .5 + .5, 0.0, 1.0);
+        vec3 indirectTint = mix(uStyleShadeCol, uStyleLitCol, facingSun * .38);
+        vec3 bounce = diffuseColor.rgb * indirectTint * (.18 + .20 * sky);
+        vec3 physical = max(outgoingLight - totalEmissiveRadiance, vec3(0.));
+        // Broad colored reflections roll across bevels with the view angle.
+        float grazing = 1. - clamp(dot(wn, viewDirW), 0., 1.);
+        float edgeLight = grazing * grazing * (.20 + .80 * sky);
+        vec3 reflection = uStyleRimCol * uStyleRimStrength * edgeLight * ${rimBoost.toFixed(2)};
+        float floorLight = ${shadeFloor.toFixed(2)};
+        vec3 baseLight = physical * .93 + bounce * (floorLight + .38);
+        outgoingLight = baseLight + reflection * ${metalBand ? "0.76" : "0.38"} + totalEmissiveRadiance;
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `stylized_toon_${mat.type}_${shadeFloor}_${rimBoost}_${metalBand ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `soft_light_${mat.type}_${shadeFloor}_${rimBoost}_${metalBand ? 1 : 0}`;
   return mat;
 }

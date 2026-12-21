@@ -1,3 +1,4 @@
+import { propGeometry } from "../../engine/pbr_kit";
 import { painted } from "../chapterArt";
 /**
  * Level 4 Act 1 — The Shattering Sky-Bridge (`src/game/level4/islesWorld.ts`).
@@ -68,8 +69,8 @@ export function buildIslesWorld(): IslesWorldBuild {
   const slabCount = 13;
   const slabLen = 16;
   const slabs: Array<{ group: THREE.Group; baseZ: number; fallT: number }> = [];
-  const slabGeo = new THREE.BoxGeometry(CHASE_HALF_WIDTH * 2, 1.2, slabLen - 0.35);
-  const railGeo = new THREE.BoxGeometry(0.28, 0.22, slabLen - 0.35);
+  const slabGeo = propGeometry(CHASE_HALF_WIDTH * 2, 1.2, slabLen - 0.35);
+  const railGeo = propGeometry(0.28, 0.22, slabLen - 0.35);
   const stripGeo = new THREE.PlaneGeometry(0.14, slabLen - 1.2);
 
   for (let i = 0; i < slabCount; i++) {
@@ -111,9 +112,9 @@ export function buildIslesWorld(): IslesWorldBuild {
   }
 
   // Towering Gothic Citadel Arches framing the entire Sky-Bridge
-  const archPillGeo = new THREE.BoxGeometry(1.5, 12.5, 1.8);
-  const archTopGeo = new THREE.BoxGeometry(CHASE_HALF_WIDTH * 2 + 4.4, 1.7, 2.1);
-  const archGlowGeo = new THREE.BoxGeometry(CHASE_HALF_WIDTH * 2 + 1.2, 0.24, 0.3);
+  const archPillGeo = propGeometry(1.5, 12.5, 1.8);
+  const archTopGeo = propGeometry(CHASE_HALF_WIDTH * 2 + 4.4, 1.7, 2.1);
+  const archGlowGeo = propGeometry(CHASE_HALF_WIDTH * 2 + 1.2, 0.24, 0.3);
   for (let z = -12; z >= -CHASE_LENGTH; z -= 26) {
     const ag = new THREE.Group();
     ag.position.set(0, 0, z);
@@ -176,7 +177,7 @@ export function buildIslesWorld(): IslesWorldBuild {
   const sweepers: THREE.Mesh[] = [];
   for (const obs of CHASE_OBSTACLES) {
     if (obs.kind === "sweeper") {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(CHASE_HALF_WIDTH * 2 - 0.2, 0.34, 0.42), hazardMat);
+      const bar = new THREE.Mesh(propGeometry(CHASE_HALF_WIDTH * 2 - 0.2, 0.34, 0.42), hazardMat);
       bar.position.set(0, 0.55, obs.z);
       const glowFloor = new THREE.Mesh(
         new THREE.PlaneGeometry(CHASE_HALF_WIDTH * 2 - 0.2, 1.4),
@@ -191,9 +192,9 @@ export function buildIslesWorld(): IslesWorldBuild {
     } else {
       for (const laneIdx of obs.lanes) {
         const lx = CHASE_LANES[laneIdx];
-        const b = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.5, 1.8), blockMat);
+        const b = new THREE.Mesh(propGeometry(2.3, 2.5, 1.8), blockMat);
         b.position.set(lx, 1.25, obs.z);
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.22, 2.0), hazardMat);
+        const cap = new THREE.Mesh(propGeometry(2.5, 0.22, 2.0), hazardMat);
         cap.position.set(lx, 2.56, obs.z);
         markNoInk(cap);
         root.add(b, cap);
@@ -206,11 +207,11 @@ export function buildIslesWorld(): IslesWorldBuild {
     const g = new THREE.Group();
     g.position.set(0, 0, gSpec.z);
 
-    const frameL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 6.2, 0.9), goldMat);
+    const frameL = new THREE.Mesh(propGeometry(0.9, 6.2, 0.9), goldMat);
     frameL.position.set(-CHASE_HALF_WIDTH + 0.3, 3.1, 0);
     const frameR = frameL.clone();
     frameR.position.x = CHASE_HALF_WIDTH - 0.3;
-    const header = new THREE.Mesh(new THREE.BoxGeometry(CHASE_HALF_WIDTH * 2 + 0.4, 0.9, 1.1), goldMat);
+    const header = new THREE.Mesh(propGeometry(CHASE_HALF_WIDTH * 2 + 0.4, 0.9, 1.1), goldMat);
     header.position.set(0, 6.2, 0);
 
     const barrierMat = new THREE.MeshBasicMaterial({
@@ -223,7 +224,7 @@ export function buildIslesWorld(): IslesWorldBuild {
     barrier.position.set(0, 2.9, 0);
 
     // Criss-cross glowing X bars on barrier for unmistakable "SMASH ME!" read
-    const barGeo = new THREE.BoxGeometry(9.2, 0.18, 0.18);
+    const barGeo = propGeometry(9.2, 0.18, 0.18);
     const barA = new THREE.Mesh(barGeo, railMat);
     barA.position.set(0, 2.9, 0.08);
     barA.rotation.z = 0.42;
@@ -248,11 +249,11 @@ export function buildIslesWorld(): IslesWorldBuild {
   // Grand Golden Sanctum Gate at the end of the Sky-Bridge (z = -176)
   const finishGroup = new THREE.Group();
   finishGroup.position.set(0, 0, -CHASE_LENGTH);
-  const fL = new THREE.Mesh(new THREE.BoxGeometry(1.4, 9.5, 1.4), goldMat);
+  const fL = new THREE.Mesh(propGeometry(1.4, 9.5, 1.4), goldMat);
   fL.position.set(-4.2, 4.75, 0);
   const fR = fL.clone();
   fR.position.x = 4.2;
-  const fTop = new THREE.Mesh(new THREE.BoxGeometry(10.2, 1.4, 1.6), goldMat);
+  const fTop = new THREE.Mesh(propGeometry(10.2, 1.4, 1.6), goldMat);
   fTop.position.set(0, 9.5, 0);
   const fPortal = new THREE.Mesh(
     new THREE.PlaneGeometry(7.2, 8.6),

@@ -10,7 +10,7 @@ import { painted, inlay } from "../chapterArt";
  *  - Grand Belfry Pedestal & Sky Restoration Beam for the Level 3 Finale
  */
 import * as THREE from "three";
-import { pbrBox, pbrCyl, pbrStd } from "../../engine/pbr_kit";
+import { propGeometry, pbrBox, pbrCyl, pbrStd } from "../../engine/pbr_kit";
 import { disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../../engine/style_core";
 import {
   addDistantFloatingPillars,
@@ -223,9 +223,9 @@ export function buildBelfryWorld(): BelfryWorldBuild {
   giantTorso.position.set(0, 1.5, 0);
 
   // Armored upper chest & dorsal clockwork spine
-  pbrBox(giantTorso, 4.4, 3.8, 2.9, armorMat, 0, 2.0, 0, { radius: 0.16 });
-  pbrBox(giantTorso, 4.8, 0.45, 3.2, brassMat, 0, 3.85, 0, { radius: 0.06 });
-  pbrBox(giantTorso, 3.6, 0.4, 3.1, brassMat, 0, 0.35, 0, { radius: 0.06 });
+  pbrBox(giantTorso, 4.4, 3.8, 2.9, armorMat, 0, 2.0, 0, { radius: 0.52 });
+  pbrBox(giantTorso, 4.8, 0.45, 3.2, brassMat, 0, 3.85, 0, { radius: 0.155 });
+  pbrBox(giantTorso, 3.6, 0.4, 3.1, brassMat, 0, 0.35, 0, { radius: 0.135 });
 
   // Glowing Sapphire Heart Core recessed inside chest furnace
   const heartCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 1), coreHeartMat);
@@ -235,10 +235,10 @@ export function buildBelfryWorld(): BelfryWorldBuild {
   // Hinged Chest Furnace Doors (swing wide open when staggered / exposed!)
   const chestDoorLPivot = new THREE.Group();
   chestDoorLPivot.position.set(-1.15, 2.05, 1.52);
-  pbrBox(chestDoorLPivot, 1.12, 2.15, 0.24, brassMat, 0.56, 0, 0, { radius: 0.04 });
+  pbrBox(chestDoorLPivot, 1.12, 2.15, 0.24, brassMat, 0.56, 0, 0, { radius: 0.08 });
   const chestDoorRPivot = new THREE.Group();
   chestDoorRPivot.position.set(1.15, 2.05, 1.52);
-  pbrBox(chestDoorRPivot, 1.12, 2.15, 0.24, brassMat, -0.56, 0, 0, { radius: 0.04 });
+  pbrBox(chestDoorRPivot, 1.12, 2.15, 0.24, brassMat, -0.56, 0, 0, { radius: 0.08 });
   giantTorso.add(chestDoorLPivot, chestDoorRPivot);
 
   // Towering Clockwork Head + Glowing Eyes + Spinning Crown Gear Halo
@@ -246,9 +246,9 @@ export function buildBelfryWorld(): BelfryWorldBuild {
   headGroup.position.set(0, 4.85, 0.15);
   pbrCyl(headGroup, 1.25, 1.4, 1.75, armorMat, 0, 0, 0, { seg: 10 });
   pbrCyl(headGroup, 1.38, 1.38, 0.22, brassMat, 0, 0.85, 0, { seg: 10 });
-  const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.18), eyeMat);
+  const eyeL = new THREE.Mesh(propGeometry(0.46, 0.24, 0.18), eyeMat);
   eyeL.position.set(-0.44, 0.15, 1.26);
-  const eyeR = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.18), eyeMat);
+  const eyeR = new THREE.Mesh(propGeometry(0.46, 0.24, 0.18), eyeMat);
   eyeR.position.set(0.44, 0.15, 1.26);
   const crownHalo = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.14, 7, 18), brassMat);
   crownHalo.position.set(0, 0.45, -0.65);
@@ -260,12 +260,12 @@ export function buildBelfryWorld(): BelfryWorldBuild {
     const pivot = new THREE.Group();
     pivot.position.set(side * 2.95, 3.35, 0.1);
     // Heavy shoulder pauldron
-    pbrBox(pivot, 1.45, 1.35, 1.65, brassMat, side * 0.2, 0.1, 0, { radius: 0.1 });
+    pbrBox(pivot, 1.45, 1.35, 1.65, brassMat, side * 0.2, 0.1, 0, { radius: 0.34 });
     // Upper arm beam
-    pbrBox(pivot, 0.88, 2.35, 0.92, ironMat, side * 0.35, -1.45, 0.1, { radius: 0.06 });
+    pbrBox(pivot, 0.88, 2.35, 0.92, ironMat, side * 0.35, -1.45, 0.1, { radius: 0.16 });
     // Massive Pendulum-Hammer Forearm
-    pbrBox(pivot, 1.32, 2.55, 1.35, armorMat, side * 0.42, -3.55, 0.35, { radius: 0.1 });
-    pbrBox(pivot, 1.48, 0.36, 1.48, brassMat, side * 0.42, -4.65, 0.35, { radius: 0.04 });
+    pbrBox(pivot, 1.32, 2.55, 1.35, armorMat, side * 0.42, -3.55, 0.35, { radius: 0.28 });
+    pbrBox(pivot, 1.48, 0.36, 1.48, brassMat, side * 0.42, -4.65, 0.35, { radius: 0.12 });
     // Glowing Weak-Point Wrist Crystal
     const wristCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 0), wristCrystalMat);
     wristCrystal.position.set(side * 0.42, -3.55, 1.15);

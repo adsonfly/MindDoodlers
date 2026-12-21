@@ -13,7 +13,7 @@ import { painted, inlay } from "../chapterArt";
  *    mechanical plates, hinged weak-point core, burrow crack warning ring & falling boulder pool)
  */
 import * as THREE from "three";
-import { pbrBox, pbrBrass, pbrCyl, pbrStd } from "../../engine/pbr_kit";
+import { propGeometry, pbrBox, pbrBrass, pbrCyl, pbrStd } from "../../engine/pbr_kit";
 import { disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../../engine/style_core";
 import { makePaintedMetalMat, texAshlarStone } from "../../engine/stylized_kit";
 import type { BoxCollider } from "../types";
@@ -146,7 +146,7 @@ export function buildBunkerWorld(): BunkerWorldBuild {
     const rz = Math.sin(a) * (arenaRadius + 0.1);
     pbrBox(root, 0.85, 11.8, 0.85, steelMat, rx, 5.9, rz, { ry: -a });
     // Emergency alarm light beacon
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.35, 0.35), alarmMat);
+    const lamp = new THREE.Mesh(propGeometry(0.65, 0.35, 0.35), alarmMat);
     lamp.position.set(Math.cos(a) * (arenaRadius - 0.35), 8.2, Math.sin(a) * (arenaRadius - 0.35));
     lamp.rotation.y = -a + Math.PI / 2;
     root.add(lamp);
@@ -310,7 +310,7 @@ export function buildBunkerWorld(): BunkerWorldBuild {
   const elevDoorL = pbrBox(elevCabin, 1.62, 3.8, 0.16, steelMat, -0.82, 2.0, -1.5);
   const elevDoorR = pbrBox(elevCabin, 1.62, 3.8, 0.16, steelMat, 0.82, 2.0, -1.5);
   const elevLightMat = new THREE.MeshLambertMaterial({ color: "#fbbf24", emissive: "#f59e0b", emissiveIntensity: 0.35 });
-  const elevLamp = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.22, 0.35), elevLightMat);
+  const elevLamp = new THREE.Mesh(propGeometry(1.3, 0.22, 0.35), elevLightMat);
   elevLamp.position.set(0, 3.85, 0);
   elevCabin.add(elevLamp);
   root.add(elevCabin);

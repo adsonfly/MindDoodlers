@@ -231,7 +231,7 @@ export function texTerracottaRoof(
 export function texTimberPlaster(
   plaster = "#f6ebd6",
   beam = "#754728",
-  ink = "#241720",
+  ink = "#81563e",
 ): THREE.CanvasTexture {
   return cachedStylizedTex(`timber|${plaster}|${beam}|${ink}`, () =>
     makeCanvasTex(512, 512, (g, w, h) => {
@@ -252,9 +252,10 @@ export function texTimberPlaster(
       const drawBeam = (x: number, y: number, bw: number, bh: number) => {
         g.fillStyle = beam;
         g.fillRect(x, y, bw, bh);
-        g.strokeStyle = ink;
-        g.lineWidth = 4;
-        g.strokeRect(x, y, bw, bh);
+        g.fillStyle = "rgba(255,216,159,.28)";
+        g.fillRect(x, y, bw, 3);
+        g.fillStyle = "rgba(77,39,22,.28)";
+        g.fillRect(x, y + bh - 4, bw, 4);
       };
       drawBeam(0, 0, w, 30);
       drawBeam(0, h - 102, w, 24);
@@ -429,7 +430,6 @@ export interface StylizedPool {
   chestIron?: THREE.Material;
   chestGold?: THREE.Material;
   contactShadowMat?: THREE.Material;
-  inkHullMat?: THREE.Material;
 }
 
 export function createStylizedPool(): StylizedPool {
@@ -507,29 +507,6 @@ export function addContactShadowDisc(
   markNoInk(disc);
   parent.add(disc);
   return disc;
-}
-
-/** Add a mobile-cheap BackSide inverted-hull plum ink outline around a hero prop mesh. */
-export function addInkHull(srcMesh: THREE.Mesh, thicknessScale = 1.05, pool?: StylizedPool): THREE.Mesh {
-  const mat =
-    pool?.inkHullMat ??
-    (() => {
-      const m = new THREE.MeshBasicMaterial({
-        color: "#241726",
-        side: THREE.BackSide,
-      });
-      if (pool) pool.inkHullMat = m;
-      return m;
-    })();
-  const hull = new THREE.Mesh(srcMesh.geometry.clone(), mat);
-  hull.position.copy(srcMesh.position);
-  hull.rotation.copy(srcMesh.rotation);
-  hull.scale.copy(srcMesh.scale).multiplyScalar(thicknessScale);
-  hull.castShadow = false;
-  hull.receiveShadow = false;
-  markNoInk(hull);
-  srcMesh.parent?.add(hull);
-  return hull;
 }
 
 /** Add a soft additive radial glow billboard for mobile Bloom parity around flowers, orbs, lanterns & relays. */
@@ -894,7 +871,7 @@ export function addStylizedTree(
   pbrCyl(g, 0.08, 0.14, height * 0.34, barkMat, -0.42 * crownScale, height * 0.58, 0.12, { seg: 6, rz: 0.52 });
   pbrCyl(g, 0.08, 0.14, height * 0.34, barkMat, 0.44 * crownScale, height * 0.6, -0.1, { seg: 6, rz: -0.48 });
 
-  // Layered lush stylized canopy lobes (flatter crisp icosahedra that pick up clean 3D ink silhouettes)
+  // Rounded overlapping crowns catch the sun and sky fill independently.
   const lobes: [number, number, number, number, boolean][] = [
     [0, height * 0.86, 0, 1.24, true],
     [-0.84, height * 0.72, 0.32, 0.92, false],
@@ -905,14 +882,13 @@ export function addStylizedTree(
   ];
   for (let i = 0; i < lobes.length; i++) {
     const [lx, ly, lz, lr, isTop] = lobes[i];
-    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(lr * crownScale, 1), isTop ? topLeafMat : botLeafMat);
+    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(lr * crownScale, 2), isTop ? topLeafMat : botLeafMat);
     m.scale.set(1.22, 0.82, 1.15);
     m.position.set(lx * crownScale, ly, lz * crownScale);
     m.rotation.set(0.1 * i, (seed + i) * 0.85, 0.08 * (i % 2 === 0 ? 1 : -1));
     m.castShadow = true;
     m.receiveShadow = true;
     g.add(m);
-    if (i < 3) addInkHull(m, 1.045, pool);
   }
   addContactShadowDisc(g, 0, 0, 0, 1.75 * crownScale, pool);
 
@@ -957,11 +933,8 @@ export function addIronChest(
       return m;
     })();
 
-  const baseBox = pbrBox(g, 0.98, 0.52, 0.62, wood, 0, 0.26, 0, { radius: 0.03 });
-  // Clean beveled trunk lid (solid closed geometry for razor-sharp 3D InkPass silhouette)
-  const lidBox = pbrBox(g, 1.02, 0.24, 0.66, wood, 0, 0.62, 0, { radius: 0.09 });
-  addInkHull(baseBox, 1.05, pool);
-  addInkHull(lidBox, 1.05, pool);
+  pbrBox(g, 0.98, 0.52, 0.62, wood, 0, 0.26, 0, { radius: 0.07 });
+  pbrBox(g, 1.02, 0.24, 0.66, wood, 0, 0.62, 0, { radius: 0.09, segments: 2 });
   addContactShadowDisc(g, 0, 0, 0, 0.85, pool);
 
   // Iron bands + brass lock plate

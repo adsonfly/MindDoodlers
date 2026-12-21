@@ -17,6 +17,7 @@ import {
   selectQualityTier,
 } from "./style_core";
 import { loadGraphicsQuality, saveGraphicsQuality, type StorageLike } from "../game/progressStorage";
+import { propGeometry } from "./pbr_kit";
 import { isTunnelSegmentVisible } from "../game/level2/obstacles";
 
 test("sampleBlinkLid produces exact 4-frame half-lid blink envelope", () => {
@@ -132,7 +133,18 @@ test("mobile HD and Full HD scale the 3D scene to the screen and keep tablet buf
   }
 });
 
-test("phones default to HD and desktop to balanced, with saved choices taking priority", () => {
+test("props have rounded edges without changing platform dimensions or sharp opt-outs", () => {
+  const prop = propGeometry(4, 2, 1);
+  const sharp = propGeometry(4, 2, 1, { sharp: true });
+  prop.computeBoundingBox();
+  const size = prop.boundingBox!.getSize(new THREE.Vector3());
+  assert.ok(size.distanceTo(new THREE.Vector3(4, 2, 1)) < .0001);
+  assert.ok(prop.attributes.position.count > sharp.attributes.position.count);
+  prop.dispose();
+  sharp.dispose();
+});
+
+test("default to high on phones and desktops and keep explicit quality choices", () => {
   const map = new Map<string, string>();
   const store: StorageLike = {
     getItem: (k) => map.get(k) ?? null,
@@ -140,8 +152,10 @@ test("phones default to HD and desktop to balanced, with saved choices taking pr
       map.set(k, v);
     },
   };
+  assert.equal(loadGraphicsQuality(true, store), "high");
+  assert.equal(loadGraphicsQuality(false, store), "high");
+  saveGraphicsQuality("medium", store);
   assert.equal(loadGraphicsQuality(true, store), "medium");
-  assert.equal(loadGraphicsQuality(false, store), "medium");
   saveGraphicsQuality("low", store);
   assert.equal(loadGraphicsQuality(true, store), "low");
   saveGraphicsQuality("high", store);

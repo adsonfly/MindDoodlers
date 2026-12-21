@@ -9,7 +9,7 @@ import { painted, inlay } from "../chapterArt";
  *  - Uses tier-based visibility culling + static geometry batching so mobile GPUs stay ice-cool.
  */
 import * as THREE from "three";
-import { pbrBox, pbrCyl, pbrStd } from "../../engine/pbr_kit";
+import { propGeometry, pbrBox, pbrCyl, pbrStd } from "../../engine/pbr_kit";
 import { disposeObject3D, markNoInk, mergeStaticMeshesByMaterial } from "../../engine/style_core";
 import { makePaintedMetalMat, texAshlarStone, texPaintedPlanks } from "../../engine/stylized_kit";
 import type { BoxCollider } from "../types";
@@ -41,13 +41,13 @@ function buildClockGear(radius: number, teeth: number, thickness: number, mat: T
   const hub = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.34, radius * 0.34, thickness, 10), mat);
   g.add(rim, hub);
   for (let i = 0; i < 4; i++) {
-    const spoke = new THREE.Mesh(new THREE.BoxGeometry(radius * 1.9, thickness * 0.5, thickness * 0.55), mat);
+    const spoke = new THREE.Mesh(propGeometry(radius * 1.9, thickness * 0.5, thickness * 0.55), mat);
     spoke.rotation.y = (i * Math.PI) / 4;
     g.add(spoke);
   }
   for (let i = 0; i < teeth; i++) {
     const a = (i / teeth) * Math.PI * 2;
-    const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.45, thickness * 0.9, 0.52), mat);
+    const tooth = new THREE.Mesh(propGeometry(0.45, thickness * 0.9, 0.52), mat);
     tooth.position.set(Math.cos(a) * (radius + 0.25), 0, Math.sin(a) * (radius + 0.25));
     tooth.rotation.y = -a;
     g.add(tooth);

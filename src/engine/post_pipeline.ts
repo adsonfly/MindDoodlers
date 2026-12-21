@@ -1,12 +1,4 @@
-/**
- * Native Three.js Reference Post-Processing Pipeline (`src/engine/post_pipeline.ts`).
- * Executes the exact reference visual order without extra dependencies:
- *   1. World-only Normal + Depth Pre-Pass (skips NOINK characters, sky, clouds, FX)
- *   2. Main HDR Scene Pass
- *   3. World-Only InkPass (silhouette + crease edge detection, character occlusion check, fog-faded far ink)
- *   4. Selective HDR Bloom (luminance > 1.05 only: emissives glow, white faces never wash out)
- *   5. Optional Thin-Lens Bokeh DOF (high GPU tier) + ACES Filmic ToneMapping + Stylized Color Grade + Vignette
- */
+/** One scene pass with optional HDR bloom, cinematic focus and filmic grading. */
 import * as THREE from "three";
 import { STYLE_UNIFORMS, type QualityTier, type StylePreset } from "./style_core";
 
@@ -25,83 +17,7 @@ void main() {
 }
 `;
 
-// ---- Pass 1: World-only InkPass (Normal creases + Depth silhouettes, NOINK occlusion, fog fade) ----
-const INK_FRAG = `
-precision highp float;
-varying vec2 vUv;
-uniform sampler2D tColor;
-uniform sampler2D tSceneDepth;
-uniform sampler2D tWorldNormal;
-uniform sampler2D tWorldDepth;
-uniform vec2 uTexel;
-uniform float uNear;
-uniform float uFar;
-uniform vec3 uInkColor;
-uniform vec3 uFogColor;
-uniform float uFogNear;
-uniform float uFogFar;
-uniform float uInkStrength;
-uniform float uLineWidth;
-
-float linearDepth(float d) {
-  float z = d * 2.0 - 1.0;
-  return (2.0 * uNear * uFar) / max(0.0001, (uFar + uNear - z * (uFar - uNear)));
-}
-
-void main() {
-  vec4 base = texture2D(tColor, vUv);
-  float rawWorldD = texture2D(tWorldDepth, vUv).r;
-  float rawSceneD = texture2D(tSceneDepth, vUv).r;
-
-  // If this pixel is sky or occluded by a NOINK foreground object (2D character / FX), skip ink!
-  float worldLin = linearDepth(rawWorldD);
-  float sceneLin = linearDepth(rawSceneD);
-  if (rawWorldD >= 0.9995 || sceneLin < worldLin - 0.14) {
-    gl_FragColor = base;
-    return;
-  }
-
-  vec2 off = uTexel * uLineWidth;
-  // 4-corner Roberts cross + cardinal samples for crisp constant-width architectural ink lines
-  float dTL = linearDepth(texture2D(tWorldDepth, vUv + vec2(-off.x,  off.y)).r);
-  float dTR = linearDepth(texture2D(tWorldDepth, vUv + vec2( off.x,  off.y)).r);
-  float dBL = linearDepth(texture2D(tWorldDepth, vUv + vec2(-off.x, -off.y)).r);
-  float dBR = linearDepth(texture2D(tWorldDepth, vUv + vec2( off.x, -off.y)).r);
-
-  // Check if any neighbor is occluded by a foreground NOINK character so we never bleed ink across hero silhouette
-  float sTL = linearDepth(texture2D(tSceneDepth, vUv + vec2(-off.x,  off.y)).r);
-  float sTR = linearDepth(texture2D(tSceneDepth, vUv + vec2( off.x,  off.y)).r);
-  float sBL = linearDepth(texture2D(tSceneDepth, vUv + vec2(-off.x, -off.y)).r);
-  float sBR = linearDepth(texture2D(tSceneDepth, vUv + vec2( off.x, -off.y)).r);
-  float charMask =
-    step(dTL - 0.14, sTL) * step(dTR - 0.14, sTR) *
-    step(dBL - 0.14, sBL) * step(dBR - 0.14, sBR);
-
-  // Depth silhouette edge (normalized by distance so thickness & sensitivity stay uniform)
-  float dDiag1 = abs(dTL - dBR);
-  float dDiag2 = abs(dTR - dBL);
-  float dEdge = max(dDiag1, dDiag2) / max(1.2, worldLin * 0.11);
-  float sil = smoothstep(0.42, 1.05, dEdge);
-
-  // Normal crease edge (thinner ~0.65x weight on interior corners, steps, roof ridges, planks)
-  vec3 nTL = texture2D(tWorldNormal, vUv + vec2(-off.x * 0.72,  off.y * 0.72)).rgb * 2.0 - 1.0;
-  vec3 nTR = texture2D(tWorldNormal, vUv + vec2( off.x * 0.72,  off.y * 0.72)).rgb * 2.0 - 1.0;
-  vec3 nBL = texture2D(tWorldNormal, vUv + vec2(-off.x * 0.72, -off.y * 0.72)).rgb * 2.0 - 1.0;
-  vec3 nBR = texture2D(tWorldNormal, vUv + vec2( off.x * 0.72, -off.y * 0.72)).rgb * 2.0 - 1.0;
-  float nEdge = max(length(nTL - nBR), length(nTR - nBL));
-  float crease = smoothstep(0.46, 1.08, nEdge) * 0.66;
-
-  // Fade far ink smoothly into fog so distant hills & cliffs soften atmospherically
-  float distFade = 1.0 - smoothstep(uFogNear * 0.7, uFogFar * 0.85, worldLin);
-  float inkAmt = clamp(max(sil, crease), 0.0, 1.0) * uInkStrength * charMask * (0.25 + 0.75 * distFade);
-  vec3 farInkCol = mix(uFogColor * 0.55, uInkColor, distFade);
-
-  vec3 outCol = mix(base.rgb, farInkCol, inkAmt);
-  gl_FragColor = vec4(outCol, base.a);
-}
-`;
-
-// ---- Pass 2: Selective HDR Bloom Extract (threshold > 1.05 so white faces NEVER bloom) ----
+// Extract HDR highlights for the soft glow around luminous objects.
 const BLOOM_EXTRACT_FRAG = `
 precision highp float;
 varying vec2 vUv;
@@ -119,7 +35,7 @@ void main() {
 }
 `;
 
-// ---- Pass 3: Separable 9-tap Gaussian Blur for Bloom ----
+// Separable blur on the half-resolution bloom buffers.
 const BLUR_FRAG = `
 precision highp float;
 varying vec2 vUv;
@@ -136,7 +52,7 @@ void main() {
 }
 `;
 
-// ---- Pass 4: Final Composite (Optional Thin-Lens DOF + Bloom + Filmic ToneMap + Stylized Grade) ----
+// Focus, bloom and the final display transform.
 const COMPOSITE_FRAG = `
 precision highp float;
 varying vec2 vUv;
@@ -171,6 +87,15 @@ vec3 acesFilmic(vec3 x) {
 
 void main() {
   vec3 col = texture2D(tColor, vUv).rgb;
+  // Lightly smooth high-contrast silhouette stair-steps, leaving the
+  // interiors of textures alone. Filter in linear space before grading.
+  vec3 across = texture2D(tColor, vUv + vec2(uTexel.x, 0.)).rgb
+              + texture2D(tColor, vUv - vec2(uTexel.x, 0.)).rgb;
+  vec3 along = texture2D(tColor, vUv + vec2(0., uTexel.y)).rgb
+             + texture2D(tColor, vUv - vec2(0., uTexel.y)).rgb;
+  vec3 average = (across + along) * .25;
+  float edge = length(col - average) / (0.28 + length(col));
+  col = mix(col, average, .24 * smoothstep(.20, .65, edge));
 
   // Thin-Lens Bokeh DOF (active on high tier when uDofStrength > 0.01)
   if (uDofStrength > 0.01) {
@@ -232,23 +157,16 @@ export class StylePostPipeline {
   private hasTargets = false;
 
   private sceneRT: THREE.WebGLRenderTarget | null = null;
-  private worldNormalRT: THREE.WebGLRenderTarget | null = null;
-  private inkedRT: THREE.WebGLRenderTarget | null = null;
   private bloomRT1: THREE.WebGLRenderTarget | null = null;
   private bloomRT2: THREE.WebGLRenderTarget | null = null;
 
-  private normalOverrideMat: THREE.MeshNormalMaterial | null = null;
   private quadScene: THREE.Scene | null = null;
   private quadCam: THREE.OrthographicCamera | null = null;
   private quadMesh: THREE.Mesh | null = null;
 
-  private inkMat: THREE.ShaderMaterial | null = null;
   private bloomExtractMat: THREE.ShaderMaterial | null = null;
   private blurMat: THREE.ShaderMaterial | null = null;
   private compositeMat: THREE.ShaderMaterial | null = null;
-
-  private hiddenNoInk: THREE.Object3D[] = [];
-  private tempClearColor = new THREE.Color();
 
   constructor(renderer: THREE.WebGLRenderer, width: number, height: number, tier: QualityTier, postScale = 1.0) {
     this.renderer = renderer;
@@ -311,37 +229,11 @@ export class StylePostPipeline {
       });
 
     this.sceneRT = makeDepthRT(pw, ph, this.rtType);
-    this.worldNormalRT = makeDepthRT(pw, ph, THREE.UnsignedByteType);
-    this.inkedRT = makeColorRT(pw, ph, this.rtType);
 
     const bw = Math.max(2, Math.floor(pw / 2));
     const bh = Math.max(2, Math.floor(ph / 2));
     this.bloomRT1 = makeColorRT(bw, bh, this.rtType);
     this.bloomRT2 = makeColorRT(bw, bh, this.rtType);
-
-    this.normalOverrideMat = new THREE.MeshNormalMaterial({ side: THREE.FrontSide });
-
-    this.inkMat = new THREE.ShaderMaterial({
-      vertexShader: FULLSCREEN_VERT,
-      fragmentShader: INK_FRAG,
-      depthTest: false,
-      depthWrite: false,
-      uniforms: {
-        tColor: { value: this.sceneRT.texture },
-        tSceneDepth: { value: this.sceneRT.depthTexture },
-        tWorldNormal: { value: this.worldNormalRT.texture },
-        tWorldDepth: { value: this.worldNormalRT.depthTexture },
-        uTexel: { value: new THREE.Vector2(1 / pw, 1 / ph) },
-        uNear: { value: 0.2 },
-        uFar: { value: 400 },
-        uInkColor: { value: new THREE.Color("#0e0c14") },
-        uFogColor: { value: new THREE.Color("#cce6f7") },
-        uFogNear: { value: 26 },
-        uFogFar: { value: 170 },
-        uInkStrength: { value: 0.88 },
-        uLineWidth: { value: 1.35 },
-      },
-    });
 
     this.bloomExtractMat = new THREE.ShaderMaterial({
       vertexShader: FULLSCREEN_VERT,
@@ -349,7 +241,7 @@ export class StylePostPipeline {
       depthTest: false,
       depthWrite: false,
       uniforms: {
-        tColor: { value: this.inkedRT.texture },
+        tColor: { value: this.sceneRT.texture },
         uThreshold: { value: this.rtType === THREE.HalfFloatType ? 1.05 : 0.86 },
       },
     });
@@ -371,7 +263,7 @@ export class StylePostPipeline {
       depthTest: false,
       depthWrite: false,
       uniforms: {
-        tColor: { value: this.inkedRT.texture },
+        tColor: { value: this.sceneRT.texture },
         tBloom: { value: this.bloomRT1.texture },
         tDepth: { value: this.sceneRT.depthTexture },
         uTexel: { value: new THREE.Vector2(1 / pw, 1 / ph) },
@@ -398,12 +290,8 @@ export class StylePostPipeline {
 
   private disposeTargets(): void {
     this.sceneRT?.dispose();
-    this.worldNormalRT?.dispose();
-    this.inkedRT?.dispose();
     this.bloomRT1?.dispose();
     this.bloomRT2?.dispose();
-    this.normalOverrideMat?.dispose();
-    this.inkMat?.dispose();
     this.bloomExtractMat?.dispose();
     this.blurMat?.dispose();
     this.compositeMat?.dispose();
@@ -411,12 +299,8 @@ export class StylePostPipeline {
       (this.quadMesh.geometry as THREE.BufferGeometry).dispose();
     }
     this.sceneRT = null;
-    this.worldNormalRT = null;
-    this.inkedRT = null;
     this.bloomRT1 = null;
     this.bloomRT2 = null;
-    this.normalOverrideMat = null;
-    this.inkMat = null;
     this.bloomExtractMat = null;
     this.blurMat = null;
     this.compositeMat = null;
@@ -426,7 +310,7 @@ export class StylePostPipeline {
     this.hasTargets = false;
   }
 
-  /** Switch post-processing tier live (immediately freeing all 5 offscreen GPU targets when entering mobile_fast/software). */
+  /** The battery-saving tiers draw directly and release all three targets. */
   setTier(nextTier: QualityTier, width: number, height: number, postScale = 1.0): void {
     const prevDirect = this.isDirectTier(this.tier);
     const nextDirect = this.isDirectTier(nextTier);
@@ -451,7 +335,7 @@ export class StylePostPipeline {
   resize(width: number, height: number): void {
     this.cssWidth = Math.max(2, Math.floor(width));
     this.cssHeight = Math.max(2, Math.floor(height));
-    if (!this.hasTargets || !this.sceneRT || !this.worldNormalRT || !this.inkedRT || !this.bloomRT1 || !this.bloomRT2) {
+    if (!this.hasTargets || !this.sceneRT || !this.bloomRT1 || !this.bloomRT2) {
       return;
     }
     const { pw, ph } = this.computeTargetDims();
@@ -460,21 +344,17 @@ export class StylePostPipeline {
     this.height = ph;
 
     this.sceneRT.setSize(pw, ph);
-    this.worldNormalRT.setSize(pw, ph);
-    this.inkedRT.setSize(pw, ph);
 
     const bw = Math.max(2, Math.floor(pw / 2));
     const bh = Math.max(2, Math.floor(ph / 2));
     this.bloomRT1.setSize(bw, bh);
     this.bloomRT2.setSize(bw, bh);
 
-    this.inkMat?.uniforms.uTexel.value.set(1 / pw, 1 / ph);
     this.compositeMat?.uniforms.uTexel.value.set(1 / pw, 1 / ph);
   }
 
   render(scene: THREE.Scene, camera: THREE.PerspectiveCamera, params: PostRenderParams): void {
     // ---- FAST SINGLE-PASS DIRECT PATH (Mobile Thermal-Safe & Software WebGL) ----
-    // Zero offscreen render targets, zero 2nd scene draw, zero 14-tap ink pass, zero bloom passes!
     if (this.isDirectTier(this.tier) || !this.hasTargets) {
       STYLE_UNIFORMS.uDirectOutput.value = 1.0;
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -488,15 +368,10 @@ export class StylePostPipeline {
     const { preset, focusDist, dofScale } = params;
     const prevToneMapping = this.renderer.toneMapping;
     const prevAutoClear = this.renderer.autoClear;
-    const prevOverride = scene.overrideMaterial;
-    const prevBg = scene.background;
 
     const sceneRT = this.sceneRT!;
-    const worldNormalRT = this.worldNormalRT!;
-    const inkedRT = this.inkedRT!;
     const bloomRT1 = this.bloomRT1!;
     const bloomRT2 = this.bloomRT2!;
-    const inkMat = this.inkMat!;
     const bloomExtractMat = this.bloomExtractMat!;
     const blurMat = this.blurMat!;
     const compositeMat = this.compositeMat!;
@@ -512,48 +387,7 @@ export class StylePostPipeline {
     this.renderer.setRenderTarget(sceneRT);
     this.renderer.render(scene, camera);
 
-    // 2. Render world-only geometry normals + depth (hide NOINK objects so characters/sky/clouds aren't boxed)
-    this.hiddenNoInk.length = 0;
-    scene.traverse((obj) => {
-      if (obj.visible && obj.userData && obj.userData.noInk === true) {
-        obj.visible = false;
-        this.hiddenNoInk.push(obj);
-      }
-    });
-    scene.background = null;
-    scene.overrideMaterial = this.normalOverrideMat;
-    const prevClearAlpha = this.renderer.getClearAlpha();
-    this.renderer.getClearColor(this.tempClearColor);
-    this.renderer.setClearColor(0x8080ff, 1);
-    this.renderer.setRenderTarget(worldNormalRT);
-    this.renderer.render(scene, camera);
-
-    // Restore scene visibility & state
-    scene.overrideMaterial = prevOverride;
-    scene.background = prevBg;
-    this.renderer.setClearColor(this.tempClearColor, prevClearAlpha);
-    for (let i = 0; i < this.hiddenNoInk.length; i++) {
-      this.hiddenNoInk[i].visible = true;
-    }
-    this.hiddenNoInk.length = 0;
-
-    // 3. World-Only InkPass -> inkedRT
-    const inkU = inkMat.uniforms;
-    inkU.uNear.value = camera.near;
-    inkU.uFar.value = camera.far;
-    (inkU.uInkColor.value as THREE.Color).set(preset.inkCol);
-    (inkU.uFogColor.value as THREE.Color).set(preset.fogCol);
-    inkU.uFogNear.value = preset.fogNear;
-    inkU.uFogFar.value = preset.fogFar;
-    inkU.uInkStrength.value = preset.inkStrength;
-    const dpr = this.renderer.getPixelRatio();
-    inkU.uLineWidth.value = Math.max(1.1, Math.min(2.1, 1.32 * dpr));
-
-    quadMesh.material = inkMat;
-    this.renderer.setRenderTarget(inkedRT);
-    this.renderer.render(quadScene, quadCam);
-
-    // 4. Selective HDR Bloom (extract + separable H/V blur on half-res targets; skipped on medium for extra speed if subtle)
+    // Bloom samples the camera color buffer directly.
     const doBloom = preset.bloomStrength > 0.02 && this.tier === "high";
     if (doBloom) {
       quadMesh.material = bloomExtractMat;
@@ -576,7 +410,7 @@ export class StylePostPipeline {
       this.renderer.render(quadScene, quadCam);
     }
 
-    // 5. Final Composite (Cinematic Bokeh DOF only when dofScale >= 0.7 + Bloom + ACES + Grade) -> Screen
+    // Composite to the display.
     const compU = compositeMat.uniforms;
     compU.uNear.value = camera.near;
     compU.uFar.value = camera.far;

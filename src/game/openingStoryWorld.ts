@@ -16,6 +16,7 @@ import {
   pbrGold,
   pbrStd,
   pbrWetGround,
+  propGeometry,
 } from "../engine/pbr_kit";
 import { SIDE_OUTFITS } from "../engine/pbr_actors";
 import { addBarrel, addBoulderCluster, addTimberFence } from "../engine/ref_props";
@@ -195,7 +196,7 @@ function buildGear(radius: number, teeth: number, thickness: number, mat: THREE.
   g.add(hub);
   for (let i = 0; i < teeth; i++) {
     const ang = (i / teeth) * Math.PI * 2;
-    const tooth = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.22, radius * 0.3, thickness * 0.9), mat);
+    const tooth = new THREE.Mesh(propGeometry(radius * 0.22, radius * 0.3, thickness * 0.9), mat);
     tooth.position.set(Math.cos(ang) * (radius + radius * 0.08), Math.sin(ang) * (radius + radius * 0.08), 0);
     tooth.rotation.z = ang;
     g.add(tooth);
@@ -368,7 +369,7 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
   villageGroup.add(riverBed);
 
   const villageRiver = new THREE.Mesh(
-    new THREE.BoxGeometry(6.8, 0.2, 32),
+    propGeometry(6.8, 0.2, 32),
     new THREE.MeshBasicMaterial({ map: riverTex, transparent: true, opacity: 0.92 }),
   );
   villageRiver.position.set(0, -0.42, 6);
@@ -793,7 +794,7 @@ export function buildOpeningStoryWorld(): OpeningStoryRefs {
     spire.receiveShadow = true;
     ridgeGroup.add(spire);
   }
-  const ridgeCap = new THREE.Mesh(new THREE.BoxGeometry(20, 0.45, 4.8), meadowMat);
+  const ridgeCap = new THREE.Mesh(propGeometry(20, 0.45, 4.8), meadowMat);
   ridgeCap.position.set(0, 3.65, 1.2);
   ridgeCap.receiveShadow = true;
   ridgeGroup.add(ridgeCap);

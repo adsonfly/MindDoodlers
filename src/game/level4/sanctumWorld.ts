@@ -1,3 +1,4 @@
+import { propGeometry } from "../../engine/pbr_kit";
 import { painted, inlay } from "../chapterArt";
 /**
  * Level 4 Act 3 — The World-Eater Crown Sky-Sanctum (`src/game/level4/sanctumWorld.ts`).
@@ -109,7 +110,7 @@ export function buildSanctumWorld(): SanctumWorldBuild {
 
   // Orbiting outer shattered monolith ring + sea of clouds beneath
   const monolithGroup = new THREE.Group();
-  const monoGeo = new THREE.BoxGeometry(2.2, 6.2, 1.8);
+  const monoGeo = propGeometry(2.2, 6.2, 1.8);
   for (let i = 0; i < 12; i++) {
     const ang = (i / 12) * Math.PI * 2;
     const rad = SANCTUM_ARENA_RADIUS + 6.5;
@@ -209,7 +210,7 @@ export function buildSanctumWorld(): SanctumWorldBuild {
 
   // Rotating Sweeping Laser Beam(s) + Red Telegraph Lines
   const beamGroup = new THREE.Group();
-  const beamGeo = new THREE.BoxGeometry(CROWN_BEAM_LENGTH, 0.42, 0.85);
+  const beamGeo = propGeometry(CROWN_BEAM_LENGTH, 0.42, 0.85);
   beamGeo.translate(CROWN_BEAM_LENGTH * 0.5, 0, 0);
   const beamMat = new THREE.MeshBasicMaterial({ color: "#fde047" });
   const beamA = new THREE.Mesh(beamGeo, beamMat);
