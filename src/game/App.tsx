@@ -98,6 +98,7 @@ export const App: React.FC = () => {
   const [phase, setPhase] = useState<GamePhase>(initialBootPhase);
   const [paused, setPaused] = useState(false);
   const [fpsCap, setFpsCap] = useState<30 | 60>(() => loadFpsCap(isMobile));
+  const [renderSize, setRenderSize] = useState("");
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() => {
     const qParam = qs.get("quality");
     if (qParam === "low" || qParam === "medium" || qParam === "high") return qParam;
@@ -202,6 +203,7 @@ export const App: React.FC = () => {
         paused={paused}
         fpsCap={fpsCap}
         graphicsQuality={graphicsQuality}
+        onRenderSize={setRenderSize}
         touchInputRef={touchInputRef}
         resetSignal={resetSignal}
         startOpeningSignal={startOpeningSignal}
@@ -226,6 +228,8 @@ export const App: React.FC = () => {
         paused={paused}
         fpsCap={fpsCap}
         graphicsQuality={graphicsQuality}
+        renderSize={renderSize}
+        isMobile={isMobile}
         touchInputRef={touchInputRef}
         onStartStory={() => {
           requestLandscape();
@@ -293,13 +297,10 @@ export const App: React.FC = () => {
             return next;
           })
         }
-        onCycleGraphicsQuality={() =>
-          setGraphicsQuality((cur) => {
-            const next: GraphicsQuality = cur === "low" ? "medium" : cur === "medium" ? "high" : "low";
-            saveGraphicsQuality(next);
-            return next;
-          })
-        }
+        onSelectGraphicsQuality={(value) => {
+          saveGraphicsQuality(value);
+          setGraphicsQuality(value);
+        }}
         onReturnTitle={() => {
           setPaused(false);
           setPhase("title");

@@ -180,8 +180,8 @@ export function detectRealMobile(): boolean {
   return coarse && navigator.maxTouchPoints > 0;
 }
 
-/** Load preferred graphics quality; defaults phones to "low" (thermal-safe) and desktop/preview to "medium" (smooth direct-pass). */
-export function loadGraphicsQuality(isMobile: boolean, storage?: StorageLike): StoredGraphicsQuality {
+/** Use the balanced profile (HD on phones) unless the player explicitly chose a preset. */
+export function loadGraphicsQuality(_isMobile: boolean, storage?: StorageLike): StoredGraphicsQuality {
   try {
     const store = resolveStorage(storage);
     const raw = store?.getItem(GRAPHICS_QUALITY_KEY);
@@ -189,7 +189,7 @@ export function loadGraphicsQuality(isMobile: boolean, storage?: StorageLike): S
   } catch {
     // Ignore storage errors
   }
-  return isMobile ? "low" : "medium";
+  return "medium";
 }
 
 export function saveGraphicsQuality(quality: StoredGraphicsQuality, storage?: StorageLike): void {

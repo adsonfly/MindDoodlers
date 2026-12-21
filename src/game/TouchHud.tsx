@@ -16,6 +16,8 @@ interface TouchHudProps {
   paused: boolean;
   fpsCap: 30 | 60;
   graphicsQuality: GraphicsQuality;
+  renderSize: string;
+  isMobile: boolean;
   touchInputRef: React.MutableRefObject<InputState>;
   onStartStory: () => void;
   onStartDirect: () => void;
@@ -30,7 +32,7 @@ interface TouchHudProps {
   onRespawn: () => void;
   onTogglePause: () => void;
   onToggleFps: () => void;
-  onCycleGraphicsQuality: () => void;
+  onSelectGraphicsQuality: (quality: GraphicsQuality) => void;
   onReturnTitle: () => void;
 }
 
@@ -117,6 +119,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   paused,
   fpsCap,
   graphicsQuality,
+  renderSize,
+  isMobile,
   touchInputRef,
   onStartStory,
   onStartDirect,
@@ -131,7 +135,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   onRespawn,
   onTogglePause,
   onToggleFps,
-  onCycleGraphicsQuality,
+  onSelectGraphicsQuality,
   onReturnTitle,
 }) => {
   const [muted, setMuted] = useState(sound.isMuted());
@@ -978,6 +982,16 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             <button onClick={onTogglePause} style={{ ...menuBtnStyle, background: "#0284c7", borderColor: "#38bdf8" }}>
               Resume
             </button>
+            <div className="graphics-picker" role="group" aria-label="Graphics">
+              <div>Graphics <output aria-label="Render resolution">{renderSize}</output></div>
+              {(["low", "medium", "high"] as const).map((q, i) => (
+                <button key={q} type="button" aria-pressed={graphicsQuality === q}
+                  onClick={() => onSelectGraphicsQuality(q)}
+                  title={isMobile ? ["Battery saver", "720p target", "1080p target"][i] : getPresetDisplayName(q)}>
+                  {isMobile ? ["Low", "HD", "Full HD"][i] : ["Low", "Balanced", "High"][i]}
+                </button>
+              ))}
+            </div>
             <button
               onClick={() => {
                 onRespawn();
@@ -1146,9 +1160,6 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 </button>
               </>
             )}
-            <button onClick={onCycleGraphicsQuality} style={menuBtnStyle}>
-              Graphics: {getPresetDisplayName(graphicsQuality)}
-            </button>
             <button onClick={onToggleFps} style={menuBtnStyle}>
               Frame Cap: {fpsCap} FPS
             </button>

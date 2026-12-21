@@ -111,7 +111,28 @@ test("resolveGraphicsProfile enforces cool thermal-safe mobile low, direct-pass 
   assert.ok(desktopHigh.actorMaxCache <= 32, "desktop cache stays strictly bounded <= 32");
 });
 
-test("graphics quality storage defaults phones to low and desktop/preview to medium, and persists overrides", () => {
+test("mobile HD and Full HD scale the 3D scene to the screen and keep tablet buffers bounded", () => {
+  const phone = { isMobile: true, isSoftwareGl: false, devicePixelRatio: 3,
+    viewportWidth: 800, viewportHeight: 360 };
+  const hd = resolveGraphicsProfile({ ...phone, quality: "medium" });
+  const full = resolveGraphicsProfile({ ...phone, quality: "high" });
+  assert.equal(hd.pixelRatio * 360, 720);
+  assert.equal(full.pixelRatio * 360, 1080);
+  assert.equal(hd.directRender, true);
+  assert.equal(hd.shadows, false);
+  assert.equal(hd.textureScale, 1);
+  const rotated = resolveGraphicsProfile({ ...phone, quality: "medium", viewportWidth: 360, viewportHeight: 800 });
+  assert.equal(rotated.pixelRatio, hd.pixelRatio);
+  for (const quality of ["medium", "high"] as const) {
+    const native = resolveGraphicsProfile({ ...phone, quality, devicePixelRatio: 1.5 });
+    assert.equal(native.pixelRatio, 1.5);
+    const wide = resolveGraphicsProfile({ ...phone, quality, viewportWidth: 1800, viewportHeight: 640 });
+    assert.ok(wide.pixelRatio ** 2 * 1800 * 640 <= (quality === "medium" ? 1_200_001 : 2_700_001));
+    assert.equal(resolveGraphicsProfile({ ...phone, quality, isSoftwareGl: true }).pixelRatio, 1);
+  }
+});
+
+test("phones default to HD and desktop to balanced, with saved choices taking priority", () => {
   const map = new Map<string, string>();
   const store: StorageLike = {
     getItem: (k) => map.get(k) ?? null,
@@ -119,8 +140,10 @@ test("graphics quality storage defaults phones to low and desktop/preview to med
       map.set(k, v);
     },
   };
-  assert.equal(loadGraphicsQuality(true, store), "low");
+  assert.equal(loadGraphicsQuality(true, store), "medium");
   assert.equal(loadGraphicsQuality(false, store), "medium");
+  saveGraphicsQuality("low", store);
+  assert.equal(loadGraphicsQuality(true, store), "low");
   saveGraphicsQuality("high", store);
   assert.equal(loadGraphicsQuality(true, store), "high");
 });
@@ -256,6 +279,16 @@ test("ThermalResolutionGovernor steps down under sustained lag, clamps at 0.65 f
     }
   }
   assert.ok(recovered !== null && recovered > 0.65, `expected recovery above 0.65, got ${recovered}`);
+});
+
+test("dynamic resolution returns to full sharpness at the actual 30 and 60 FPS caps", () => {
+  for (const targetFps of [30, 60] as const) {
+    const gov = new ThermalResolutionGovernor({ targetFps, minScale: 0.8 });
+    for (let i = 0; i < 200; i++) gov.sampleFrame(65);
+    assert.equal(gov.getScale(), 0.8);
+    for (let i = 0; i < 25 * targetFps; i++) gov.sampleFrame(1000 / targetFps);
+    assert.equal(gov.getScale(), 1);
+  }
 });
 
 test("SpriteAtlasAllocator packs poses into valid WebGL UV rects, hits cache with 0 redraws, and recycles LRU slots", () => {

@@ -140,6 +140,19 @@
 .adventure .results button:first-child, .adventure .pause-sheet > button:first-of-type {
   background:linear-gradient(#ffe17b,#ffa82d)!important; color:#311730!important; border-color:#fff9bd!important;
 }
+.graphics-picker {
+  display:grid; grid-template-columns:repeat(3,1fr); gap:6px; color:var(--cream); margin:4px 0;
+}
+.graphics-picker > div {
+  grid-column:1/-1; display:flex; justify-content:space-between; align-items:center;
+  font-size:14px; font-weight:800;
+}
+.graphics-picker output { font-size:13px; font-variant-numeric:tabular-nums; color:#a8f5ff; }
+.adventure .graphics-picker button { min-height:44px; background:#172d47; font-size:13px; }
+.adventure .graphics-picker button[aria-pressed=true] {
+  background:linear-gradient(#72f2ff,#2ec9ff); color:#09233e; border-color:#c8fcff!important;
+}
+.pause-sheet > * { flex-shrink:0; }
 @media(max-height:410px) {
   .adventure .stick { scale:.85; transform-origin:left bottom; }
   .adventure .actions { right:max(16px,env(safe-area-inset-right))!important; bottom:max(16px,env(safe-area-inset-bottom))!important; }

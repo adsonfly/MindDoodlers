@@ -481,10 +481,9 @@ export class SpriteAtlasAllocator {
 }
 
 /**
- * Adaptive thermal resolution governor: watches sustained frame time during active play.
- * If mobile thermal throttling pushes frame times above budget for >2.6s, gently steps down
- * render pixelRatio scale (1.0 -> 0.94 -> 0.88 -> 0.82) to cut GPU fragment load up to 33%
- * while keeping visuals razor-crisp (never blurring down to half resolution).
+ * Adapt the internal resolution during active play. The frame pacer caps
+ * healthy devices at the target, so sustained on-budget frames must count
+ * toward recovery too. A longer recovery window limits oscillation.
  */
 export class ThermalResolutionGovernor {
   private targetFps: 30 | 60;
@@ -541,7 +540,7 @@ export class ThermalResolutionGovernor {
           return this.scale;
         }
       }
-    } else if (this.emaMs < targetMs * 0.78 && this.scale < this.maxScale) {
+    } else if (this.emaMs <= targetMs * 1.05 && this.scale < this.maxScale) {
       this.underBudgetSec += dtSec;
       this.overBudgetSec = 0;
       if (this.underBudgetSec >= 6.0) {
@@ -561,19 +560,32 @@ export class ThermalResolutionGovernor {
   }
 }
 
+// Use actual screen dimensions. A fixed DPR cap undersamples dense Android
+// displays and can also waste fill rate on tablets and ultra-wide windows.
+function phonePixelRatio(target: 720 | 1080, dpr: number, width: number, height: number) {
+  const shortSide = Math.max(1, Math.min(width, height));
+  const pixelBudget = target === 720 ? 1_200_000 : 2_700_000;
+  return Math.min(dpr, Math.max(1, target / shortSide),
+    Math.sqrt(pixelBudget / Math.max(1, width * height)));
+}
+
 /**
  * Resolve complete GPU, resolution, shadow, post-processing, and character VRAM budgets
  * from the user's chosen GraphicsQuality ("low" | "medium" | "high") and device profile.
- * Phones default to "low" (Cool Mobile Fast single-pass render, zero MSAA fillrate tax,
- * pre-warmed compact pose pool, per-zone instanced tunnel, and underground sky culling).
+ * The phone default uses a single render pass. Full HD keeps the optional
+ * ink and bloom passes. Low remains available for battery saving.
  */
 export function resolveGraphicsProfile(opts: {
   quality: GraphicsQuality;
   isMobile: boolean;
   isSoftwareGl: boolean;
   devicePixelRatio?: number;
+  viewportWidth?: number;
+  viewportHeight?: number;
 }): GraphicsProfile {
   const dpr = Math.max(1, opts.devicePixelRatio ?? 1);
+  const width = opts.viewportWidth ?? 800;
+  const height = opts.viewportHeight ?? 360;
 
   if (opts.isSoftwareGl) {
     return {
@@ -631,21 +643,21 @@ export function resolveGraphicsProfile(opts: {
   }
 
   if (opts.quality === "medium") {
-    // Balanced / Smooth Default for Desktop & Preview: direct single-pass render + 512 desktop shadows
+    // HD on phones, with no extra scene or shadow pass.
     return {
       quality: "medium",
       tier: "mobile_fast",
       directRender: true,
-      pixelRatio: Math.min(dpr, opts.isMobile ? 0.95 : 1.25),
+      pixelRatio: opts.isMobile ? phonePixelRatio(720, dpr, width, height) : Math.min(dpr, 1.25),
       shadows: !opts.isMobile,
       shadowMapSize: 512,
       postScale: 1,
       envIntensity: 0.28,
-      actorCanvasScale: 0.56,
+      actorCanvasScale: opts.isMobile ? 0.64 : 0.56,
       actorSingleCanvas: false,
       actorMaxCache: 22,
       actorMipmaps: false,
-      actorAnisotropy: opts.isMobile ? 1 : 2,
+      actorAnisotropy: 2,
       actorPhaseSteps: 10,
       actorBreatheSteps: 1,
       actorLightBuckets: 1,
@@ -653,7 +665,7 @@ export function resolveGraphicsProfile(opts: {
       npcUpdateHz: 8,
       npcCullDist: 32,
       lowPolyGeometry: opts.isMobile,
-      textureScale: opts.isMobile ? 0.65 : 1,
+      textureScale: 1,
     };
   }
 
@@ -661,7 +673,7 @@ export function resolveGraphicsProfile(opts: {
     quality: "high",
     tier: "high",
     directRender: false,
-    pixelRatio: Math.min(dpr, opts.isMobile ? 1.1 : 1.35),
+    pixelRatio: opts.isMobile ? phonePixelRatio(1080, dpr, width, height) : Math.min(dpr, 1.35),
     shadows: true,
     shadowMapSize: 1024,
     postScale: 1.0,
@@ -670,7 +682,7 @@ export function resolveGraphicsProfile(opts: {
     actorSingleCanvas: false,
     actorMaxCache: 28,
     actorMipmaps: false,
-    actorAnisotropy: 2,
+    actorAnisotropy: opts.isMobile ? 4 : 2,
     actorPhaseSteps: 16,
     actorBreatheSteps: 2,
     actorLightBuckets: 6,

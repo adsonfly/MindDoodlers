@@ -44,6 +44,7 @@ interface GameCanvasProps {
   paused: boolean;
   fpsCap: 30 | 60;
   graphicsQuality: GraphicsQuality;
+  onRenderSize: (size: string) => void;
   touchInputRef: React.MutableRefObject<InputState>;
   resetSignal: number;
   startOpeningSignal: number;
@@ -214,6 +215,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   paused,
   fpsCap,
   graphicsQuality,
+  onRenderSize,
   touchInputRef,
   resetSignal,
   startOpeningSignal,
@@ -342,16 +344,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       gl.getExtension("WEBGL_lose_context")?.loseContext();
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
-    const initialProfile = resolveGraphicsProfile({
-      quality: graphicsQualityRef.current,
-      isMobile,
-      isSoftwareGl,
+    const profileFor = (quality: GraphicsQuality) => resolveGraphicsProfile({
+      quality, isMobile, isSoftwareGl,
       devicePixelRatio: window.devicePixelRatio || 1,
+      viewportWidth: container.clientWidth,
+      viewportHeight: container.clientHeight,
     });
+    const initialProfile = profileFor(graphicsQualityRef.current);
     applyGraphicsProfileToKit(initialProfile);
     applyGraphicsProfileToActors(initialProfile);
     let basePixelRatio = initialProfile.pixelRatio;
-    const thermalGov = new ThermalResolutionGovernor({ targetFps: fpsCapRef.current });
+    const governorFor = (quality: GraphicsQuality) => new ThermalResolutionGovernor({
+      targetFps: fpsCapRef.current,
+      minScale: !isMobile || quality === "low" ? 0.65 : quality === "medium" ? 0.8 : 2 / 3,
+    });
+    let thermalGov = governorFor(initialProfile.quality);
     const perfAudit = new PerfAuditTracker(180);
 
     const renderer = new THREE.WebGLRenderer({
@@ -360,11 +367,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       stencil: false,
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.setPixelRatio(initialProfile.pixelRatio);
+    const sizeCanvas = (ratio: number) => {
+      const w = Math.max(1, container.clientWidth);
+      const h = Math.max(1, container.clientHeight);
+      renderer.setDrawingBufferSize(w, h, ratio);
+      const gl = renderer.getContext();
+      onRenderSize(`${gl.drawingBufferWidth} × ${gl.drawingBufferHeight}`);
+    };
     renderer.domElement.style.width = "100%";
     renderer.domElement.style.height = "100%";
     renderer.domElement.style.display = "block";
-    renderer.setSize(container.clientWidth, container.clientHeight, false);
+    sizeCanvas(basePixelRatio);
     renderer.shadowMap.enabled = initialProfile.shadows;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -407,6 +420,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       initialProfile.tier,
       initialProfile.postScale,
     );
+
+    // Resize before drawing. Changing canvas dimensions after a render clears
+    // the frame, and stale offscreen targets would upscale a lower-res scene.
+    const adaptResolution = (dtMs: number) => {
+      if (isSoftwareGl) return;
+      thermalGov.setTargetFps(fpsCapRef.current);
+      const scale = thermalGov.sampleFrame(dtMs);
+      if (scale === null) return;
+      sizeCanvas(basePixelRatio * scale);
+      postPipeline.resize(container.clientWidth, container.clientHeight);
+    };
 
     const scene = new THREE.Scene();
     let envRT: THREE.WebGLRenderTarget | null = null;
@@ -453,19 +477,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     // Live Graphics Quality switcher (reconfigures pixelRatio, shadows, post targets, and character VRAM on the fly!)
     const applyGraphicsQuality = (q: GraphicsQuality, forceActorReset = false) => {
-      const p = resolveGraphicsProfile({
-        quality: q,
-        isMobile,
-        isSoftwareGl,
-        devicePixelRatio: window.devicePixelRatio || 1,
-      });
+      const p = profileFor(q);
       applyGraphicsProfileToKit(p);
       applyGraphicsProfileToActors(p, forceActorReset);
       basePixelRatio = p.pixelRatio;
-      thermalGov.reset(fpsCapRef.current);
+      thermalGov = governorFor(q);
       frozenRendered = false;
-      renderer.setPixelRatio(p.pixelRatio);
-      renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight), false);
+      sizeCanvas(basePixelRatio);
       renderer.shadowMap.enabled = p.shadows;
       sun.castShadow = p.shadows;
       if (sun.shadow.mapSize.width !== p.shadowMapSize) {
@@ -1127,11 +1145,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const onResize = () => {
       if (!container) return;
-      const w = container.clientWidth;
+      const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h, false);
+      basePixelRatio = profileFor(graphicsQualityRef.current).pixelRatio;
+      sizeCanvas(basePixelRatio * thermalGov.getScale());
       postPipeline.resize(w, h);
       frozenRendered = false;
     };
@@ -1362,6 +1381,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         const isFrozen = pausedRef.current || Boolean(out.hud.level4?.outOfHearts);
+        if (!isFrozen) adaptResolution(rawDtMs);
         if (!isFrozen || !frozenRendered) {
           postPipeline.render(scene, camera, {
             preset: out.preset,
@@ -1374,14 +1394,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         perfAudit.recordLocation("level4", l4Perf.activeZone);
         if (!isFrozen) {
           perfAudit.recordFrame(rawDtMs);
-        }
-        if (!isSoftwareGl && !isFrozen) {
-          thermalGov.setTargetFps(fpsCapRef.current);
-          const nextRes = thermalGov.sampleFrame(rawDtMs);
-          if (nextRes !== null) {
-            renderer.setPixelRatio(Math.max(0.5, basePixelRatio * nextRes));
-            renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight), false);
-          }
         }
 
         hudTimer += dt;
@@ -1443,6 +1455,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         const isFrozen = pausedRef.current || Boolean(out.hud.level3?.outOfHearts);
+        if (!isFrozen) adaptResolution(rawDtMs);
         if (!isFrozen || !frozenRendered) {
           postPipeline.render(scene, camera, {
             preset: out.preset,
@@ -1455,14 +1468,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         perfAudit.recordLocation("level3", l3Perf.activeZone);
         if (!isFrozen) {
           perfAudit.recordFrame(rawDtMs);
-        }
-        if (!isSoftwareGl && !isFrozen) {
-          thermalGov.setTargetFps(fpsCapRef.current);
-          const nextRes = thermalGov.sampleFrame(rawDtMs);
-          if (nextRes !== null) {
-            renderer.setPixelRatio(Math.max(0.5, basePixelRatio * nextRes));
-            renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight), false);
-          }
         }
 
         hudTimer += dt;
@@ -1526,6 +1531,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         const isFrozen = pausedRef.current || Boolean(out.hud.level2?.outOfHearts);
+        if (!isFrozen) adaptResolution(rawDtMs);
         if (!isFrozen || !frozenRendered) {
           postPipeline.render(scene, camera, {
             preset: out.preset,
@@ -1538,14 +1544,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         perfAudit.recordLocation("level2", l2Perf.activeZone);
         if (!isFrozen) {
           perfAudit.recordFrame(rawDtMs);
-        }
-        if (!isSoftwareGl && !isFrozen) {
-          thermalGov.setTargetFps(fpsCapRef.current);
-          const nextRes = thermalGov.sampleFrame(rawDtMs);
-          if (nextRes !== null) {
-            renderer.setPixelRatio(Math.max(0.5, basePixelRatio * nextRes));
-            renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight), false);
-          }
         }
 
         hudTimer += dt;
@@ -1933,6 +1931,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           : camera.position.distanceTo(player.pos);
       const dofScale = curPhase === "opening" || curPhase === "cutscene" ? 1.0 : curPhase === "title" ? 0.55 : 0.32;
       const isFrozenL1 = curPhase === "title" || (pausedRef.current && curPhase === "playing");
+      if (!isFrozenL1) adaptResolution(rawDtMs);
       if (!isFrozenL1 || !frozenRendered) {
         postPipeline.render(scene, camera, { preset: activePreset, focusDist, dofScale });
         frozenRendered = isFrozenL1;
@@ -1943,14 +1942,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       );
       if (!isFrozenL1) {
         perfAudit.recordFrame(rawDtMs);
-      }
-      if (!isSoftwareGl && !isFrozenL1) {
-        thermalGov.setTargetFps(fpsCapRef.current);
-        const nextRes = thermalGov.sampleFrame(rawDtMs);
-        if (nextRes !== null) {
-          renderer.setPixelRatio(Math.max(0.5, basePixelRatio * nextRes));
-          renderer.setSize(container.clientWidth, Math.max(1, container.clientHeight), false);
-        }
       }
 
       hudTimer += dt;
