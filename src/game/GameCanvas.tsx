@@ -1,3 +1,4 @@
+import { createHorizon } from "./chapterArt";
 /**
  * Real-Time 3D Game Renderer, 70s VO Opening Cutscene, Camera & Physics Loop (`src/game/GameCanvas.tsx`).
  */
@@ -33,7 +34,7 @@ import type { Level3State } from "./level3/types";
 import { Level04Controller } from "./level4/Level04Controller";
 import type { Level4State } from "./level4/types";
 import { buildOpeningStoryWorld, type OpeningStoryRefs } from "./openingStoryWorld";
-import { PHYS, respawnAtCheckpoint, stepPlayerPhysics } from "./physics";
+import { PHYS, reverseGravity, respawnAtCheckpoint, stepPlayerPhysics } from "./physics";
 import { detectRealMobile, setPersistedCurrentLevel } from "./progressStorage";
 import type { ActiveLevel, GamePhase, HudSnapshot, InputState, PlayerState } from "./types";
 
@@ -429,30 +430,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const undergroundBg = new THREE.Color("#141016");
     scene.fog = fog;
 
-    const skyMat = new THREE.ShaderMaterial({
-      uniforms: {
-        c0: { value: new THREE.Color(dayPreset.skyStops[0]) },
-        c1: { value: new THREE.Color(dayPreset.skyStops[1]) },
-        c2: { value: new THREE.Color(dayPreset.skyStops[2]) },
-        c3: { value: new THREE.Color(dayPreset.skyStops[3]) },
-        c4: { value: new THREE.Color(dayPreset.skyStops[4]) },
-      },
-      vertexShader:
-        "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-      fragmentShader: `uniform vec3 c0, c1, c2, c3, c4; varying vec3 vP;
-        void main(){
-          float el = clamp(normalize(vP).y, 0.0, 1.0);
-          vec3 c = mix(c0, c1, smoothstep(0.0, 0.07, el));
-          c = mix(c, c2, smoothstep(0.07, 0.22, el));
-          c = mix(c, c3, smoothstep(0.22, 0.48, el));
-          c = mix(c, c4, smoothstep(0.48, 0.88, el));
-          gl_FragColor = vec4(c, 1.0);
-          #include <colorspace_fragment>
-        }`,
-      side: THREE.BackSide,
-      depthWrite: false,
-      fog: false,
-    });
+    const skyMat = createHorizon();
     const sky = new THREE.Mesh(new THREE.SphereGeometry(280, 20, 12), skyMat);
     markNoInk(sky);
     scene.add(sky);
@@ -1312,6 +1290,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       const curPhase = phaseRef.current;
+      skyMat.uniforms.chapter.value = curPhase === "title" ? 1 : activeLevelRef.current;
 
       // Keep VO audio mute synced with global SoundEngine
       voAudio.muted = sound.isMuted();
@@ -1780,8 +1759,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         if (mergedInput.interactPressed && nearbyInter) {
           if (nearbyInter.kind === "gravity_flower") {
-            player.gravDir = 1;
-            player.vel.y = 5.2;
+            reverseGravity(player, 1, 5.2);
             player.vel.x = (-1.4 - player.pos.x) * 4.5;
             player.vel.z = (3.6 - player.pos.z) * 4.5;
             launchGuideTimer = 0.72;
@@ -1793,8 +1771,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             sound.playGravityFlip(true);
             showToast("Gravity Reversed!", 1.6);
           } else if (nearbyInter.kind === "restore_crystal") {
-            player.gravDir = -1;
-            player.vel.y = -2.6;
+            reverseGravity(player, -1, 2.6);
             launchGuideTimer = 0.45;
             player.grounded = false;
             player.expr = "curious";
@@ -1813,12 +1790,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         // Smooth Third-Person Camera (fixes gravity-flip framing & eliminates foliage/flower clipping!)
-        const dist = player.gravDir > 0 ? 5.6 : 5.1;
-        const focusY = player.pos.y + (player.gravDir < 0 ? 1.15 : -0.95);
+        // Frame the overhead route before takeoff. Ease back to manual pitch on exit.
+        const reveal = player.gravDir < 0 && launchGuideTimer <= 0
+          ? 1 - THREE.MathUtils.smoothstep(Math.hypot(player.pos.x + 1.4, player.pos.z - 3.6), 1.8, 7.8)
+          : 0;
+        const dist = player.gravDir > 0 ? 5.6 : 6.25 + reveal * 2.85;
+        const focusY = player.pos.y + (player.gravDir < 0 ? 1.55 + 1.55 * reveal : -0.95);
         desiredCamLook.set(player.pos.x, focusY, player.pos.z);
-
-        // When upside down, keep camera slightly below the upside-down character looking slightly upward along the ceiling path!
-        const effPitch = player.gravDir < 0 ? camPitch : -Math.max(0.06, Math.min(0.32, camPitch * 0.55));
+        const effPitch = player.gravDir < 0 ? camPitch - .12 - .26 * reveal : -Math.max(0.06, Math.min(0.32, camPitch * 0.55));
         const horiz = Math.cos(effPitch) * dist;
         desiredCamPos.set(
           desiredCamLook.x + Math.sin(camYaw) * horiz,
@@ -1953,7 +1932,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ? camera.position.distanceTo(camLook)
           : camera.position.distanceTo(player.pos);
       const dofScale = curPhase === "opening" || curPhase === "cutscene" ? 1.0 : curPhase === "title" ? 0.55 : 0.32;
-      const isFrozenL1 = pausedRef.current && curPhase === "playing";
+      const isFrozenL1 = curPhase === "title" || (pausedRef.current && curPhase === "playing");
       if (!isFrozenL1 || !frozenRendered) {
         postPipeline.render(scene, camera, { preset: activePreset, focusDist, dofScale });
         frozenRendered = isFrozenL1;
@@ -2043,6 +2022,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       releaseLevel4();
       clearStylizedTextureCache();
       clearPbrNoiseCache();
+      sky.geometry.dispose();
+      skyMat.dispose();
       postPipeline.dispose();
       envRT?.dispose();
       renderer.dispose();

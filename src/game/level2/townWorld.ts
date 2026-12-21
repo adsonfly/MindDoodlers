@@ -1,3 +1,4 @@
+import { painted, marketFlags, inlay } from "../chapterArt";
 /**
  * Level 2, Scene A — Ground-Level Town (`src/game/level2/townWorld.ts`).
  *
@@ -159,7 +160,7 @@ export function buildTownWorld(): TownWorldBuild {
   };
 
   // ---- 1. Continuous Natural Terrain (180x180m lush meadow + distant rolling hills — zero floating islands!) ----
-  const grassTex = texPaintedGrass("#6fb03b", "#86c84a", "#56902b", 204, [18, 18]);
+  const grassTex = painted("meadow", 24);
   const groundMat = pbrStd("#ffffff", { map: grassTex, roughness: 0.92 });
   const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(210, 210), groundMat);
   groundMesh.rotation.x = -Math.PI / 2;
@@ -207,9 +208,9 @@ export function buildTownWorld(): TownWorldBuild {
   }
 
   // ---- 2. Stone-Paved Main Roads & Central Plaza ----
-  const roadTex = texAshlarStone("#e3d6c1", "#d0c1aa", "#564c44", 77, [4, 18]);
+  const roadTex = painted("limestone", 2, 16);
   const roadMat = pbrStd("#ffffff", { map: roadTex, roughness: 0.86 });
-  const plazaTex = texAshlarStone("#e8dcc8", "#d6c8b2", "#5a5047", 89, [6, 6]);
+  const plazaTex = painted("limestone", 5);
   const plazaMat = pbrStd("#ffffff", { map: plazaTex, roughness: 0.86 });
 
   // Main North-South Avenue (Ancient Tower -> Central Square -> Clock Tower view)
@@ -719,6 +720,8 @@ export function buildTownWorld(): TownWorldBuild {
   );
 
   // Batch all static cottages, trees, stalls, barrels, fences, hills & architecture by material (~550 -> ~30 draw calls!)
+  marketFlags(root);
+  inlay(root, "sun", 6.5, 0, .105, 18.5, "#008d9b", .8);
   mergeStaticMeshesByMaterial(root, [
     coreMesh,
     glassCyl,

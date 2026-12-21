@@ -1,14 +1,4 @@
-/**
- * Clean, World-Matched Multi-Touch Landscape HUD for Level 1 & Level 2 (`src/game/TouchHud.tsx`).
- * Supports:
- *  - Title Screen (Level 1 Story, Play Level 1, Play Level 2 — The Underground Pursuit)
- *  - Level 1 Exploration HUD & Complete screen (with Continue to Level 2 CTA)
- *  - Level 2 Exploration HUD (Health pips, Objective, Joystick, Jump, Contextual Interact)
- *  - Level 2 Underground Chase HUD (3 HP pips, Zone & Obstacle X/24 progress, Jump, Duck, Gravity Pulse)
- *  - Level 2 Combat & Boss HUD (Player HP, Enemy/Boss HP bar + Phase markers, Attack, Dodge, Jump, Gravity Pulse)
- *  - Level 2 Cinematics (Letterbox, Dialogue Speaker/Subtitle, Skip)
- *  - Level 2 Complete Overlay (Mastery Metrics & Level 3 — The Sleeping Giant unlock)
- */
+/** Landscape controls, world map, action prompts and chapter results. */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getPresetDisplayName } from "../engine/performanceManager";
 import type { GraphicsQuality } from "../engine/style_core";
@@ -17,6 +7,8 @@ import type { Level2State } from "./level2/types";
 import type { Level3State } from "./level3/types";
 import type { Level4State } from "./level4/types";
 import type { ActiveLevel, HudSnapshot, InputState } from "./types";
+import { WorldMap } from "./WorldMap";
+import "./adventure.css";
 
 interface TouchHudProps {
   hud: HudSnapshot;
@@ -55,6 +47,69 @@ const HeartPip: React.FC<{ filled: boolean }> = React.memo(({ filled }) => (
     {filled && <circle cx="8.5" cy="7.5" r="1.6" fill="#fecaca" />}
   </svg>
 ));
+
+function missionText(hud: HudSnapshot): string {
+  const {level2: town, level3: tower, level4: rift} = hud;
+  if (hud.activeLevel === 1) {
+    if (hud.gravDir > 0) return "↑ Cross upside down";
+    return hud.objective.includes("Tower") ? "Wake the tower" : "Cross the canyon";
+  }
+  if (town?.state === "TOWN_EXPLORE") return "Inspect the glowing Core";
+  if (town?.state === "SLIDE_CHASE") return town.chaseZoneLabel ?? "Follow the thief";
+  if (town?.state === "BOSS_COMBAT") return ["Dodge slams • Hit armor", "Avoid falling stones", "Use the gravity device"][town.enemyPhase-1] ?? hud.objective;
+  if (tower?.state === "TOWER_COURTYARD") return tower.relaysActivated < tower.relaysTotal ? "Light the relays" : "Cross the bridge";
+  if (tower?.state === "CLOCKWORK_ASCENT") return "Climb the tower";
+  if (tower?.state === "GIANT_BOSS") return tower.bossStaggered ? "Strike the exposed core" :
+    ["Hit the glowing wrist", "Use gravity anchors", "Shatter the red core"][tower.bossPhase-1] ?? hud.objective;
+  if (rift?.state === "RIFT_ISLES") return "Outrun the storm";
+  if (rift?.state === "SMASH_ARENA" && !hud.objective.includes("Breached")) {
+    return `Wave ${rift.smashWave}/${rift.smashWavesTotal} · ${rift.smashCrystalsLeft} prisms · ${rift.clonesActive} ${rift.clonesActive === 1 ? "drone" : "drones"}`;
+  }
+  if (rift?.state === "ARCHITECT_BOSS") return hud.objective.includes("EXPOSED") ? "Strike the open core" :
+    rift.bossShielded ? "Pulse to break the shield" : "Shatter the Crown";
+  return hud.objective;
+}
+
+function missionHint(hud: HudSnapshot) {
+  if (hud.nearbyInteractable || !hud.hint) return null;
+  if (hud.activeLevel === 1) return hud.gravDir > 0 ? "Jump toward the gold flower" :
+    hud.objective.includes("Tower") ? "Stand on the glowing rune" : "Find the blue flower";
+  if (hud.level4?.state === "RIFT_ISLES") return "Jump beams • Pulse gates";
+  if (hud.level4?.state === "SMASH_ARENA") return null;
+  if (hud.level3?.state === "CLOCKWORK_ASCENT") return "Pulse slows pendulums";
+  if (hud.level3?.state === "TOWER_COURTYARD") return hud.level3.relaysActivated < 2 ? "Visit both gold rings" : null;
+  if (hud.level2?.state === "TOWN_EXPLORE") return null;
+  if (hud.level2?.hudMode === "explore") return hud.hint;
+  return null;
+}
+
+function Mission({ hud }: {hud: HudSnapshot}) {
+  const {level2: l2, level3: l3, level4: l4} = hud;
+  const stats = l2 ?? l3 ?? l4;
+  const progress = l2?.hudMode === "chase" ?
+    {label: `Obstacle ${l2.chaseObstacleIndex}/${l2.chaseObstaclesTotal}`, value:l2.chaseProgress, right:l2.chaseSpeed+" m/s"} :
+    l3?.hudMode === "ascent" ? {label:"Tier "+l3.ascentTier+"/3", value:l3.ascentProgress, right:l3.checkpoint} :
+    l4?.state === "RIFT_ISLES" ? {label:`Gates ${l4.beaconsActivated}/${l4.beaconsTotal}`, value:l4.chaseProgress??0, right:(l4.chaseStormGap??99)<8?"Storm close!":""} : null;
+  return (
+    <div className={stats?.hudMode === "combat" ? "mission battle" : "mission"}>
+      {stats && <div className="plaque health" aria-label={`Health ${stats.playerHp} of ${stats.playerMaxHp}`} data-hearts={stats.playerHp}>
+        {Array.from({length: stats.playerMaxHp}, (_,i) => <HeartPip key={i} filled={i<stats.playerHp}/>)}
+        {(l2?.hasCore || l3?.hasCore) && <span className="gold">◆ Core</span>}
+      </div>}
+      <div className="plaque goal" title={hud.objective}>
+        {missionText(hud)}
+        {hud.activeLevel === 1 && <span className="orbs" aria-label={`Orbs ${hud.orbsCollected} of ${hud.orbsTotal}`}>
+          <i/>{hud.orbsCollected}/{hud.orbsTotal}
+        </span>}
+        {l3?.state === "TOWER_COURTYARD" && <span className="gold">{l3.relaysActivated}/{l3.relaysTotal}</span>}
+      </div>
+      {progress && <div className="plaque progress">
+        <div><span>{progress.label}</span><span>{progress.right}</span><span className="gold">{Math.round(progress.value*100)}%</span></div>
+        <i><b style={{width: Math.round(progress.value*100)+"%"}}/></i>
+      </div>}
+    </div>
+  );
+}
 
 export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   hud,
@@ -270,183 +325,15 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
     return `${m}:${rem.toString().padStart(2, "0")}`;
   };
 
+  const hint = missionHint(hud);
+  const isFlip = hud.nearbyInteractable?.kind === "gravity_flower" || hud.nearbyInteractable?.kind === "restore_crystal";
+  const combat = (l2 ?? l3 ?? l4)?.hudMode === "combat";
   return (
-    <div style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "hidden" }}>
-      {/* ================= TITLE SCREEN ================= */}
+    <div className="adventure" style={{position:"absolute",inset:0,pointerEvents:"none",overflow:"hidden"}}>
       {hud.phase === "title" && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            pointerEvents: "auto",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(10, 16, 30, 0.72)",
-            padding: 24,
-            textAlign: "center",
-            color: "#f8fafc",
-          }}
-        >
-          <svg width="380" height="82" viewBox="0 0 380 82" style={{ maxWidth: "88vw", marginBottom: 4 }} aria-label="MindDoodlers: The Broken World">
-            <text
-              x="190"
-              y="24"
-              textAnchor="middle"
-              fill="#38bdf8"
-              fontSize="14"
-              fontWeight="800"
-              letterSpacing="4"
-              fontFamily="sans-serif"
-            >
-              MINDDOODLERS
-            </text>
-            <text
-              x="190"
-              y="66"
-              textAnchor="middle"
-              fill="#ffffff"
-              stroke="#1e1424"
-              strokeWidth="6"
-              paintOrder="stroke fill"
-              fontSize="40"
-              fontWeight="900"
-              fontFamily="sans-serif"
-            >
-              The Broken World
-            </text>
-          </svg>
-
-          <p
-            style={{
-              margin: "6px 0 22px",
-              maxWidth: 540,
-              fontSize: "clamp(13px, 1.8vw, 15px)",
-              color: "#cbd5e1",
-              lineHeight: 1.5,
-            }}
-          >
-            Choose your chapter — explore the Ancient Forest, brave the Underground Pursuit, ascend the Clock Tower, or enter the finale in{" "}
-            <strong style={{ color: "#c4b5fd" }}>Level 4: The Shattered Rift</strong>.
-          </p>
-
-          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", justifyContent: "center" }}>
-            <button
-              data-start="true"
-              data-testid="play-level4-btn"
-              onClick={() => {
-                sound.unlock();
-                onStartLevel4();
-              }}
-              style={{
-                background: "#6d28d9",
-                color: "#ffffff",
-                border: "2px solid #c4b5fd",
-                borderRadius: 12,
-                padding: "13px 26px",
-                fontSize: 16,
-                fontWeight: 800,
-                cursor: "pointer",
-                boxShadow: "0 8px 24px rgba(109, 40, 217, 0.45)",
-              }}
-            >
-              {savedLevel === 4 ? "Continue Level 4: The Shattered Rift" : "Play Level 4: The Shattered Rift"}
-            </button>
-
-            <button
-              data-testid="play-level3-btn"
-              onClick={() => {
-                sound.unlock();
-                onStartLevel3();
-              }}
-              style={{
-                background: "#dc2626",
-                color: "#ffffff",
-                border: "2px solid #fca5a5",
-                borderRadius: 12,
-                padding: "13px 22px",
-                fontSize: 15,
-                fontWeight: 800,
-                cursor: "pointer",
-              }}
-            >
-              {savedLevel === 3 ? "Continue Level 3" : "Play Level 3"}
-            </button>
-
-            <button
-              onClick={() => {
-                sound.unlock();
-                onStartLevel2();
-              }}
-              style={{
-                background: "#0284c7",
-                color: "#ffffff",
-                border: "2px solid #7dd3fc",
-                borderRadius: 12,
-                padding: "13px 22px",
-                fontSize: 15,
-                fontWeight: 800,
-                cursor: "pointer",
-                boxShadow: "0 8px 20px rgba(2, 132, 199, 0.35)",
-              }}
-            >
-              {savedLevel === 2 ? "Continue Level 2" : "Play Level 2"}
-            </button>
-
-            <button
-              onClick={() => {
-                sound.unlock();
-                onStartDirect();
-              }}
-              style={{
-                background: "rgba(15, 23, 42, 0.84)",
-                color: "#f1f5f9",
-                border: "1.5px solid rgba(255,255,255,0.3)",
-                borderRadius: 12,
-                padding: "13px 20px",
-                fontSize: 15,
-                fontWeight: 700,
-                cursor: "pointer",
-              }}
-            >
-              Play Level 1
-            </button>
-
-            <button
-              onClick={() => {
-                sound.unlock();
-                onStartStory();
-              }}
-              style={{
-                background: "rgba(15, 23, 42, 0.72)",
-                color: "#cbd5e1",
-                border: "1.5px solid rgba(255,255,255,0.22)",
-                borderRadius: 12,
-                padding: "13px 18px",
-                fontSize: 14,
-                fontWeight: 700,
-                cursor: "pointer",
-              }}
-            >
-              Watch Opening Story
-            </button>
-          </div>
-
-          <div
-            style={{
-              position: "absolute",
-              bottom: 18,
-              fontSize: 12,
-              color: "#94a3b8",
-              letterSpacing: 0.4,
-            }}
-          >
-            WASD Move · Space Jump · S/C Duck · J Attack · Shift Dodge · Q Gravity Pulse · E Interact · P Pause
-          </div>
-        </div>
+        <WorldMap savedLevel={savedLevel} play={[onStartDirect, onStartLevel2, onStartLevel3, onStartLevel4]}
+          story={onStartStory} muted={muted} toggleMute={toggleMute} />
       )}
-
       {/* ================= CINEMATIC OVERLAY (LEVEL 1 & LEVEL 2) ================= */}
       {isCinematic && (
         <>
@@ -554,241 +441,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             }}
           >
             {/* Top-Left Cluster: Vitality + Objective */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: l2?.hudMode === "combat" || l3?.hudMode === "combat" || l4?.hudMode === "combat" ? "32%" : "46%" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                {(l2 || l3 || l4) && (() => {
-                  const hp = l2 ? l2.playerHp : l3 ? l3.playerHp : l4!.playerHp;
-                  const maxHp = l2 ? l2.playerMaxHp : l3 ? l3.playerMaxHp : l4!.playerMaxHp;
-                  return (
-                    <div
-                      aria-label={`Health ${hp} of ${maxHp}`}
-                      data-hearts={hp}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 4,
-                        flexShrink: 0,
-                        whiteSpace: "nowrap",
-                        background: "rgba(18, 22, 36, 0.88)",
-                        border: "2px solid #241726",
-                        borderRadius: 10,
-                        padding: "4px 9px",
-                      }}
-                    >
-                      {Array.from({ length: maxHp }).map((_, i) => (
-                        <HeartPip key={i} filled={i < hp} />
-                      ))}
-                    </div>
-                  );
-                })()}
-
-                <div
-                  style={{
-                    background: "rgba(18, 22, 36, 0.84)",
-                    border: "2px solid #241726",
-                    borderRadius: 10,
-                    padding: "6px 12px",
-                    color: "#f8fafc",
-                    fontSize: 13,
-                    fontWeight: 800,
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {hud.objective}
-                </div>
-
-                {!l2 && !l3 && !l4 && (
-                  <>
-                    <div
-                      style={{
-                        background: hud.gravDir > 0 ? "rgba(14, 165, 233, 0.9)" : "rgba(18, 22, 36, 0.78)",
-                        border: "2px solid #241726",
-                        borderRadius: 10,
-                        padding: "6px 10px",
-                        color: "#fff",
-                        fontSize: 12,
-                        fontWeight: 800,
-                      }}
-                    >
-                      {hud.gravDir > 0 ? "↑ INVERTED" : "↓ NORMAL"}
-                    </div>
-                    <div
-                      style={{
-                        background: "rgba(18, 22, 36, 0.78)",
-                        border: "2px solid #241726",
-                        borderRadius: 10,
-                        padding: "6px 10px",
-                        color: "#fde047",
-                        fontSize: 12,
-                        fontWeight: 800,
-                        fontVariantNumeric: "tabular-nums",
-                      }}
-                    >
-                      Orbs {hud.orbsCollected}/{hud.orbsTotal}
-                    </div>
-                  </>
-                )}
-
-                {(l2?.hasCore || l3?.hasCore) && (
-                  <div
-                    style={{
-                      background: "#0284c7",
-                      border: "2px solid #241726",
-                      borderRadius: 10,
-                      padding: "5px 10px",
-                      color: "#ffffff",
-                      fontSize: 12,
-                      fontWeight: 800,
-                    }}
-                  >
-                    Core Secured
-                  </div>
-                )}
-
-                {l3 && l3.state === "TOWER_COURTYARD" && (
-                  <div
-                    style={{
-                      background: "rgba(18, 22, 36, 0.84)",
-                      border: "2px solid #241726",
-                      borderRadius: 10,
-                      padding: "5px 10px",
-                      color: l3.relaysActivated >= l3.relaysTotal ? "#4ade80" : "#fde047",
-                      fontSize: 12,
-                      fontWeight: 800,
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    Relays {l3.relaysActivated}/{l3.relaysTotal}
-                  </div>
-                )}
-
-                {l4 && l4.state === "RIFT_ISLES" && (
-                  <>
-                    <div
-                      style={{
-                        background: (l4.chaseStormGap ?? 99) < 8 ? "rgba(225, 29, 72, 0.92)" : "rgba(109, 40, 217, 0.88)",
-                        border: "2px solid #f0abfc",
-                        borderRadius: 10,
-                        padding: "5px 10px",
-                        color: "#fff",
-                        fontSize: 12,
-                        fontWeight: 900,
-                        fontVariantNumeric: "tabular-nums",
-                      }}
-                    >
-                      Storm {Math.round((l4.chaseProgress ?? 0) * 100)}%
-                    </div>
-                    <div
-                      style={{
-                        background: "rgba(18, 22, 36, 0.84)",
-                        border: "2px solid #241726",
-                        borderRadius: 10,
-                        padding: "5px 10px",
-                        color: l4.beaconsActivated >= l4.beaconsTotal ? "#4ade80" : "#fde047",
-                        fontSize: 12,
-                        fontWeight: 800,
-                        fontVariantNumeric: "tabular-nums",
-                      }}
-                    >
-                      Gates {l4.beaconsActivated}/{l4.beaconsTotal}
-                    </div>
-                  </>
-                )}
-
-                {l4 && l4.state === "SMASH_ARENA" && (
-                  <div
-                    style={{
-                      background: "rgba(109, 40, 217, 0.88)",
-                      border: "2px solid #c4b5fd",
-                      borderRadius: 10,
-                      padding: "5px 10px",
-                      color: "#fde047",
-                      fontSize: 12,
-                      fontWeight: 900,
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    Elevator {l4.smashWave}/{l4.smashWavesTotal} · {l4.clonesActive > 0 ? `${l4.clonesActive} Drones` : "Bonus"}
-                  </div>
-                )}
-              </div>
-
-              {/* Level 2 Chase Progress Bar */}
-              {l2 && l2.hudMode === "chase" && (
-                <div
-                  style={{
-                    background: "rgba(18, 22, 36, 0.84)",
-                    border: "2px solid #241726",
-                    borderRadius: 10,
-                    padding: "6px 10px",
-                    width: 248,
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      fontSize: 11,
-                      fontWeight: 800,
-                      color: "#cbd5e1",
-                      marginBottom: 4,
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    <span>Obstacle {l2.chaseObstacleIndex}/{l2.chaseObstaclesTotal}</span>
-                    <span>{l2.chaseSpeed} m/s · {l2.checkpoint}</span>
-                  </div>
-                  <div style={{ height: 7, background: "#1e293b", borderRadius: 4, overflow: "hidden" }}>
-                    <div
-                      style={{
-                        width: `${Math.round(l2.chaseProgress * 100)}%`,
-                        height: "100%",
-                        background: "#38bdf8",
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Level 3 Clockwork Ascent Progress Bar */}
-              {l3 && l3.hudMode === "ascent" && (
-                <div
-                  style={{
-                    background: "rgba(18, 22, 36, 0.84)",
-                    border: "2px solid #241726",
-                    borderRadius: 10,
-                    padding: "6px 10px",
-                    width: 248,
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      fontSize: 11,
-                      fontWeight: 800,
-                      color: "#cbd5e1",
-                      marginBottom: 4,
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    <span>Clockwork Tier {l3.ascentTier}/3</span>
-                    <span>{Math.round(l3.ascentProgress * 100)}% · {l3.checkpoint}</span>
-                  </div>
-                  <div style={{ height: 7, background: "#1e293b", borderRadius: 4, overflow: "hidden" }}>
-                    <div
-                      style={{
-                        width: `${Math.round(l3.ascentProgress * 100)}%`,
-                        height: "100%",
-                        background: "#f59e0b",
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
+            <Mission hud={hud} />
 
             {/* Top-Center: Boss / Thief Health Bar (Level 2, 3 & 4) */}
             {((l2 && l2.hudMode === "combat" && l2.enemyName) ||
@@ -802,20 +455,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               const streak = (l2 ? l2.comboStreak : l3 ? l3.comboStreak : l4?.comboStreak) ?? 0;
               const activeChain = (l2 ? l2.activeChainCount : l3 ? l3.activeChainCount : l4?.activeChainCount) ?? 0;
               return (
-                <div
-                  style={{
-                    position: "absolute",
-                    top: 0,
-                    left: "50%",
-                    transform: "translateX(-50%)",
-                    background: "rgba(18, 22, 36, 0.9)",
-                    border: "2px solid #241726",
-                    borderRadius: 12,
-                    padding: "7px 16px",
-                    width: "min(360px, 34vw)",
-                    textAlign: "center",
-                  }}
-                >
+                <div className="enemy-life">
                   <div
                     style={{
                       display: "flex",
@@ -830,7 +470,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                       {staggered
                         ? "CORE EXPOSED"
                         : maxHp > 10
-                          ? `Phase ${phaseNum} · ${Math.round(hp)}/${maxHp}`
+                          ? `P${phaseNum} · ${Math.round(hp)}/${maxHp}`
                           : `${hp}/${maxHp} Hits`}
                     </span>
                   </div>
@@ -904,11 +544,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 e.currentTarget.blur();
                 onTogglePause();
               }}
-              style={{ ...hudBtnStyle, pointerEvents: "auto", padding: "7px 14px" }}
-              aria-label="Pause Menu"
-            >
-              Menu
-            </button>
+              className="pause-key" aria-label="Pause Menu" title="Pause Menu"
+            />
           </div>
 
           {/* Floating 3D-Projected Combat Pop Numbers (CLASH!, CHAIN x4!, CRIT -28, TIME SNAP!) */}
@@ -952,7 +589,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               <div
                 style={{
                   position: "absolute",
-                  top: inCombat ? 102 : inL4Banner ? 62 : 14,
+                  top: inCombat ? "max(82px, 15vh)" : inL4Banner ? "max(76px, 13vh)" : "max(70px, 12vh)",
                   left: "50%",
                   transform: "translateX(-50%)",
                   background: pulseRec ? "#0284c7" : "#b91c1c",
@@ -963,7 +600,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   fontSize: 13,
                   fontWeight: 900,
                   letterSpacing: 0.8,
-                  whiteSpace: "nowrap",
+                  textAlign: "center", maxWidth: "54vw", width: "max-content",
                   boxShadow: "0 6px 20px rgba(0,0,0,0.45)",
                 }}
               >
@@ -973,57 +610,17 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
           })()}
 
           {/* Checkpoint / Event Toast */}
-          {hud.checkpointToast && !l2?.alertPrompt && !l3?.alertPrompt && !l4?.alertPrompt && (
-            <div
-              style={{
-                position: "absolute",
-                top:
-                  l2?.hudMode === "combat" || l3?.hudMode === "combat" || l4?.hudMode === "combat"
-                    ? 104
-                    : l4?.hudMode === "smash" || l4?.hudMode === "explore"
-                      ? 62
-                      : 14,
-                left: "50%",
-                transform: "translateX(-50%)",
-                background: "#0284c7",
-                border: "2px solid #241726",
-                color: "#ffffff",
-                padding: "5px 14px",
-                borderRadius: 10,
-                fontSize: 12,
-                fontWeight: 800,
-                whiteSpace: "nowrap",
-              }}
-            >
-              {hud.checkpointToast}
-            </div>
+          {hud.checkpointToast && !l2?.alertPrompt && !l3?.alertPrompt && !l4?.alertPrompt &&
+            !/^(Final Boss|Boss Battle|Level [234] ·|Act 1 ·|Wave [123] ·|Checkpoint CP)/.test(hud.checkpointToast) && (
+              <div className="notice" style={{top: combat ? "max(85px,16vh)" : "max(72px,13vh)"}}>
+                {hud.checkpointToast}
+              </div>
           )}
-
-          {/* Bottom-Center Hint (only when Interact isn't active) */}
-          {hud.hint && !hud.nearbyInteractable && ((!l2 && !l3 && !l4) || l2?.hudMode === "explore" || l3?.hudMode === "explore" || l3?.hudMode === "ascent" || l4?.hudMode === "explore" || l4?.hudMode === "smash") && (
-            <div
-              style={{
-                position: "absolute",
-                bottom: 18,
-                left: "50%",
-                transform: "translateX(-50%)",
-                background: "rgba(18, 22, 36, 0.78)",
-                border: "1px solid rgba(255,255,255,0.16)",
-                color: "#e2e8f0",
-                padding: "6px 14px",
-                borderRadius: 8,
-                fontSize: 12,
-                fontWeight: 600,
-                textAlign: "center",
-                maxWidth: "46%",
-              }}
-            >
-              {hud.hint}
-            </div>
-          )}
+          {hint && !combat && <div className="tip">{hint}</div>}
 
           {/* LEFT VIRTUAL JOYSTICK (360° Free-Move in Explore, Hole Chase & Combat) */}
           <div
+            className="stick"
             ref={joyPadRef}
             onPointerDown={onJoyDown}
             onPointerMove={onJoyMove}
@@ -1070,6 +667,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
 
           {/* RIGHT ACTION BUTTONS (Mode-Adaptive: Explore / Chase / Combat) */}
           <div
+            className={"actions" + (combat || l4?.hudMode === "smash" ? " crowded" : "")}
             style={{
               position: "absolute",
               right: "max(24px, env(safe-area-inset-right))",
@@ -1084,6 +682,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             {hud.nearbyInteractable && (
               <button
                 type="button"
+                aria-label={hud.nearbyInteractable.label}
+                className={isFlip ? "interact" : "interact long"}
                 onPointerDown={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -1104,7 +704,11 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   boxShadow: "0 6px 20px rgba(2, 132, 199, 0.65)",
                 }}
               >
-                {hud.nearbyInteractable.label}
+                {isFlip ? <>
+                  <svg viewBox="0 0 24 24" aria-hidden="true" style={{ transform: hud.gravDir > 0 ? "rotate(180deg)" : undefined }}>
+                    <path fill="currentColor" d="M12 1 1 13h7v10h8V13h7Z"/>
+                  </svg>FLIP
+                </> : hud.nearbyInteractable.label}
               </button>
             )}
 
@@ -1185,7 +789,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   ) : chainReady ? (
                     <>
                       <span>PULSE</span>
-                      <span style={{ fontSize: 11, fontWeight: 900, color: "#fde047" }}>POP x{readyOrbs}</span>
+                      <span style={{ fontSize: 11, fontWeight: 900, color: "#fffaba" }}>CHAIN</span>
                     </>
                   ) : pData.gravityPulseActive ? (
                     <>
@@ -1306,7 +910,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
 
             {/* Primary Jump Button */}
             <button
-              type="button"
+              type="button" className="jump"
               onPointerDown={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -1342,6 +946,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
           }}
         >
           <div
+            className="pause-sheet"
             onClick={(e) => e.stopPropagation()}
             style={{
               background: "#121726",
@@ -1365,6 +970,10 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   : hud.activeLevel === 2
                     ? "Level 2 · Paused"
                     : "Level 1 · Paused"}
+            </div>
+            <div className="key-guide">
+              WASD to move · Space to jump · E to interact
+              {hud.activeLevel > 1 && <><br/>Q for Pulse · J to attack · K to dodge · C to duck</>}
             </div>
             <button onClick={onTogglePause} style={{ ...menuBtnStyle, background: "#0284c7", borderColor: "#38bdf8" }}>
               Resume
@@ -1574,6 +1183,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
       {/* ================= LEVEL COMPLETE OVERLAY (LEVEL 1, LEVEL 2 & LEVEL 3) ================= */}
       {hud.phase === "complete" && (
         <div
+          className="results"
           style={{
             position: "absolute",
             inset: 0,
@@ -1597,7 +1207,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 The Shattered Rift Restored!
               </h2>
               <p style={{ margin: "0 0 20px", maxWidth: 540, color: "#cbd5e1", fontSize: 15, lineHeight: 1.5 }}>
-                The Rift Architect falls, the golden sky beam heals the clouds, and every world stands in balance once more.
+                The World-Eater Crown shatters. Sunlight pours through the clouds, and the Broken World is whole again.
               </p>
               <div style={{ display: "flex", gap: 14, marginBottom: 24, flexWrap: "wrap", justifyContent: "center" }}>
                 <div style={statCardStyle}>
@@ -1607,9 +1217,9 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   </div>
                 </div>
                 <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>GRAVITY FLIPS</div>
+                  <div style={{ fontSize: 11, color: "#94a3b8" }}>HEARTS LEFT</div>
                   <div style={{ fontSize: 20, fontWeight: 900, color: "#38bdf8", fontVariantNumeric: "tabular-nums" }}>
-                    {hud.gravityFlips}
+                    {l4.playerHp}
                   </div>
                 </div>
                 <div style={statCardStyle}>

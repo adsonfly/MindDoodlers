@@ -1,3 +1,4 @@
+import { painted, inlay } from "../chapterArt";
 /**
  * Level 3 Scenes C, D & E — Sky Belfry Boss Arena & The Sleeping Giant (`src/game/level3/belfryWorld.ts`).
  *
@@ -59,7 +60,7 @@ export function buildBelfryWorld(): BelfryWorldBuild {
   const colliders: BoxCollider[] = [];
   const camBlockers: THREE.Object3D[] = [];
 
-  const stoneTex = texAshlarStone("#505874", "#3c435c", "#1e2234", 97, [6, 6]);
+  const stoneTex = painted("clockwork", 3);
   const floorMat = pbrStd("#ffffff", { map: stoneTex, roughness: 0.88 });
   const darkStoneMat = pbrStd("#343a52", { roughness: 0.9 });
   const armorMat = pbrStd("#24283b", { roughness: 0.62, metalness: 0.35 });
@@ -383,15 +384,7 @@ export function buildBelfryWorld(): BelfryWorldBuild {
     slot.warnRing.visible = true;
   };
 
-  // Distant floating sky spires & clouds framing the high-altitude belfry
-  addDistantFloatingPillars(root);
-  const clouds = addPuffyCloudCluster(root, [
-    [-28, 4, -36, 14],
-    [28, 6, -38, 15],
-    [0, 10, -56, 17],
-    [-36, -2, 6, 12],
-    [36, 0, 8, 13],
-  ]);
+  inlay(root, "clock", 28.5, 0, .02, 0, "#ffdf72");
 
   // Batch static arena architecture by material (~90 -> ~22 draw calls!)
   mergeStaticMeshesByMaterial(root, [
@@ -590,9 +583,6 @@ export function buildBelfryWorld(): BelfryWorldBuild {
       }
     }
 
-    for (let i = 0; i < clouds.length; i++) {
-      clouds[i].position.x += Math.sin(timeSec * 0.06 + i) * 0.004;
-    }
   };
 
   return {

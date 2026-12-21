@@ -1,3 +1,4 @@
+import { painted, inlay } from "../chapterArt";
 /**
  * Level 4 Act 2 — The Rising Prism Elevator (`src/game/level4/smashArenaWorld.ts`).
  *
@@ -26,7 +27,8 @@ export function buildSmashArenaWorld(): SmashArenaWorldBuild {
   const colliders: BoxCollider[] = [];
 
   const deckMat = new THREE.MeshStandardMaterial({
-    map: texAshlarStone("#334155", "#1e293b", "#090d16", 81, [5, 5]),
+    map: painted("rift", 3),
+    emissive: "#2a1a5f", emissiveIntensity: .42,
     roughness: 0.68,
     metalness: 0.25,
   });
@@ -42,6 +44,7 @@ export function buildSmashArenaWorld(): SmashArenaWorldBuild {
   deck.position.y = -0.7;
   deck.receiveShadow = true;
   root.add(deck);
+  inlay(root, "rift", 21, 0, .018, 0, "#80fffe", .36);
   colliders.push({
     id: "elevator_floor",
     minX: -ELEVATOR_RADIUS,

@@ -801,7 +801,7 @@ export class Level04Controller {
     const dLen = Math.hypot(dx, dz) || 1;
     const nx = dx / dLen;
     const nz = dz / dLen;
-    this._desiredCamPos.set(this.player.pos.x + nx * 7.2, Math.max(4.4, this.player.pos.y + 4.4), this.player.pos.z + nz * 7.2);
+    this._desiredCamPos.set(this.player.pos.x + nx * 8.5, Math.max(4.4, this.player.pos.y + 4.4), this.player.pos.z + nz * 8.5);
     this._desiredCamLook.set(
       this.player.pos.x * 0.38 + focus.x * 0.62,
       this.player.pos.y * 0.2 + focus.y * 0.8,

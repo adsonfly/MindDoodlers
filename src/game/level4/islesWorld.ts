@@ -1,3 +1,4 @@
+import { painted } from "../chapterArt";
 /**
  * Level 4 Act 1 — The Shattering Sky-Bridge (`src/game/level4/islesWorld.ts`).
  *
@@ -29,18 +30,19 @@ export function buildIslesWorld(): IslesWorldBuild {
   const colliders: BoxCollider[] = [];
 
   const stoneMat = new THREE.MeshStandardMaterial({
-    map: texAshlarStone("#334155", "#1e293b", "#090d16", 71, [2, 4]),
+    map: painted("rift", 1, 2),
+    emissive: "#2a1a5f", emissiveIntensity: .42,
     roughness: 0.72,
     metalness: 0.16,
   });
   const archMat = new THREE.MeshStandardMaterial({
-    map: texAshlarStone("#3b2f5c", "#241b3f", "#0f0a1d", 72, [2, 3]),
+    map: painted("clockwork", 1, 3), color: "#c6b3ff",
     roughness: 0.76,
     metalness: 0.18,
   });
   const goldMat = new THREE.MeshStandardMaterial({ color: "#f59e0b", roughness: 0.34, metalness: 0.72 });
   const railMat = new THREE.MeshBasicMaterial({ color: "#fde047", transparent: true, opacity: 0.75 });
-  const laneMat = new THREE.MeshBasicMaterial({ color: "#38bdf8", transparent: true, opacity: 0.42 });
+  const laneMat = new THREE.MeshBasicMaterial({ color: "#78faff", transparent: true, opacity: 0.8 });
   const blockMat = new THREE.MeshStandardMaterial({
     map: texAshlarStone("#4c1d95", "#2e1065", "#090514", 73, [1, 1]),
     roughness: 0.65,

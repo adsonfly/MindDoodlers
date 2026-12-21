@@ -662,7 +662,9 @@ export class GameDoodleActor {
 
     // Reference planted walk bounce (4% vertical bob synchronized to 2x stride frequency)
     const walkBob = mode === "walk" && grounded ? Math.abs(Math.sin(phase * Math.PI * 2)) * 0.055 * this.scale : 0;
-    this.group.position.set(pos.x, pos.y + (gravDir < 0 ? walkBob : -walkBob), pos.z);
+    // Keep the drawing centered in the collider while its feet turn through 180°.
+    const rollOffset = (-gravDir - Math.cos(visualRoll)) * .79 * this.scale;
+    this.group.position.set(pos.x, pos.y + rollOffset - gravDir * walkBob, pos.z);
 
     const camYaw = Math.atan2(camPos.x - pos.x, camPos.z - pos.z);
     this.mesh.rotation.y = camYaw;
@@ -821,7 +823,8 @@ export class GameDoodleActor {
         const localY = (surfaceY - pos.y) * (gravDir < 0 ? 1 : -1);
         this.blob.position.y = localY + 0.02;
       } else {
-        this.blob.position.y = 0.018 - walkBob;
+        // Clear the raised flagstones as well as the underlying collider.
+        this.blob.position.y = 0.068 - walkBob;
       }
     } else {
       this.blob.visible = false;

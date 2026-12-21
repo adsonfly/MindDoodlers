@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import {
   PHYS,
+  reverseGravity,
   clampToCircle,
   resolveCircleVsAABBs,
   respawnAtCheckpoint,
@@ -65,6 +66,27 @@ const ceilingSlab: BoxCollider = {
   maxZ: 10,
   kind: "overhead",
 };
+
+test("flower launch and return keep the body clear of both takeoff surfaces", () => {
+  for (const fps of [30, 60]) {
+    for (const startX of [-2.6, -1.4, 0]) {
+      const player = makePlayer({ pos: new THREE.Vector3(startX, 0, 4) });
+      for (const dir of [1, -1] as const) {
+        const center = player.pos.y - player.gravDir * PHYS.height / 2;
+        reverseGravity(player, dir, dir === 1 ? 5.2 : 2.6);
+        assert.ok(Math.abs(player.pos.y - dir * PHYS.height / 2 - center) < 1e-6);
+        for (let frame = 0; frame < fps && !player.grounded; frame++) {
+          player.vel.x = (-1.4 - player.pos.x) * 5.2;
+          player.vel.z = (3.6 - player.pos.z) * 5.2;
+          stepPlayerPhysics(player, makeInput(), 0, [groundFloor, ceilingSlab], 1 / fps);
+          assert.ok(Math.abs(player.pos.x + 1.4) <= 1.41);
+        }
+        assert.ok(player.grounded);
+        assert.equal(player.pos.y, dir === 1 ? 6.2 : 0);
+      }
+    }
+  }
+});
 
 test("normal gravity keeps player grounded on floor and allows jumping", () => {
   const player = makePlayer({ pos: new THREE.Vector3(0, 0.05, 0), grounded: false });

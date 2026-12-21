@@ -21,6 +21,17 @@ export const PHYS = {
   maxFallSpeed: 18.0,
 };
 
+// The collider is anchored at the feet. Switching ends must keep the body
+// in the same volume so the launch does not overlap the departure platform.
+export function reverseGravity(player: PlayerState, dir: -1 | 1, speed: number): void {
+  if (player.gravDir === dir) return;
+  player.pos.y += dir * PHYS.height;
+  player.gravDir = dir;
+  player.vel.y = dir * speed;
+  player.grounded = false;
+  player.jumpBufferTimer = player.coyoteTimer = 0;
+}
+
 const JUMP_SPEED = Math.sqrt(2 * PHYS.gravity * PHYS.jumpHeight);
 
 export interface XZPoint {

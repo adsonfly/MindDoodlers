@@ -1,3 +1,4 @@
+import { painted, inlay } from "../chapterArt";
 /**
  * Level 2, Scenes C, D & E — Underground Bunker, Burrow Guardian Boss & Industrial Elevator
  * (`src/game/level2/bunkerWorld.ts`).
@@ -71,7 +72,7 @@ export function buildBunkerWorld(): BunkerWorldBuild {
     roughness: 0.88,
   });
   const floorStoneMat = pbrStd("#ffffff", {
-    map: texAshlarStone("#616b85", "#4c546d", "#222638", 219, [8, 8]),
+    map: painted("clockwork", 3),
     roughness: 0.84,
   });
   const rustIronMat = makePaintedMetalMat("#5a4842", 0.48);
@@ -94,6 +95,7 @@ export function buildBunkerWorld(): BunkerWorldBuild {
   floor.position.y = -0.25;
   floor.receiveShadow = true;
   root.add(floor);
+  inlay(root, "sun", 24, 0, .014, 0, "#ffbf5f", .65);
 
   // Walkable floor collider
   colliders.push({

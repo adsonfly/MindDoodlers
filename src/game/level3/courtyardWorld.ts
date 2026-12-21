@@ -1,3 +1,4 @@
+import { painted, inlay } from "../chapterArt";
 /**
  * Level 3 Scene A — Clockwork Courtyard & Fractured Gravity Bridge (`src/game/level3/courtyardWorld.ts`).
  *
@@ -93,8 +94,8 @@ export function buildCourtyardWorld(): CourtyardWorldBuild {
   const camBlockers: THREE.Object3D[] = [];
   const pool = createStylizedPool();
 
-  const stoneTex = texAshlarStone("#d8cec0", "#c2b5a2", "#473e39", 61, [5, 5]);
-  const grassTex = texPaintedGrass("#629b38", "#75b244", "#4a7c28", 131, [4, 4]);
+  const stoneTex = painted("limestone", 4);
+  const grassTex = painted("meadow", 4);
   const woodTex = texPaintedPlanks("#b87c45", "#a36834", "#2a1912", 29, [2, 2]);
   const stoneMat = pbrStd("#ffffff", { map: stoneTex, roughness: 0.86 });
   const darkStoneMat = pbrStd("#565c72", { roughness: 0.88 });
@@ -373,15 +374,7 @@ export function buildCourtyardWorld(): CourtyardWorldBuild {
   markNoInk(shockRing);
   root.add(shockRing);
 
-  // Distant floating sky spires & puffy clouds for sweeping horizon depth
-  addDistantFloatingPillars(root);
-  const clouds = addPuffyCloudCluster(root, [
-    [-26, 16, -42, 13],
-    [26, 18, -46, 14],
-    [0, 24, -62, 16],
-    [-34, 8, -14, 11],
-    [34, 10, -16, 11],
-  ]);
+  inlay(root, "clock", 12.5, 0, .045, 5, "#e3a032", .8);
 
   // Batch static world geometry by material (~120 -> ~22 draw calls!)
   mergeStaticMeshesByMaterial(root, [
@@ -448,9 +441,6 @@ export function buildCourtyardWorld(): CourtyardWorldBuild {
       shockRing.visible = false;
     }
 
-    for (let i = 0; i < clouds.length; i++) {
-      clouds[i].position.x += Math.sin(timeSec * 0.07 + i) * 0.004;
-    }
   };
 
   return {

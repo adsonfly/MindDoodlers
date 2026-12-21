@@ -1,3 +1,4 @@
+import { painted, flowerTrail, inlay } from "./chapterArt";
 /**
  * Level 1: The Glowing Flower — MindDoodlers: The Broken World (`src/game/level1.ts`).
  * Reference-grade stylized 3D world:
@@ -258,7 +259,7 @@ function addSculptedCliffRidge(
   const g = new THREE.Group();
   g.position.set(x, 0, z);
   for (let i = 0; i < 4; i++) {
-    const h = 3.2 + rnd() * 5.2;
+    const h = 2.2 + rnd() * 2.45;
     const r = 1.8 + rnd() * 1.4;
     const ox = (rnd() - 0.5) * 2.2;
     const oz = (i - 1.5) * 3.4 + (rnd() - 0.5) * 1.2;
@@ -342,28 +343,28 @@ export function buildLevel1(): Level1SceneRefs {
 
   // ---- Hand-Painted Stylized Reference Materials (clean low-frequency fields + crisp seams) ----
   const grassMat = pbrStd("#ffffff", {
-    map: texPaintedGrass("#6fb03b", "#86c84a", "#558f2b", 1337, [4, 4]),
+    map: painted("meadow", 2.8, 2.6),
     roughness: 0.86,
   });
-  const cliffRockMat = pbrStd("#ffffff", {
-    map: texAshlarStone("#b5a38d", "#998772", "#473e37", 55, [3, 4]),
+  const cliffRockMat = pbrStd("#9f99ae", {
+    map: painted("limestone", 3, 2),
     roughness: 0.88,
   });
   const cobbleMat = pbrStd("#ffffff", {
-    map: texAshlarStone("#e2d6c4", "#cfc0ab", "#594f47", 42, [3, 6]),
+    map: painted("limestone", 1, 3),
     roughness: 0.78,
   });
   const plankMat = pbrStd("#ffffff", {
     map: texPaintedPlanks("#cb8b4b", "#b9793c", "#2a1812", 12, [2, 2]),
     roughness: 0.76,
   });
-  const ruinStoneMat = pbrStd("#ffffff", {
-    map: texAshlarStone("#cfd8e2", "#b4c1d0", "#414e5e", 95, [3, 3]),
+  const ruinStoneMat = pbrStd("#bee2ff", {
+    map: painted("limestone"),
     roughness: 0.78,
   });
   const mountainRockMat = applyStylizedToon(
     new THREE.MeshLambertMaterial({
-      color: "#9a8e80",
+      color: "#657ba0",
       flatShading: true,
     }),
   );
@@ -383,7 +384,7 @@ export function buildLevel1(): Level1SceneRefs {
   pbrBox(root, 2.6, 0.07, 9.5, cobbleMat, 0, 0.01, 8.2, { radius: 0.02, cast: false });
   pbrBox(root, 3.6, 0.07, 2.0, cobbleMat, -1.7, 0.01, 4.2, { radius: 0.02, cast: false });
   addLanternPost(root, -1.65, 0, 10.6, plankMat, lanternIronMat, lanternBulbMat);
-  addLanternPost(root, -1.65, 0, 2.9, plankMat, lanternIronMat, lanternBulbMat);
+  addLanternPost(root, 1.65, 0, 2.9, plankMat, lanternIronMat, lanternBulbMat);
 
   // Hand-painted wooden signpost at clearing
   pbrCyl(root, 0.07, 0.095, 1.42, plankMat, 2.3, 0.71, 10.6);
@@ -471,8 +472,6 @@ export function buildLevel1(): Level1SceneRefs {
   addSculptedCliffRidge(root, -13.5, -16.0, 45, mountainRockMat, grassMat);
   addSculptedCliffRidge(root, 13.5, -16.0, 46, mountainRockMat, grassMat);
 
-  // Atmospheric distant floating rock pillars (`short12` / `short19` vista depth)
-  addDistantFloatingPillars(root);
 
   // ---- 3. Broken Wooden Bridge ----
   addTerrainBlock("bridge_stub_near", 2.5, 0.24, 2.2, plankMat, 0, -0.08, 1.6, "ground", 0.04);
@@ -489,7 +488,9 @@ export function buildLevel1(): Level1SceneRefs {
 
   // ---- 4. Checkpoint A: Blue Gravity Flower + Raised Glowing Gravity Reversal Pad ----
   const flower = makeGlowingFlower(root, -2.6, 0.0, 4.0, "#38bdf8", "#0ea5e9", false);
-  addGlowHalo(root, -2.6, 1.0, 4.0, "#38bdf8", 2.4, 0.65);
+  flower.group.scale.setScalar(1.23);
+  flower.head.rotation.x = .58;
+  addGlowHalo(root, -2.6, 1.18, 4.0, "#38bdf8", 2.6, 0.75);
   addInkHull(flower.group.children[0] as THREE.Mesh, 1.05, pool);
 
   // Raised beveled stone plinth + glowing cyan halo ring sitting proudly ABOVE the cobble floor (top = 0.045)
@@ -592,14 +593,19 @@ export function buildLevel1(): Level1SceneRefs {
   pbrBox(root, 8.6, 0.12, 0.28, cyanMossMat, -0.6, 6.18, -0.2, { radius: 0.04, cast: false });
 
   addTerrainBlock("overhead_2", 5.2, 1.0, 3.8, ruinStoneMat, 0.0, 6.7, -3.4, "overhead", 0.16);
-  pbrBox(root, 4.6, 0.12, 0.24, cyanMossMat, 0.0, 6.18, -3.4, { radius: 0.04, cast: false });
 
   addTerrainBlock("overhead_3", 7.4, 1.1, 5.0, ruinStoneMat, 0.0, 6.75, -8.9, "overhead", 0.18);
   pbrBox(root, 6.8, 0.12, 0.28, cyanMossMat, 0.0, 6.18, -6.7, { radius: 0.04, cast: false });
 
+  const columnMat = pbrStd("#d3e3ff", { map: painted("limestone", .55, 3.3), roughness: .87 });
+  const goldTrim = makePaintedMetalMat("#d59546", .35);
   // Ornate stepped stone pillars flanking the sky arches (solid obstacles!)
   for (const [px, pz] of [[-5.6, 4.4], [4.5, 4.4], [-4.8, -9.2], [4.8, -9.2]] as const) {
-    const pil = pbrBox(root, 1.15, 7.4, 1.15, ruinStoneMat, px, 3.6, pz, { radius: 0.1 });
+    const pil = pbrBox(root, 1.15, 7.4, 1.15, columnMat, px, 3.6, pz, { radius: .1 });
+    for (const y of [.66, 5.76]) {
+      pbrBox(root, 1.31, .15, 1.31, goldTrim, px, y, pz, {radius:.03});
+      pbrBox(root, 1.27, .18, 1.27, grassMat, px, y+.17, pz, {radius:.06});
+    }
     pbrBox(root, 1.5, 0.45, 1.5, ruinStoneMat, px, 0.22, pz, { radius: 0.06 });
     pbrBox(root, 1.45, 0.42, 1.45, ruinStoneMat, px, 6.95, pz, { radius: 0.06 });
     camBlockers.push(pil);
@@ -679,7 +685,7 @@ export function buildLevel1(): Level1SceneRefs {
   addTerrainBlock("tower_body", 3.3, 7.4, 3.3, towerMat, 0, 4.9, -18.8, "wall", 0.14);
   for (const bx of [-1.85, 1.85]) {
     for (const bz of [-17.05, -20.55]) {
-      pbrBox(root, 0.58, 7.2, 0.58, ruinStoneMat, bx, 4.4, bz, { radius: 0.06 });
+      pbrBox(root, 0.58, 7.2, 0.58, columnMat, bx, 4.4, bz, { radius: 0.06 });
     }
   }
   pbrBox(root, 3.9, 0.36, 3.9, ruinStoneMat, 0, 8.6, -18.8, { radius: 0.06 });
@@ -877,6 +883,10 @@ export function buildLevel1(): Level1SceneRefs {
     river,
     waterfallMesh,
   ]);
+  const updatePetals = flowerTrail(root);
+  inlay(root, "flower", 3.7, -1.4, 6.175, 3.55, "#45faff");
+  inlay(root, "flower", 3.2, 0, 6.175, -3.4, "#45faff");
+  inlay(root, "flower", 3.3, 0, 6.175, -8.75, "#ffdf70");
 
   // ---- Animation Update Loop ----
   const update = (
@@ -886,6 +896,7 @@ export function buildLevel1(): Level1SceneRefs {
     cutsceneT: number,
     openingAnomaly: number,
   ) => {
+    updatePetals(timeSec, _gravDir > 0);
     waterfallTex.offset.y = -(timeSec * 0.85) % 1;
     riverTex.offset.x = (timeSec * 0.12) % 1;
 
@@ -901,7 +912,7 @@ export function buildLevel1(): Level1SceneRefs {
       gr.scale.setScalar(sc);
       (gr.material as THREE.MeshBasicMaterial).opacity = Math.sin(cyc * Math.PI) * 0.78;
     }
-    gravityUpArrow.position.y = 1.35 + Math.sin(timeSec * 3.4) * 0.18;
+    gravityUpArrow.position.y = 2.08 + Math.sin(timeSec * 3.4) * 0.13;
     gravityUpArrow.rotation.y = timeSec * 1.6;
     padHaloMat.emissiveIntensity = 1.55 + Math.sin(timeSec * 3.6) * 0.35;
 
@@ -1006,6 +1017,9 @@ export function buildLevel1(): Level1SceneRefs {
     floatingRocks,
     clouds,
     update,
-    dispose: () => disposeObject3D(root),
+    dispose: () => {
+      root.traverse(node => { if (node instanceof THREE.InstancedMesh) node.dispose(); });
+      disposeObject3D(root);
+    },
   };
 }

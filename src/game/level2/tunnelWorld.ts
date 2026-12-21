@@ -44,24 +44,34 @@ function makeTunnelStripTex(): THREE.CanvasTexture {
     512,
     512,
     (g, w, h) => {
-      g.fillStyle = "#c9b8a3";
+      // Shadowed stone blocks, inset guide rails, and pools of lantern light.
+      // The shell's U coordinate wraps around the tunnel, with the road in its first third.
+      g.fillStyle = "#8c818c";
       g.fillRect(0, 0, w, h);
-      // Subtle longitudinal slide grooves & painted rock bands
-      for (let i = 0; i < 8; i++) {
-        g.fillStyle = i % 2 === 0 ? "rgba(255,250,240,0.12)" : "rgba(38,28,36,0.12)";
-        g.fillRect((i * w) / 8, 0, w / 8, h);
+      for (let row = 0; row < 9; row++) {
+        for (let col = -1; col < 17; col++) {
+          const x = (col + (row % 2) * .5) * w / 16, y = row * h / 9;
+          const l = 63 + Math.sin(row * 17 + col * 23) * 10;
+          g.fillStyle = "hsl(29 18% " + l + "%)";
+          g.beginPath(); g.roundRect(x+1, y+1, w/16-2, h/9-2, 5); g.fill();
+          g.fillStyle = "#fff5cf55"; g.fillRect(x+5, y+1, w/16-10, 2);
+        }
       }
-      g.strokeStyle = "rgba(36,23,38,0.22)";
-      g.lineWidth = 4;
-      for (let r = 0; r < 6; r++) {
-        const y = (r + 0.5) * (h / 6);
-        g.beginPath();
-        g.moveTo(0, y);
-        g.lineTo(w, y);
-        g.stroke();
+      const road = w/3;
+      g.fillStyle = "#c8c0b4"; g.fillRect(0, 0, road, h);
+      for (const x of [6, road-6, road/8, road*7/8]) {
+        g.fillStyle = "#4d4754"; g.fillRect(x-2,0,4,h);
+        g.fillStyle = "#ffe7a4"; g.fillRect(x-1,0,1.6,h);
       }
+      for (let y=0; y<h; y+=32) {
+        g.fillStyle = "#fff0b6";
+        for (const x of [road*.3, road*.7]) g.fillRect(x, y, 1.8, 15);
+      }
+      const wash = g.createLinearGradient(0,0,0,h);
+      wash.addColorStop(0,"#281c4766"); wash.addColorStop(.5,"#ffeab45c"); wash.addColorStop(1,"#281c4766");
+      g.fillStyle = wash; g.fillRect(0,0,w,h);
     },
-    { repeat: [2, 36] },
+    { repeat: [1, 1] },
   );
 }
 
@@ -189,7 +199,7 @@ function buildCurvedTunnelShellChunk(
       const wy = fy + frame.right[1] * lx + frame.up[1] * ly;
       const wz = fz + frame.right[2] * lx + frame.up[2] * ly;
       positions.push(wx, wy, wz);
-      uvs.push(j / ringSegs, d * 0.06);
+      uvs.push(j / ringSegs, d / 14 + .5);
 
       const isFloor = j <= 4 || j === cols - 1;
       tmpC.copy(isFloor ? floorC : wallC);
@@ -405,7 +415,8 @@ export function buildTunnelWorld(): TunnelWorldBuild {
       pushLocal(woodPostMats, -3.5, 2.4, 0);
       pushLocal(woodPostMats, 3.5, 2.4, 0);
       pushLocal(woodBeamMats, 0, 4.9, 0);
-      pushLocal(lampMats, d % 28 === 0 ? -3.1 : 3.1, 3.6, 0);
+      pushLocal(lampMats, -3.1, 3.6, 0, 0, 0, 0, 1.6, 1.8, 1.6);
+      pushLocal(lampMats, 3.1, 3.6, 0, 0, 0, 0, 1.6, 1.8, 1.6);
     } else if (d < 288) {
       pushLocal(podMats, d % 28 === 0 ? -3.6 : 3.6, 2.6, 0, 0, 0, 0, 0.8, 1.35, 0.8);
     } else if (d < 426) {

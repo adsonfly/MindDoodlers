@@ -673,7 +673,7 @@ export class Level03Controller {
     const dLen = Math.hypot(dx, dz) || 1;
     const nx = dx / dLen;
     const nz = dz / dLen;
-    this._desiredCamPos.set(this.player.pos.x + nx * 6.0, Math.max(3.4, this.player.pos.y + 3.8), this.player.pos.z + nz * 6.0);
+    this._desiredCamPos.set(this.player.pos.x + nx * 8.2, Math.max(3.4, this.player.pos.y + 3.8), this.player.pos.z + nz * 8.2);
     this._desiredCamLook.set(
       this.player.pos.x * 0.35 + focus.x * 0.65,
       this.player.pos.y * 0.25 + focus.y * 0.75,
@@ -893,7 +893,7 @@ export class Level03Controller {
       }
 
       heroMode = !this.player.grounded ? "shock" : this.player.speedRatio > 0.12 ? "walk" : "stand";
-      this.updateThirdPersonCam(rawDt, cw.colliders, 6.8, 1.8, 2.6);
+      this.updateThirdPersonCam(rawDt, cw.colliders, 7.4, 1.8, 2.25);
       cw.update(totalTime, rawDt, {
         activatedRelays: this.activatedRelays,
         bridgeRestored: bridgeReady,
@@ -957,7 +957,7 @@ export class Level03Controller {
       }
 
       heroMode = !this.player.grounded ? "shock" : this.player.speedRatio > 0.12 ? "walk" : "stand";
-      this.updateThirdPersonCam(rawDt, aw.colliders, 6.0, 2.0, 2.0, 9.6);
+      this.updateThirdPersonCam(rawDt, aw.colliders, 6.3, 2.0, 1.8, 9.6);
       aw.update(totalTime, this.player.pos.y, this.pulseShield.activeSec > 0);
     } else if (this.state === "GIANT_AWAKENING") {
       // =========================================================================

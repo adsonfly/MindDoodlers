@@ -1,0 +1,157 @@
+/* Shared adventure HUD. The controls remain DOM elements in the safe area. */
+.adventure {
+  --ink: #19162d;
+  --cream: #fff2ca;
+  --brass: #f6bf59;
+  --night: linear-gradient(158deg, #294763 0%, #152744 50%, #121b33 100%);
+  font-family: "Trebuchet MS", "Arial Rounded MT Bold", "Segoe UI", sans-serif;
+  color: var(--cream);
+}
+.adventure button { font: inherit; font-weight: 900; cursor: pointer; color: inherit; }
+.adventure button:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+.adventure button:not(:disabled):active { scale: .94; }
+.world-map { position: absolute; inset: 0; pointer-events: auto; background: #23365a url(/art/map.webp) center/cover; }
+.map-land {
+  position: absolute; width: min(100%, 224vh); height: 100%; left: 50%; top: 50%;
+  transform: translate(-50%,-50%); box-shadow: 0 0 32px #20162b88;
+}
+.map-land img { width: 100%; height: 100%; user-select: none; pointer-events: none; }
+.map-pin {
+  position: absolute; transform: translate(-50%,-50%); width: max(48px, 10vh); height: max(48px, 10vh);
+  display: grid; place-items: center; border: none; padding: 0; background: transparent;
+}
+.map-pin span, .sound-toggle, .story-btn, .adventure .pause-key {
+  display: flex; justify-content: center; gap: 7px; align-items: center;
+  background: var(--night); color: var(--cream); border-radius: 50%; border: 2px solid var(--cream);
+  box-shadow: 0 0 0 2px var(--ink), inset 0 2px #ffffff45, 0 4px 0 #19162d, 0 7px 12px #07183070;
+  text-shadow: 0 2px var(--ink);
+}
+.map-pin span { width: clamp(29px,7.8vh,56px); aspect-ratio: 1; font-size: clamp(15px,4.2vh,30px); }
+.map-pin[aria-pressed=true] span, .map-pin:hover span {
+  color: #391c17; text-shadow: 0 1px white; scale: 1.15;
+  background: radial-gradient(circle at 45% 20%,#fff845,#ffad0d 68%,#e7650b);
+  box-shadow: 0 0 0 2px #712b1f, 0 4px #812e0a, 0 0 16px 7px #ffda48a6;
+}
+.map-pin[aria-pressed=true]::before {
+  content: ""; position: absolute; top: -12%; width: 9px; height: 9px; transform: rotate(45deg);
+  background: #ffe449; border: 2px solid #fff8b9; box-shadow: 0 0 11px #fa3;
+  animation: waypoint 1.8s ease-in-out infinite;
+}
+@keyframes waypoint { 50% { translate: 0 -6px; } }
+.world-map .sound-toggle, .adventure .pause-key {
+  position: absolute; right: max(15px,env(safe-area-inset-right)); top: max(12px,env(safe-area-inset-top));
+  width: clamp(42px,8vh,64px); aspect-ratio: 1; padding: 0; pointer-events: auto;
+}
+.world-map .story-btn {
+  position: absolute; bottom: max(16px,env(safe-area-inset-bottom)); right: max(18px,env(safe-area-inset-right));
+  padding: 9px 15px; border-radius: 30px; font-size: clamp(14px,2.6vh,22px);
+}
+.map-start {
+  position: absolute; bottom: max(4.5%,calc(8px + env(safe-area-inset-bottom))); left: 50%;
+  transform: translateX(-50%); display: flex; flex-direction: column; align-items: center;
+}
+.map-start strong {
+  border-radius: 9px 9px 0 0; background: var(--night); border: 2px solid #ffdfa1; border-bottom: 0;
+  color: #fff8e1; padding: .19em 1.1em .44em; margin-bottom: -6px; white-space: nowrap;
+  font-size: clamp(14px,3.8vh,34px); text-shadow: 0 2px 1px var(--ink); box-shadow: 0 0 0 2px var(--ink);
+}
+.map-start button {
+  width: clamp(168px,51vh,420px); height: clamp(52px,14vh,125px); display:flex; align-items:center;
+  justify-content:center; gap: .28em; padding: 0; border-radius: 999px; position: relative;
+  color: #291530; font-size: clamp(32px,8.8vh,78px); letter-spacing: -.04em;
+  background: radial-gradient(ellipse at 50% -25%, #fffbd0 2%, #ffe654 45%, #ffad0d 75%, #ff8d0d 95%);
+  box-shadow: inset 0 3px 1px #fff9bf, inset 0 -5px 2px #ed7e10, 0 0 0 2px #fff5bc, 0 0 0 5px #3a1b2c, 0 6px 0 3px #9b3907, 0 8px 0 4px #42162b, 0 12px 17px #17082580;
+  border: 2px solid #bd5414; text-shadow: 0 2px #fffbad;
+}
+.map-start button::before {
+  content:""; position:absolute; top: 14%; left: 7%; width: 8%; height: 10%; border-radius:100%;
+  transform:rotate(-22deg); background: #fffce5;
+}
+.map-start button:hover { filter:brightness(1.08); }
+@media (max-aspect-ratio: 13/10) {
+  .map-land { height: 65vw; max-height: 100%; }
+  .world-map { background-image: linear-gradient(#183a60de,#1a1632f7),url(/art/map.webp); }
+  .map-start { bottom: 14%; }
+  .map-start button { width: min(66vw,330px); font-size: 8vw; height: 17vw; max-height: 86px; }
+  .map-start strong { font-size: clamp(14px,4vw,24px); }
+  .map-pin span { width: 6vw; min-width: 26px; font-size: 15px; }
+}
+.mission { display:flex; flex-direction: column; align-items:flex-start; gap:6px; max-width:min(43vw,410px); }
+.mission.battle { max-width: 27vw; }
+.mission .plaque, .adventure .enemy-life, .adventure .tip, .adventure .notice {
+  display: flex; gap: 7px; align-items: center; font-size: clamp(12px,2.9vh,18px); font-weight: 900;
+  background: linear-gradient(155deg,#214160f5,#101832ef); border-radius: 12px 16px 14px 9px;
+  padding: .42em .87em; line-height: 1.2; border: 1.5px solid #ffe5ab; color:#fff6da;
+  box-shadow: 0 0 0 1.5px #171326, 0 3px 0 #10132b, inset 0 2px #ffffff21, 0 4px 10px #14171a3d;
+  text-shadow: 0 1.5px #0b1021;
+}
+.mission .goal { font-size:clamp(13px,3.35vh,22px); }
+.mission .health { gap:3px; padding:3px 8px; }
+.mission .orbs { white-space:nowrap; display:flex; align-items:center; gap:.38em; margin-left: .45em; }
+.orbs i { width: 1em; height: 1em; border-radius:100%; border: 1px solid #fff7aa;
+  background: radial-gradient(circle at 30% 25%,#fff 5%,#ffec69 27%,#ffb305 65%,#d35b0a); box-shadow: 0 0 9px #ffbf26; }
+.mission .gold { color:#ffdf7a; }
+.mission .progress { max-width:100%; width:230px; display:block; font-size:12px; }
+.mission .progress div { display:flex; justify-content:space-between; gap:4px; }
+.mission .progress i { display:block; height:5px; margin-top:5px; background:#080d22; border-radius:5px; overflow:hidden; }
+.mission .progress b { display:block; height:100%; background:linear-gradient(90deg,#25cce3,#7cffe4); }
+.adventure .enemy-life { display:block; position:absolute; left:50%; top:0; transform:translateX(-50%); width:min(36vw,390px); }
+.enemy-life > div:first-child { gap:8px; }
+.enemy-life > div:first-child span:first-child { font-size:clamp(11px,2.85vh,16px)!important; }
+.enemy-life > div:first-child span+span { white-space:nowrap; font-size:clamp(10px,2.55vh,13px)!important; }
+.adventure .notice, .adventure .tip { position:absolute; left:50%; transform:translateX(-50%); text-align:center; pointer-events:none; }
+.adventure .notice { top:max(15px,env(safe-area-inset-top)); width:max-content; max-width:37vw; color:#ffe484; }
+.adventure .tip { bottom:max(19px,env(safe-area-inset-bottom)); max-width:40vw; font-size:clamp(12px,2.65vh,16px); }
+.adventure .key-guide { font-size:12px; text-align:center; color:var(--cream); line-height:1.55; }
+@media (pointer:coarse) { .adventure .key-guide { display:none; } }
+.adventure .pause-key { right:0; top:0; }
+.adventure .pause-key::before { content:""; box-sizing:border-box; width:16px; height:17px; border-left:5px solid var(--cream); border-right:5px solid var(--cream); }
+.adventure .stick { border-color:#ffeec2a8!important; background:radial-gradient(circle,#243249a6,#13233c7d)!important; box-shadow:inset 0 0 12px #0a143693; }
+.adventure .stick>div { background:radial-gradient(circle at 40% 18%,#fffce5,#d6c7aa)!important; box-shadow:0 3px 3px #192942ae; }
+.adventure .actions { --diameter:clamp(52px,min(9vw,18vh),92px); gap:clamp(8px,1.45vw,20px)!important; }
+.adventure .actions button {
+  border-radius:50%!important; border:2px solid #fff1cd!important; text-shadow:0 2px #12102688;
+  width:var(--diameter)!important; height:var(--diameter)!important; background-image:linear-gradient(160deg,#ffffff44,transparent 54%,#04092b59)!important;
+  box-shadow:0 0 0 2px #251b32, inset 0 2px 1px #fff7, inset 0 -5px 2px #04214766,0 4px 0 1px #211830,0 6px 9px #001b33aa!important;
+  font-size:clamp(10px,calc(var(--diameter)*.17),16px)!important; font-weight:900; color:var(--cream);
+  padding: 0!important; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  letter-spacing:-.02em; transition:scale .1s;
+}
+.actions button.jump {background-color:#132744eb!important}
+.actions button.interact, .actions button[data-testid=attack-btn] {
+  height:calc(var(--diameter)*1.2)!important; width:calc(var(--diameter)*1.2)!important;
+  font-size:clamp(12px,calc(var(--diameter)*.211),21px)!important;
+}
+.actions button.interact, .actions button[data-testid=pulse-btn]:enabled { background-color:#00aadc!important; }
+.actions button.interact svg { height:36%; color:var(--cream); filter:drop-shadow(0 2px 1px #194762); }
+.actions button.interact { box-shadow:0 0 0 3px #163353, inset 0 -6px #006890, inset 0 3px #b7ffff, 0 0 18px #61faff!important; }
+.actions button[data-testid=pulse-btn][data-active=true] { background-color:#98fae9!important; }
+.actions button[data-testid=attack-btn] { font-size:clamp(11px,calc(var(--diameter)*.17),18px)!important; }
+.actions button.interact.long { width:auto!important; height:auto!important; border-radius:18px!important; padding:12px 16px!important; font-size:clamp(12px,2.8vh,17px)!important; max-width:25vw; }
+.actions.crowded button.interact.long { position:absolute; right:0; bottom:calc(100% + 11px); width:max-content!important; }
+.adventure .field-hint { position:absolute; left:50%; transform:translateX(-50%); top: 22%; text-shadow:0 1px #19162d; color:#fff; text-align:center; }
+.adventure .pause-sheet, .adventure .results {
+  background:radial-gradient(ellipse at top,#244866 0%,#121c37 62%,#11142e 100%)!important;
+  border:2px solid #ffdb8d!important; box-shadow:0 0 0 3px #141129,0 18px 70px #0a142fad;
+}
+.adventure .results { border:none!important; overflow-y:auto; justify-content:safe center!important; }
+.adventure .results h2 { color:#ffe499; text-shadow:0 3px #141326; }
+.adventure .results button, .adventure .pause-sheet button { border-radius:23px!important; border:1px solid #ebcf94!important; box-shadow:inset 0 2px #ffffff28,0 2px #0a1026; }
+.adventure .results button:first-child, .adventure .pause-sheet > button:first-of-type {
+  background:linear-gradient(#ffe17b,#ffa82d)!important; color:#311730!important; border-color:#fff9bd!important;
+}
+@media(max-height:410px) {
+  .adventure .stick { scale:.85; transform-origin:left bottom; }
+  .adventure .actions { right:max(16px,env(safe-area-inset-right))!important; bottom:max(16px,env(safe-area-inset-bottom))!important; }
+  .adventure .results { padding:14px!important; }
+  .adventure .results button { padding:9px 15px!important; }
+}
+@media(max-width:740px) {
+  .adventure .enemy-life { width:37vw; padding:6px 9px; }
+  .adventure .mission .goal { font-size:12px; }
+  .adventure .notice { max-width:27vw; font-size:11px; left:60%; }
+  .adventure .tip { max-width:30vw; font-size:11px; }
+  .adventure .mission .progress { font-size:11px; }
+  .adventure .actions button[data-testid=pulse-btn] span { font-size:10px!important; }
+}
+@media(prefers-reduced-motion:reduce){ .map-pin[aria-pressed=true]::before{animation:none} }

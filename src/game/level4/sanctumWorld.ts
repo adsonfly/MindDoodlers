@@ -1,3 +1,4 @@
+import { painted, inlay } from "../chapterArt";
 /**
  * Level 4 Act 3 — The World-Eater Crown Sky-Sanctum (`src/game/level4/sanctumWorld.ts`).
  *
@@ -38,7 +39,8 @@ export function buildSanctumWorld(): SanctumWorldBuild {
   const colliders: BoxCollider[] = [];
 
   const floorMat = new THREE.MeshStandardMaterial({
-    map: texAshlarStone("#334155", "#1e293b", "#0b0f1c", 91, [6, 6]),
+    map: painted("rift", 3),
+    emissive: "#2a1a5f", emissiveIntensity: .42,
     roughness: 0.68,
     metalness: 0.22,
   });
@@ -53,6 +55,7 @@ export function buildSanctumWorld(): SanctumWorldBuild {
   deck.position.y = -0.9;
   deck.receiveShadow = true;
   root.add(deck);
+  inlay(root, "rift", 26.2, 0, .021, 0, "#ffdf76", .48);
   colliders.push({
     id: "sanctum_floor",
     minX: -SANCTUM_ARENA_RADIUS,

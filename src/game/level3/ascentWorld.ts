@@ -1,3 +1,4 @@
+import { painted, inlay } from "../chapterArt";
 /**
  * Level 3 Scene B — Clockwork Ascent (`src/game/level3/ascentWorld.ts`).
  *
@@ -63,7 +64,7 @@ export function buildAscentWorld(): AscentWorldBuild {
   const stoneTex = texAshlarStone("#565e78", "#434960", "#222636", 83, [6, 8]);
   const woodTex = texPaintedPlanks("#9e6b3d", "#875930", "#251710", 41, [2, 2]);
   const wallMat = pbrStd("#ffffff", { map: stoneTex, roughness: 0.9, side: THREE.BackSide });
-  const platStoneMat = pbrStd("#7e86a0", { roughness: 0.85 });
+  const platStoneMat = pbrStd("#ffffff", { map: painted("clockwork"), roughness: 0.75 });
   const woodMat = pbrStd("#ffffff", { map: woodTex, roughness: 0.82 });
   const brassMat = makePaintedMetalMat("#e0a93d", 0.3);
   const ironMat = makePaintedMetalMat("#3d4558", 0.42);
@@ -74,6 +75,11 @@ export function buildAscentWorld(): AscentWorldBuild {
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(11.8, 11.8, 32, 24, 1, true), wallMat);
   shaft.position.y = 14.5;
   root.add(shaft);
+  for (let i=0; i<6; i++) {
+    const a = i * Math.PI / 3;
+    const face = inlay(root, "clock", 7, 10.9*Math.sin(a), 5.2 + (i%2)*8, -10.9*Math.cos(a), "#ffd573");
+    face.rotation.set(0, -a, 0);
+  }
 
   // Horizontal structural brass rings + vertical wall columns
   for (const ry of [0.2, 8.0, 16.0, 24.0]) {
@@ -100,7 +106,7 @@ export function buildAscentWorld(): AscentWorldBuild {
   ) => {
     pbrBox(root, w, 0.55, d, mat, x, y - 0.275, z, { radius: 0.05, cast: false });
     if (accentBrass) {
-      pbrBox(root, w + 0.14, 0.12, d + 0.14, brassMat, x, y - 0.04, z, { cast: false });
+      pbrBox(root, w + 0.14, 0.12, d + 0.14, brassMat, x, y - 0.12, z, { cast: false });
     }
     colliders.push({
       id,
