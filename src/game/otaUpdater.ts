@@ -14,11 +14,29 @@ export interface OtaManifest {
   publishedAt?: string;
 }
 
-let initialized = false;
-let lastCheckAt = 0;
-let checkInFlight: Promise<void> | null = null;
+export interface PendingOtaInfo {
+  id: string;
+  version: string;
+}
 
-/** Compare dotted semver-like strings (e.g. "2.0.3" vs "2.0.2"). */
+export type OtaAction =
+  | { kind: "none" }
+  | { kind: "apply_cached"; bundleId: string; version: string }
+  | { kind: "download"; manifest: OtaManifest };
+
+let initialized = false;
+let lastSucceededCheckAt = 0;
+let checkInFlight: Promise<void> | null = null;
+let pendingUpdate: PendingOtaInfo | null = null;
+const readyListeners = new Set<(info: PendingOtaInfo | null) => void>();
+
+function notifyReadyListeners(): void {
+  for (const cb of readyListeners) {
+    cb(pendingUpdate);
+  }
+}
+
+/** Compare dotted semver-like strings (e.g. "3.0.4" vs "3.0.3"). */
 export function compareVersions(a: string, b: string): number {
   const pa = a.split("-")[0].split(".").map((n) => Number.parseInt(n, 10) || 0);
   const pb = b.split("-")[0].split(".").map((n) => Number.parseInt(n, 10) || 0);
@@ -32,28 +50,48 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-export function shouldDownloadOtaBundle(
+export function resolveOtaAction(
   manifest: OtaManifest | null | undefined,
   activeBundle: Pick<BundleInfo, "id" | "version">,
   nativeVersion: string,
-  cachedBundles: Pick<BundleInfo, "version" | "status">[] = [],
-): boolean {
-  if (!manifest || !manifest.version || !manifest.url) return false;
-  if (!manifest.url.startsWith("https://")) return false;
+  cachedBundles: Pick<BundleInfo, "id" | "version" | "status">[] = [],
+): OtaAction {
+  if (!manifest || !manifest.version || !manifest.url) return { kind: "none" };
+  if (!manifest.url.startsWith("https://")) return { kind: "none" };
 
   if (manifest.minNativeVersion && compareVersions(nativeVersion, manifest.minNativeVersion) < 0) {
-    return false;
+    return { kind: "none" };
   }
 
   const runningVersion = activeBundle.id === "builtin" ? nativeVersion : activeBundle.version;
   if (compareVersions(manifest.version, runningVersion) <= 0) {
-    return false;
+    return { kind: "none" };
   }
 
-  const alreadyQueued = cachedBundles.some(
-    (b) => b.version === manifest.version && b.status !== "error",
+  const readyCached = cachedBundles.find(
+    (b) => b.version === manifest.version && (b.status === "success" || b.status === "pending"),
   );
-  return !alreadyQueued;
+  if (readyCached) {
+    return { kind: "apply_cached", bundleId: readyCached.id, version: readyCached.version };
+  }
+
+  const downloading = cachedBundles.some(
+    (b) => b.version === manifest.version && b.status === "downloading",
+  );
+  if (downloading) {
+    return { kind: "none" };
+  }
+
+  return { kind: "download", manifest };
+}
+
+export function shouldDownloadOtaBundle(
+  manifest: OtaManifest | null | undefined,
+  activeBundle: Pick<BundleInfo, "id" | "version">,
+  nativeVersion: string,
+  cachedBundles: Pick<BundleInfo, "id" | "version" | "status">[] = [],
+): boolean {
+  return resolveOtaAction(manifest, activeBundle, nativeVersion, cachedBundles).kind === "download";
 }
 
 async function fetchManifest(): Promise<OtaManifest | null> {
@@ -73,37 +111,73 @@ async function fetchManifest(): Promise<OtaManifest | null> {
   };
 }
 
+async function stageOrApplyBundle(info: PendingOtaInfo): Promise<void> {
+  if (document.body.dataset.state === "title") {
+    pendingUpdate = null;
+    notifyReadyListeners();
+    await CapacitorUpdater.set({ id: info.id });
+    return;
+  }
+
+  await CapacitorUpdater.next({ id: info.id });
+  pendingUpdate = info;
+  notifyReadyListeners();
+}
+
+export async function applyPendingOtaUpdate(): Promise<void> {
+  if (!pendingUpdate || !Capacitor.isNativePlatform()) return;
+  const target = pendingUpdate;
+  pendingUpdate = null;
+  notifyReadyListeners();
+  await CapacitorUpdater.set({ id: target.id });
+}
+
+export function subscribeOtaReady(cb: (info: PendingOtaInfo | null) => void): () => void {
+  readyListeners.add(cb);
+  cb(pendingUpdate);
+  return () => {
+    readyListeners.delete(cb);
+  };
+}
+
 export async function checkForOtaUpdate(force = false): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+
   const now = Date.now();
-  if (!force && now - lastCheckAt < CHECK_COOLDOWN_MS) return;
+  if (!force && lastSucceededCheckAt > 0 && now - lastSucceededCheckAt < CHECK_COOLDOWN_MS) {
+    return;
+  }
   if (checkInFlight) return checkInFlight;
 
-  lastCheckAt = now;
   checkInFlight = (async () => {
     try {
-      const [{ bundle, native }, { bundles }, manifest] = await Promise.all([
+      const manifest = await fetchManifest();
+      if (!manifest) return;
+
+      // Only record cooldown timestamp after a live manifest response succeeds (offline checks never lock out!)
+      lastSucceededCheckAt = Date.now();
+
+      const [{ bundle, native }, { bundles }] = await Promise.all([
         CapacitorUpdater.current(),
         CapacitorUpdater.list(),
-        fetchManifest(),
       ]);
 
-      if (!shouldDownloadOtaBundle(manifest, bundle, native, bundles)) {
+      const action = resolveOtaAction(manifest, bundle, native, bundles);
+      if (action.kind === "none") return;
+
+      if (action.kind === "apply_cached") {
+        await stageOrApplyBundle({ id: action.bundleId, version: action.version });
         return;
       }
 
       const downloaded = await CapacitorUpdater.download({
-        url: manifest!.url,
-        version: manifest!.version,
-        checksum: manifest!.checksum,
+        url: action.manifest.url,
+        version: action.manifest.version,
+        checksum: action.manifest.checksum,
       });
 
-      // Apply right away if user is still on the Title screen; otherwise stage for next restart/background
-      if (document.body.dataset.state === "title") {
-        await CapacitorUpdater.set({ id: downloaded.id });
-      } else {
-        await CapacitorUpdater.next({ id: downloaded.id });
-      }
+      await stageOrApplyBundle({ id: downloaded.id, version: downloaded.version });
     } catch (err) {
       console.warn("[MindDoodlers OTA] Update check skipped:", err);
     } finally {
@@ -125,14 +199,16 @@ export async function initOtaUpdater(): Promise<void> {
     console.warn("[MindDoodlers OTA] notifyAppReady warning:", err);
   }
 
+  window.addEventListener("online", () => {
+    void checkForOtaUpdate(true);
+  });
+
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
       void checkForOtaUpdate(false);
     }
   });
 
-  // Delay first network check slightly so opening frame & AdMob init stay silky smooth
-  window.setTimeout(() => {
-    void checkForOtaUpdate(true);
-  }, 2500);
+  // Run initial check immediately on launch so online devices update right away
+  void checkForOtaUpdate(true);
 }

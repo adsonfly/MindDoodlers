@@ -8,6 +8,7 @@ import type { GraphicsQuality } from "../engine/style_core";
 import { initializeAdMob } from "./admob";
 import { AdMobReviveModal } from "./AdMobReviveModal";
 import { GameCanvas } from "./GameCanvas";
+import { applyPendingOtaUpdate, subscribeOtaReady, type PendingOtaInfo } from "./otaUpdater";
 import type { Level2State } from "./level2/types";
 import type { Level3State } from "./level3/types";
 import type { Level4State } from "./level4/types";
@@ -121,6 +122,15 @@ export const App: React.FC = () => {
   const [respawnSignal, setRespawnSignal] = useState(0);
   const [reviveAdSignal, setReviveAdSignal] = useState(0);
   const [declineAdRestartSignal, setDeclineAdRestartSignal] = useState(0);
+  const [otaReady, setOtaReady] = useState<PendingOtaInfo | null>(null);
+
+  useEffect(() => subscribeOtaReady(setOtaReady), []);
+
+  useEffect(() => {
+    if (otaReady && phase === "title") {
+      void applyPendingOtaUpdate();
+    }
+  }, [otaReady, phase]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -380,6 +390,30 @@ export const App: React.FC = () => {
             setDeclineAdRestartSignal((s) => s + 1);
           }}
         />
+      )}
+      {otaReady && (paused || phase === "complete") && (
+        <button
+          type="button"
+          onClick={() => void applyPendingOtaUpdate()}
+          style={{
+            position: "absolute",
+            top: 14,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 90,
+            padding: "8px 16px",
+            borderRadius: 999,
+            border: "1px solid rgba(125, 211, 252, 0.7)",
+            background: "rgba(15, 23, 42, 0.92)",
+            color: "#e0f2fe",
+            fontWeight: 700,
+            fontSize: 13,
+            boxShadow: "0 6px 20px rgba(0,0,0,0.45)",
+            cursor: "pointer",
+          }}
+        >
+          Update v{otaReady.version} ready · Tap to apply
+        </button>
       )}
     </div>
   );
