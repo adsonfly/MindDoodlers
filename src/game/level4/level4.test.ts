@@ -1,131 +1,151 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  CHASE_GATES,
-  CHASE_LANES,
-  CHASE_LENGTH,
-  CHASE_OBSTACLES,
-  CROWN_MAX_HP,
-  SKY_ARC_BOOST,
-  checkChaseObstacleHit,
-  createCrownBossState,
-  getChaseProgress,
-  getElevatorWaveBlueprint,
-  isPlayerHitByBeam,
-  loadLevel4Save,
-  resolveCrownPhase,
-  sampleSkyArcHeight,
-  saveLevel4Save,
-  spawnRiftDrone,
-  staggerCrownBoss,
-  stepCrownBoss,
-  stepRiftDrones,
-  stepStormWall,
-  strikeCrownBoss,
-  type SimpleStorage,
+  BIOME_COUNT,
+  BIOME_DURATION_SEC,
+  LANE_WIDTH,
+  OZ_BIOMES,
+  OZ_CHASE_DURATION_SEC,
+  SEGMENT_LENGTH,
+  applyStumbleToOgre,
+  checkChaseSegmentObstacle,
+  createOgreChaserState,
+  evaluateTrapStage,
+  evaluateTurnInput,
+  formatChaseClock,
+  getBiomeForTime,
+  getBiomeStartSegment,
+  getBiomeStartTime,
+  getChaseSegment,
+  getRunSpeedForTime,
+  laneToX,
+  snapLaneIndex,
+  stepOgreChaser,
 } from "./level4Logic";
+import { normalizeLevel4State } from "./types";
 
-function makeMemStorage(): SimpleStorage {
-  const map = new Map<string, string>();
-  return {
-    getItem: (k) => map.get(k) ?? null,
-    setItem: (k, v) => {
-      map.set(k, v);
-    },
-  };
-}
+test("legacy deep-link state names normalize cleanly to the new 4-act states", () => {
+  assert.equal(normalizeLevel4State("RIFT_ISLES"), "CAVE_HEIST");
+  assert.equal(normalizeLevel4State("SMASH_ARENA"), "OZ_CHASE");
+  assert.equal(normalizeLevel4State("ARCHITECT_INTRO"), "TRAP_ESCAPE");
+  assert.equal(normalizeLevel4State("ARCHITECT_BOSS"), "ALTAR_FINALE");
+  assert.equal(normalizeLevel4State("WORLD_REBORN"), "WORLD_REBORN");
+  assert.equal(normalizeLevel4State("LEVEL4_COMPLETE"), "LEVEL4_COMPLETE");
+  assert.equal(normalizeLevel4State("CAVE_HEIST"), "CAVE_HEIST");
+  assert.equal(normalizeLevel4State("unknown_value"), "CAVE_HEIST");
+});
 
-test("Act 1 Storm Chase gates, obstacles, and Sky-Arc height stay fair and ordered", () => {
-  assert.equal(CHASE_GATES.length, 3);
-  assert.ok(CHASE_GATES[0].z > CHASE_GATES[1].z && CHASE_GATES[1].z > CHASE_GATES[2].z);
-  assert.ok(CHASE_GATES[2].z > -CHASE_LENGTH);
-  assert.equal(getChaseProgress(0), 0);
-  assert.equal(getChaseProgress(-CHASE_LENGTH), 1);
+test("5-minute chase divides cleanly into 5 escalating biomes", () => {
+  assert.equal(OZ_CHASE_DURATION_SEC, 300);
+  assert.equal(BIOME_COUNT, 5);
+  assert.equal(OZ_BIOMES.length, 5);
 
-  // Every lane block leaves at least one open lane
-  for (const obs of CHASE_OBSTACLES) {
-    if (obs.kind === "block") {
-      assert.ok(obs.lanes.length < CHASE_LANES.length);
+  assert.equal(getBiomeForTime(0).name, "Giant's Cavern");
+  assert.equal(getBiomeForTime(60).name, "Emerald Gorge");
+  assert.equal(getBiomeForTime(120).name, "Cursed Jungle Ruins");
+  assert.equal(getBiomeForTime(180).name, "Sun-Scorched Canyon");
+  assert.equal(getBiomeForTime(240).name, "Trapbridge Approach");
+  assert.equal(getBiomeForTime(299.9).index, 4);
+  assert.equal(getBiomeForTime(400).index, 4);
+
+  // Speed escalates across biomes
+  assert.ok(getRunSpeedForTime(250, false, 0) > getRunSpeedForTime(10, false, 0));
+  assert.ok(getRunSpeedForTime(120, true, 0) > getRunSpeedForTime(120, false, 0));
+  assert.ok(getRunSpeedForTime(120, false, 0.5) < getRunSpeedForTime(120, false, 0));
+
+  for (let i = 0; i < BIOME_COUNT; i++) {
+    assert.equal(getBiomeStartTime(i), i * BIOME_DURATION_SEC);
+    assert.ok(getBiomeStartSegment(i) >= 0);
+  }
+});
+
+test("deterministic chase segment generator stays fair across all 5 biomes", () => {
+  // Opening launch segments must always be clear
+  assert.equal(getChaseSegment(0).obstacleKind, "none");
+  assert.equal(getChaseSegment(1).obstacleKind, "none");
+
+  let turnCount = 0;
+  let gateCount = 0;
+  for (let i = 0; i < 230; i++) {
+    const seg = getChaseSegment(i);
+    assert.equal(seg.length, SEGMENT_LENGTH);
+    if (seg.obstacleKind === "lane_block") {
+      // Every lane block segment MUST leave at least one open lane!
+      assert.ok(seg.blockedLanes.length < 3, `segment ${i} blocked all 3 lanes`);
+    }
+    if (seg.turnDir) {
+      turnCount++;
+      // Turns never combine with obstacles inside the same chunk
+      assert.equal(seg.obstacleKind, "none");
+    }
+    if (seg.obstacleKind === "crystal_gate") {
+      gateCount++;
     }
   }
-
-  // Sweeper hits grounded player and is safely jumped over
-  const sweeper = CHASE_OBSTACLES.find((o) => o.kind === "sweeper")!;
-  assert.equal(checkChaseObstacleHit(sweeper, 0, 0, sweeper.z), true);
-  assert.equal(checkChaseObstacleHit(sweeper, 0, 1.35, sweeper.z), false);
-
-  // Sky-Arc starts/ends cleanly at 0 and peaks at apexY
-  assert.ok(Math.abs(sampleSkyArcHeight(SKY_ARC_BOOST.startZ)) < 1e-6);
-  assert.ok(Math.abs(sampleSkyArcHeight(SKY_ARC_BOOST.endZ)) < 1e-6);
-  const midZ = (SKY_ARC_BOOST.startZ + SKY_ARC_BOOST.endZ) * 0.5;
-  assert.ok(Math.abs(sampleSkyArcHeight(midZ) - SKY_ARC_BOOST.apexY) < 0.01);
-
-  // Storm Wall holds back until chaseActive, then closes gap smoothly
-  const held = stepStormWall(20, 0, 1.0, false);
-  assert.equal(held.stormZ, 20);
-  assert.equal(held.caught, false);
-  const active = stepStormWall(10, 0, 2.0, true);
-  assert.ok(active.stormZ < 10);
+  assert.ok(turnCount >= 12, "should include plenty of 90° junction turns");
+  assert.ok(gateCount >= 5, "should include Candy-Crush crystal barrier gates");
 });
 
-test("Act 2 Rising Prism Elevator waves escalate with Two-Color Prisms & Rift Drones", () => {
-  const w1 = getElevatorWaveBlueprint(1);
-  const w2 = getElevatorWaveBlueprint(2);
-  const w3 = getElevatorWaveBlueprint(3);
-  assert.ok(w1.crystals.length >= 6 && w1.drones.length === 1);
-  assert.ok(w2.crystals.some((c) => c.kind === "gear") && w2.crystals.some((c) => c.kind === "shard"));
-  assert.equal(w2.drones.length, 2);
-  assert.ok(w3.crystals.length > w2.crystals.length && w3.drones.length === 3);
-
-  const drone = spawnRiftDrone(0, 2.0, 2);
-  drone.action = "dash";
-  drone.dashDirX = -1;
-  drone.dashDirZ = 0;
-  drone.x = 1.0;
-  drone.z = 0;
-  drone.timer = 0.25;
-  const hit = stepRiftDrones([drone], 0, 0, false, 0.05, 11);
-  assert.equal(hit.playerHit, true);
+test("forgiving 90-degree turn input buffer evaluates ok vs missed accurately", () => {
+  assert.equal(evaluateTurnInput("left", 10.0, "left", 0.5), "turn_ok");
+  assert.equal(evaluateTurnInput("right", 2.0, "right", 0.2), "turn_ok");
+  assert.equal(evaluateTurnInput("left", 15.0, "left", 0.5), "none");
+  assert.equal(evaluateTurnInput("left", -2.5, "right", 0.5), "turn_missed");
+  assert.equal(evaluateTurnInput(null, 0, "left", 0.5), "none");
 });
 
-test("Act 3 World-Eater Crown transitions phases, sweeps jumpable beams, and exposes core on stagger", () => {
-  const boss = createCrownBossState();
-  assert.equal(resolveCrownPhase(CROWN_MAX_HP), 1);
-  assert.equal(resolveCrownPhase(Math.round(CROWN_MAX_HP * 0.55)), 2);
-  assert.equal(resolveCrownPhase(Math.round(CROWN_MAX_HP * 0.22)), 3);
+test("obstacle collisions reward jumping logs, sliding arches, and pulsing crystal gates", () => {
+  const oz = SEGMENT_LENGTH * 0.56;
+  const logSeg = { ...getChaseSegment(0), obstacleKind: "jump_log" as const, blockedLanes: [-1, 0, 1] };
+  assert.equal(checkChaseSegmentObstacle(logSeg, oz, 0, 1.3, false, false, false).hit, "none");
+  assert.equal(checkChaseSegmentObstacle(logSeg, oz, 0, 0.1, false, false, false).hit, "stumble");
 
-  // Beam hits grounded player on ray, jumping safely clears it
-  assert.equal(isPlayerHitByBeam(0, 0, 0, 5, 0, 0, false), true);
-  assert.equal(isPlayerHitByBeam(0, 0, 0, 5, 1.3, 0, false), false);
+  const archSeg = { ...getChaseSegment(0), obstacleKind: "slide_arch" as const, blockedLanes: [-1, 0, 1] };
+  assert.equal(checkChaseSegmentObstacle(archSeg, oz, 0, 0, true, false, false).hit, "none");
+  assert.equal(checkChaseSegmentObstacle(archSeg, oz, 0, 0, false, false, false).hit, "stumble");
 
-  // Double beam in Phase 3 hits opposite side too
-  assert.equal(isPlayerHitByBeam(0, 0, 0, -5, 0, 0, false), false);
-  assert.equal(isPlayerHitByBeam(0, 0, 0, -5, 0, 0, true), true);
+  const gateSeg = { ...getChaseSegment(0), obstacleKind: "crystal_gate" as const };
+  assert.equal(checkChaseSegmentObstacle(gateSeg, oz, 0, 0, false, true, false).hit, "smash_gate");
+  assert.equal(checkChaseSegmentObstacle(gateSeg, oz, 0, 0, false, false, false).hit, "stumble");
+  assert.equal(checkChaseSegmentObstacle(gateSeg, oz, 0, 0, false, false, true).hit, "none");
 
-  // Phase 2 transition summons fresh prisms & restores shield
-  boss.hp = Math.round(CROWN_MAX_HP * 0.55);
-  const p2 = stepCrownBoss(boss, 0.05, 0, 0, 6, false, 13);
-  assert.equal(p2.phaseChangedTo, 2);
-  assert.equal(p2.summonPrisms, true);
-  assert.equal(boss.shieldActive, true);
-
-  // Shielded vs staggered damage multiplier
-  boss.x = 0;
-  boss.z = 0;
-  boss.y = 2.0;
-  const shielded = strikeCrownBoss(boss, 0, 2.5, 15);
-  staggerCrownBoss(boss, 3.5);
-  boss.y = 1.5;
-  const crit = strikeCrownBoss(boss, 0, 2.5, 15);
-  assert.ok(crit.dealt > shielded.dealt * 4);
-  assert.equal(crit.weakPoint, true);
+  const laneSeg = { ...getChaseSegment(0), obstacleKind: "lane_block" as const, blockedLanes: [-1, 0] };
+  assert.equal(checkChaseSegmentObstacle(laneSeg, oz, 1, 0, false, false, false).hit, "none");
+  assert.equal(checkChaseSegmentObstacle(laneSeg, oz, 0, 0, false, false, false).hit, "major");
 });
 
-test("saveLevel4Save and loadLevel4Save roundtrip cleanly", () => {
-  const store = makeMemStorage();
-  saveLevel4Save({ checkpoint: "CP3", bestTimeSec: 96, sagaCompleted: true }, store);
-  const loaded = loadLevel4Save(store);
-  assert.equal(loaded.checkpoint, "CP3");
-  assert.equal(loaded.bestTimeSec, 96);
-  assert.equal(loaded.sagaCompleted, true);
+test("Red Ogre Giant chaser gap closes on stumble and recovers on clean running", () => {
+  const ogre = createOgreChaserState();
+  const startGap = ogre.gapM;
+  const res1 = applyStumbleToOgre(ogre, false);
+  assert.equal(res1.caught, false);
+  assert.ok(ogre.gapM < startGap);
+  assert.equal(ogre.stumbleCount, 1);
+
+  const res2 = applyStumbleToOgre(ogre, true);
+  assert.equal(res2.caught, true);
+  assert.ok(ogre.gapM > 7);
+
+  // Clean run boost widens breathing room
+  const prevGap = ogre.gapM;
+  stepOgreChaser(ogre, 0.5, 5.0, true, false);
+  assert.ok(ogre.gapM >= prevGap);
+});
+
+test("lane mapping, trap climax staging, and clock formatting work properly", () => {
+  assert.equal(laneToX(-1), -LANE_WIDTH);
+  assert.equal(laneToX(0), 0);
+  assert.equal(laneToX(1), LANE_WIDTH);
+  assert.equal(snapLaneIndex(-2.0), -1);
+  assert.equal(snapLaneIndex(0.2), 0);
+  assert.equal(snapLaneIndex(2.2), 1);
+
+  assert.equal(evaluateTrapStage(0.8, false), "approach");
+  assert.equal(evaluateTrapStage(2.6, false), "cut");
+  assert.equal(evaluateTrapStage(1.5, true), "fall");
+  assert.equal(evaluateTrapStage(5.2, true), "done");
+
+  assert.equal(formatChaseClock(0), "00:00");
+  assert.equal(formatChaseClock(75), "01:15");
+  assert.equal(formatChaseClock(300), "05:00");
 });

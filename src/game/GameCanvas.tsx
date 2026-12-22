@@ -53,7 +53,7 @@ interface GameCanvasProps {
   startLevel3Signal: number;
   level3JumpRequest: { state: Level3State; seq: number } | null;
   startLevel4Signal: number;
-  level4JumpRequest: { state: Level4State; seq: number } | null;
+  level4JumpRequest: { state: Level4State; biome?: number; seq: number } | null;
   skipCutsceneSignal: number;
   respawnSignal: number;
   reviveAdSignal: number;
@@ -178,6 +178,17 @@ function hasHudChanged(prev: HudSnapshot | null, next: HudSnapshot): boolean {
       a4.playerMaxHp !== b4.playerMaxHp ||
       a4.gravDir !== b4.gravDir ||
       a4.beaconsActivated !== b4.beaconsActivated ||
+      a4.biomeIndex !== b4.biomeIndex ||
+      Math.floor(a4.chaseTimeSec) !== Math.floor(b4.chaseTimeSec) ||
+      a4.shardsCollected !== b4.shardsCollected ||
+      Math.round(a4.giantGapM * 2) !== Math.round(b4.giantGapM * 2) ||
+      a4.pendingTurnDir !== b4.pendingTurnDir ||
+      a4.trapPromptActive !== b4.trapPromptActive ||
+      a4.trapStage !== b4.trapStage ||
+      a4.powerupActive !== b4.powerupActive ||
+      a4.ogrePortraitUrl !== b4.ogrePortraitUrl ||
+      a4.altarSealBroken !== b4.altarSealBroken ||
+      a4.altarDiamondPlaced !== b4.altarDiamondPlaced ||
       a4.smashWave !== b4.smashWave ||
       a4.smashCrystalsLeft !== b4.smashCrystalsLeft ||
       a4.clonesActive !== b4.clonesActive ||
@@ -262,7 +273,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     startLevel3: () => void;
     jumpLevel3: (st: Level3State) => void;
     startLevel4: () => void;
-    jumpLevel4: (st: Level4State) => void;
+    jumpLevel4: (st: Level4State, biome?: number) => void;
     skipCutscene: () => void;
     respawn: () => void;
     reviveWithAd: () => void;
@@ -308,7 +319,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
   useEffect(() => {
     if (level4JumpRequest && level4JumpRequest.seq > 0) {
-      actionsRef.current?.jumpLevel4(level4JumpRequest.state);
+      actionsRef.current?.jumpLevel4(level4JumpRequest.state, level4JumpRequest.biome);
     }
   }, [level4JumpRequest]);
 
@@ -620,6 +631,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const level2OutOfHearts = qs.get("outOfHearts") === "1";
     const level3AtParam = qs.get("level3At") as Level3State | null;
     const level4AtParam = qs.get("level4At") as Level4State | null;
+    const level4BiomeParam = qs.get("level4Biome") !== null ? Number(qs.get("level4Biome")) : undefined;
     const bootLevel4 = qs.get("level") === "4" || Boolean(level4AtParam);
     const bootLevel3 = !bootLevel4 && (qs.get("level") === "3" || Boolean(level3AtParam));
     const bootLevel2 = !bootLevel4 && !bootLevel3 && (qs.get("level") === "2" || Boolean(level2AtParam));
@@ -628,7 +640,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       l4.root.visible = true;
       hero.group.visible = false;
       if (level4AtParam) {
-        l4.enterState(level4AtParam, { outOfHearts: level2OutOfHearts });
+        l4.enterState(level4AtParam, { outOfHearts: level2OutOfHearts, biome: level4BiomeParam });
       } else {
         l4.startFresh();
       }
@@ -932,7 +944,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       onPhaseChangeRef.current("playing");
     };
 
-    const jumpLevel4 = (st: Level4State) => {
+    const jumpLevel4 = (st: Level4State, biome?: number) => {
       stopVo();
       releaseStoryWorld();
       releaseLevel1();
@@ -943,14 +955,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       restoreGameplayAtmosphere();
       const l4 = ensureLevel4();
       l4.root.visible = true;
-      l4.enterState(st);
+      l4.enterState(st, { biome });
       if (!isSoftwareGl) renderer.compile(scene, camera);
       activeLevelRef.current = 4;
       onActiveLevelChangeRef.current(4);
       onPhaseChangeRef.current(
         st === "LEVEL4_COMPLETE"
           ? "complete"
-          : st === "ARCHITECT_INTRO" || st === "WORLD_REBORN"
+          : st === "CAVE_HEIST" || st === "WORLD_REBORN"
             ? "cutscene"
             : "playing",
       );

@@ -26,7 +26,7 @@ interface TouchHudProps {
   onStartLevel3: () => void;
   onJumpLevel3: (st: Level3State) => void;
   onStartLevel4: () => void;
-  onJumpLevel4: (st: Level4State) => void;
+  onJumpLevel4: (st: Level4State, biome?: number) => void;
   onReplay: () => void;
   onSkipCutscene: () => void;
   onRespawn: () => void;
@@ -63,12 +63,11 @@ function missionText(hud: HudSnapshot): string {
   if (tower?.state === "CLOCKWORK_ASCENT") return "Climb the tower";
   if (tower?.state === "GIANT_BOSS") return tower.bossStaggered ? "Strike the exposed core" :
     ["Hit the glowing wrist", "Use gravity anchors", "Shatter the red core"][tower.bossPhase-1] ?? hud.objective;
-  if (rift?.state === "RIFT_ISLES") return "Outrun the storm";
-  if (rift?.state === "SMASH_ARENA" && !hud.objective.includes("Breached")) {
-    return `Wave ${rift.smashWave}/${rift.smashWavesTotal} · ${rift.smashCrystalsLeft} prisms · ${rift.clonesActive} ${rift.clonesActive === 1 ? "drone" : "drones"}`;
-  }
-  if (rift?.state === "ARCHITECT_BOSS") return hud.objective.includes("EXPOSED") ? "Strike the open core" :
-    rift.bossShielded ? "Pulse to break the shield" : "Shatter the Crown";
+  if (rift?.state === "CAVE_HEIST") return "Steal the Sacred Diamond";
+  if (rift?.state === "OZ_CHASE") return `${rift.biomeName} · ◆ ${rift.shardsCollected}`;
+  if (rift?.state === "TRAP_ESCAPE") return rift.trapStage === "fall" || rift.trapStage === "done" ? "The Giant fell!" : "Spring the trap!";
+  if (rift?.state === "ALTAR_FINALE") return rift.altarSealBroken ? "Place the Diamond in the Altar" : "Shatter the Crystal Seal";
+  if (rift?.state === "WORLD_REBORN") return "The World is Restored!";
   return hud.objective;
 }
 
@@ -76,8 +75,11 @@ function missionHint(hud: HudSnapshot) {
   if (hud.nearbyInteractable || !hud.hint) return null;
   if (hud.activeLevel === 1) return hud.gravDir > 0 ? "Jump toward the gold flower" :
     hud.objective.includes("Tower") ? "Stand on the glowing rune" : "Find the blue flower";
-  if (hud.level4?.state === "RIFT_ISLES") return "Jump beams • Pulse gates";
-  if (hud.level4?.state === "SMASH_ARENA") return null;
+  if (hud.level4?.state === "OZ_CHASE") {
+    if (hud.level4.pendingTurnDir) return hud.level4.pendingTurnDir === "left" ? "◀ TURN LEFT!" : "TURN RIGHT! ▶";
+    return hud.hint;
+  }
+  if (hud.level4?.state === "TRAP_ESCAPE" || hud.level4?.state === "ALTAR_FINALE") return hud.hint;
   if (hud.level3?.state === "CLOCKWORK_ASCENT") return "Pulse slows pendulums";
   if (hud.level3?.state === "TOWER_COURTYARD") return hud.level3.relaysActivated < 2 ? "Visit both gold rings" : null;
   if (hud.level2?.state === "TOWN_EXPLORE") return null;
@@ -91,12 +93,17 @@ function Mission({ hud }: {hud: HudSnapshot}) {
   const progress = l2?.hudMode === "chase" ?
     {label: `Obstacle ${l2.chaseObstacleIndex}/${l2.chaseObstaclesTotal}`, value:l2.chaseProgress, right:l2.chaseSpeed+" m/s"} :
     l3?.hudMode === "ascent" ? {label:"Tier "+l3.ascentTier+"/3", value:l3.ascentProgress, right:l3.checkpoint} :
-    l4?.state === "RIFT_ISLES" ? {label:`Gates ${l4.beaconsActivated}/${l4.beaconsTotal}`, value:l4.chaseProgress??0, right:(l4.chaseStormGap??99)<8?"Storm close!":""} : null;
+    l4?.state === "OZ_CHASE" ? {
+      label: `Biome ${l4.biomeIndex + 1}/5 · ${l4.biomeName}`,
+      value: l4.chaseProgress ?? 0,
+      right: `${String(Math.floor(l4.chaseTimeSec / 60)).padStart(2, "0")}:${String(Math.floor(l4.chaseTimeSec) % 60).padStart(2, "0")} / 05:00`,
+    } : null;
   return (
     <div className={stats?.hudMode === "combat" ? "mission battle" : "mission"}>
       {stats && <div className="plaque health" aria-label={`Health ${stats.playerHp} of ${stats.playerMaxHp}`} data-hearts={stats.playerHp}>
         {Array.from({length: stats.playerMaxHp}, (_,i) => <HeartPip key={i} filled={i<stats.playerHp}/>)}
         {(l2?.hasCore || l3?.hasCore) && <span className="gold">◆ Core</span>}
+        {l4?.carryingDiamond && <span style={{ color: "#67e8f9", fontWeight: 900, fontSize: 12 }}>◆ Diamond</span>}
       </div>}
       <div className="plaque goal" title={hud.objective}>
         {missionText(hud)}
@@ -154,6 +161,58 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   const isCinematic = hud.phase === "opening" || hud.phase === "cutscene";
   const isOutOfHearts = Boolean(l2?.outOfHearts || l3?.outOfHearts || l4?.outOfHearts);
   const controlsVisible = hud.phase === "playing" && !isOutOfHearts && !paused;
+  const ozChaseActive = Boolean(l4?.state === "OZ_CHASE" && controlsVisible);
+
+  // Temple Run: Oz-style touch swipe gestures (left/right/up/down)
+  useEffect(() => {
+    if (!ozChaseActive) return;
+    let startX = 0;
+    let startY = 0;
+    let timer: number | null = null;
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+    };
+    const onEnd = (e: TouchEvent) => {
+      if (e.changedTouches.length < 1) return;
+      const dx = e.changedTouches[0].clientX - startX;
+      const dy = e.changedTouches[0].clientY - startY;
+      if (Math.hypot(dx, dy) < 28) return;
+      clearTimer();
+      if (Math.abs(dx) > Math.abs(dy)) {
+        touchInputRef.current.moveX = dx > 0 ? 1 : -1;
+        timer = window.setTimeout(() => {
+          touchInputRef.current.moveX = 0;
+        }, 160);
+      } else if (dy < 0) {
+        touchInputRef.current.jumpPressed = true;
+        timer = window.setTimeout(() => {
+          touchInputRef.current.jumpPressed = false;
+        }, 160);
+      } else {
+        touchInputRef.current.duckPressed = true;
+        touchInputRef.current.duckHeld = true;
+        timer = window.setTimeout(() => {
+          touchInputRef.current.duckPressed = false;
+          touchInputRef.current.duckHeld = false;
+        }, 220);
+      }
+    };
+    window.addEventListener("touchstart", onStart, { passive: true });
+    window.addEventListener("touchend", onEnd, { passive: true });
+    return () => {
+      clearTimer();
+      window.removeEventListener("touchstart", onStart);
+      window.removeEventListener("touchend", onEnd);
+    };
+  }, [ozChaseActive, touchInputRef]);
 
   const syncJoyDom = useCallback((kx: number, ky: number, active: boolean, sprint: boolean) => {
     const knob = joyKnobRef.current;
@@ -447,10 +506,132 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             {/* Top-Left Cluster: Vitality + Objective */}
             <Mission hud={hud} />
 
+            {/* Level 4 Oz Chase: Red Ogre Giant Danger Portrait & 90° Turn Telegraph */}
+            {l4 && l4.state === "OZ_CHASE" && (
+              <div
+                style={{
+                  position: "absolute",
+                  top: 66,
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: 6,
+                  pointerEvents: "none",
+                }}
+              >
+                {l4.pendingTurnDir && (
+                  <div
+                    data-testid="turn-warning-banner"
+                    style={{
+                      background: "linear-gradient(135deg, rgba(245,158,11,0.95), rgba(220,38,38,0.95))",
+                      color: "#fff",
+                      border: "2.5px solid #fef08a",
+                      borderRadius: 12,
+                      padding: "6px 18px",
+                      fontSize: 16,
+                      fontWeight: 900,
+                      letterSpacing: 1.5,
+                      boxShadow: "0 6px 20px rgba(0,0,0,0.45)",
+                    }}
+                  >
+                    {l4.pendingTurnDir === "left" ? "◀ TURN LEFT!" : "TURN RIGHT! ▶"}
+                  </div>
+                )}
+                {l4.powerupActive && (
+                  <div
+                    style={{
+                      background: "rgba(15, 23, 42, 0.85)",
+                      color: l4.powerupActive === "shield" ? "#38bdf8" : l4.powerupActive === "magnet" ? "#c084fc" : "#facc15",
+                      border: "1.5px solid currentColor",
+                      borderRadius: 999,
+                      padding: "3px 12px",
+                      fontSize: 12,
+                      fontWeight: 900,
+                      letterSpacing: 1,
+                    }}
+                  >
+                    {l4.powerupActive.toUpperCase()} · {Math.ceil(l4.powerupTimeLeft)}s
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Transparent-Cutout Red Ogre Danger Meter (bottom-right above controls during chase) */}
+            {l4 && l4.state === "OZ_CHASE" && (
+              <div
+                data-testid="ogre-danger-badge"
+                style={{
+                  position: "absolute",
+                  top: 66,
+                  right: 16,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "4px 12px 4px 6px",
+                  borderRadius: 14,
+                  background: l4.giantGapM < 4.2 ? "rgba(185, 28, 28, 0.88)" : "rgba(15, 23, 42, 0.72)",
+                  border: l4.giantGapM < 4.2 ? "2px solid #fca5a5" : "1.5px solid rgba(255,255,255,0.22)",
+                  pointerEvents: "none",
+                }}
+              >
+                {l4.ogrePortraitUrl && (
+                  <img
+                    src={l4.ogrePortraitUrl}
+                    alt="Red Ogre Giant"
+                    style={{ width: 42, height: 42, objectFit: "contain", filter: "drop-shadow(0 2px 4px rgba(0,0,0,0.65))" }}
+                  />
+                )}
+                <div style={{ lineHeight: 1.15 }}>
+                  <div style={{ fontSize: 10, fontWeight: 800, color: "#fca5a5", letterSpacing: 1 }}>
+                    {l4.giantGapM < 4.2 ? "GIANT CLOSE!" : "GIANT GAP"}
+                  </div>
+                  <div style={{ fontSize: 15, fontWeight: 900, color: "#fff", fontVariantNumeric: "tabular-nums" }}>
+                    {l4.giantGapM.toFixed(1)}m
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Act 3 Trapbridge Rope-Cut Action Banner */}
+            {l4 && l4.state === "TRAP_ESCAPE" && l4.trapPromptActive && (
+              <button
+                type="button"
+                data-testid="cut-rope-btn"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  sound.unlock();
+                  touchInputRef.current.attackPressed = true;
+                  touchInputRef.current.gravityPulsePressed = true;
+                }}
+                style={{
+                  position: "absolute",
+                  bottom: 120,
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  background: "linear-gradient(135deg, #facc15, #f97316)",
+                  color: "#1e1b4b",
+                  border: "3px solid #fffbeb",
+                  borderRadius: 16,
+                  padding: "14px 32px",
+                  fontSize: 18,
+                  fontWeight: 900,
+                  letterSpacing: 1,
+                  boxShadow: "0 10px 30px rgba(245,158,11,0.55)",
+                  cursor: "pointer",
+                  pointerEvents: "auto",
+                }}
+              >
+                ✂ SLASH THE ROPE LATCH!
+              </button>
+            )}
+
             {/* Top-Center: Boss / Thief Health Bar (Level 2, 3 & 4) */}
             {((l2 && l2.hudMode === "combat" && l2.enemyName) ||
               (l3 && l3.hudMode === "combat" && l3.bossName) ||
-              (l4 && l4.hudMode === "combat" && l4.bossName)) && (() => {
+              (l4 && l4.hudMode === "chase" && l4.bossName)) && (() => {
               const name = l2 ? l2.enemyName! : l3 ? l3.bossName! : l4!.bossName!;
               const hp = l2 ? l2.enemyHp : l3 ? l3.bossHp : l4!.bossHp;
               const maxHp = l2 ? l2.enemyMaxHp : l3 ? l3.bossMaxHp : l4!.bossMaxHp;
@@ -719,10 +900,10 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             {/* Gravity Pulse / Flip / Detonate Button (Levels 2, 3 & 4) */}
             {((l2 && (l2.hudMode === "chase" || l2.hudMode === "combat")) ||
               (l3 && (l3.hudMode === "explore" || l3.hudMode === "ascent" || l3.hudMode === "combat")) ||
-              (l4 && (l4.hudMode === "explore" || l4.hudMode === "smash" || l4.hudMode === "combat"))) && (() => {
+              (l4 && (l4.hudMode === "explore" || l4.hudMode === "chase" || l4.hudMode === "smash"))) && (() => {
               const pData = l2 ?? l3 ?? l4!;
               const isRiftFlip = false;
-              const isSmashMode = Boolean(l4 && (l4.state === "SMASH_ARENA" || l4.state === "RIFT_ISLES"));
+              const isSmashMode = Boolean(l4 && (l4.state === "OZ_CHASE" || l4.state === "ALTAR_FINALE"));
               const readyOrbs = pData.readyChainOrbs ?? 0;
               const pulseLocked = isSmashMode && readyOrbs > 0
                 ? false
@@ -1005,39 +1186,75 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
                 <button
                   onClick={() => {
-                    onJumpLevel4("RIFT_ISLES");
+                    onJumpLevel4("CAVE_HEIST");
                     onTogglePause();
                   }}
                   style={smallMenuBtnStyle}
                 >
-                  Sky-Bridge
+                  Cave Heist
                 </button>
                 <button
                   onClick={() => {
-                    onJumpLevel4("SMASH_ARENA");
+                    onJumpLevel4("OZ_CHASE", 0);
                     onTogglePause();
                   }}
                   style={smallMenuBtnStyle}
                 >
-                  Prism Elevator
+                  Cavern Chase
                 </button>
                 <button
                   onClick={() => {
-                    onJumpLevel4("ARCHITECT_INTRO");
+                    onJumpLevel4("OZ_CHASE", 1);
                     onTogglePause();
                   }}
                   style={smallMenuBtnStyle}
                 >
-                  Crown Intro
+                  Emerald Gorge
                 </button>
                 <button
                   onClick={() => {
-                    onJumpLevel4("ARCHITECT_BOSS");
+                    onJumpLevel4("OZ_CHASE", 2);
                     onTogglePause();
                   }}
                   style={smallMenuBtnStyle}
                 >
-                  World-Eater
+                  Jungle Ruins
+                </button>
+                <button
+                  onClick={() => {
+                    onJumpLevel4("OZ_CHASE", 3);
+                    onTogglePause();
+                  }}
+                  style={smallMenuBtnStyle}
+                >
+                  Scorch Canyon
+                </button>
+                <button
+                  onClick={() => {
+                    onJumpLevel4("OZ_CHASE", 4);
+                    onTogglePause();
+                  }}
+                  style={smallMenuBtnStyle}
+                >
+                  Trapbridge
+                </button>
+                <button
+                  onClick={() => {
+                    onJumpLevel4("TRAP_ESCAPE");
+                    onTogglePause();
+                  }}
+                  style={smallMenuBtnStyle}
+                >
+                  Trap Scene
+                </button>
+                <button
+                  onClick={() => {
+                    onJumpLevel4("ALTAR_FINALE");
+                    onTogglePause();
+                  }}
+                  style={smallMenuBtnStyle}
+                >
+                  Altar Finale
                 </button>
               </div>
             ) : hud.activeLevel === 3 ? (
@@ -1212,13 +1429,13 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
           {hud.activeLevel === 4 && l4 ? (
             <>
               <div style={{ fontSize: 12, fontWeight: 800, color: "#c4b5fd", letterSpacing: 2.5 }}>
-                LEVEL 4 COMPLETE · SAGA FINALE
+                LEVEL 4 COMPLETE · THE STOLEN DIAMOND
               </div>
               <h2 style={{ margin: "6px 0 8px", fontSize: "clamp(26px, 4.5vw, 44px)", fontWeight: 900 }}>
-                The Shattered Rift Restored!
+                The Sacred Diamond Returned!
               </h2>
               <p style={{ margin: "0 0 20px", maxWidth: 540, color: "#cbd5e1", fontSize: 15, lineHeight: 1.5 }}>
-                The World-Eater Crown shatters. Sunlight pours through the clouds, and the Broken World is whole again.
+                You outsmarted the Red Ogre Giant, escaped all 5 biomes, and placed the Sacred Diamond back into the Ancient Altar. Sunlight restores the Broken World!
               </p>
               <div style={{ display: "flex", gap: 14, marginBottom: 24, flexWrap: "wrap", justifyContent: "center" }}>
                 <div style={statCardStyle}>
@@ -1228,15 +1445,15 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                   </div>
                 </div>
                 <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>HEARTS LEFT</div>
+                  <div style={{ fontSize: 11, color: "#94a3b8" }}>SHARDS</div>
                   <div style={{ fontSize: 20, fontWeight: 900, color: "#38bdf8", fontVariantNumeric: "tabular-nums" }}>
-                    {l4.playerHp}
+                    {l4.shardsCollected}
                   </div>
                 </div>
                 <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>BOSS RETRIES</div>
+                  <div style={{ fontSize: 11, color: "#94a3b8" }}>STUMBLES</div>
                   <div style={{ fontSize: 20, fontWeight: 900, color: "#fde047", fontVariantNumeric: "tabular-nums" }}>
-                    {l4.bossRetries}
+                    {l4.stumbleCount}
                   </div>
                 </div>
               </div>

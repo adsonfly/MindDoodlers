@@ -11,7 +11,7 @@ import { GameCanvas } from "./GameCanvas";
 import { applyPendingOtaUpdate, subscribeOtaReady, type PendingOtaInfo } from "./otaUpdater";
 import type { Level2State } from "./level2/types";
 import type { Level3State } from "./level3/types";
-import type { Level4State } from "./level4/types";
+import { normalizeLevel4State, type Level4State } from "./level4/types";
 import {
   detectRealMobile,
   loadGraphicsQuality,
@@ -54,7 +54,7 @@ export const App: React.FC = () => {
   const initialAutostart = qs.get("autostart") === "1";
   const initialLevel2At = qs.get("level2At") as Level2State | null;
   const initialLevel3At = qs.get("level3At") as Level3State | null;
-  const initialLevel4At = qs.get("level4At") as Level4State | null;
+  const initialLevel4At = qs.get("level4At") ? normalizeLevel4State(qs.get("level4At")) : null;
   const bootLevel4 = qs.get("level") === "4" || Boolean(initialLevel4At);
   const bootLevel3 = !bootLevel4 && (qs.get("level") === "3" || Boolean(initialLevel3At));
   const bootLevel2 = !bootLevel4 && !bootLevel3 && (qs.get("level") === "2" || Boolean(initialLevel2At));
@@ -75,7 +75,7 @@ export const App: React.FC = () => {
   const initialBootPhase: GamePhase = bootLevel4
     ? initialLevel4At === "LEVEL4_COMPLETE"
       ? "complete"
-      : initialLevel4At === "ARCHITECT_INTRO" || initialLevel4At === "WORLD_REBORN"
+      : initialLevel4At === "CAVE_HEIST" || initialLevel4At === "WORLD_REBORN"
         ? "cutscene"
         : "playing"
     : bootLevel3
@@ -117,7 +117,7 @@ export const App: React.FC = () => {
   const [startLevel3Signal, setStartLevel3Signal] = useState(0);
   const [level3JumpRequest, setLevel3JumpRequest] = useState<{ state: Level3State; seq: number } | null>(null);
   const [startLevel4Signal, setStartLevel4Signal] = useState(0);
-  const [level4JumpRequest, setLevel4JumpRequest] = useState<{ state: Level4State; seq: number } | null>(null);
+  const [level4JumpRequest, setLevel4JumpRequest] = useState<{ state: Level4State; biome?: number; seq: number } | null>(null);
   const [skipCutsceneSignal, setSkipCutsceneSignal] = useState(0);
   const [respawnSignal, setRespawnSignal] = useState(0);
   const [reviveAdSignal, setReviveAdSignal] = useState(0);
@@ -286,12 +286,12 @@ export const App: React.FC = () => {
           setSavedLevel(updated.currentLevel);
           setStartLevel4Signal((s) => s + 1);
         }}
-        onJumpLevel4={(st) => {
+        onJumpLevel4={(st, biome) => {
           requestLandscape();
           setPaused(false);
           const updated = setPersistedCurrentLevel(4);
           setSavedLevel(updated.currentLevel);
-          setLevel4JumpRequest((prev) => ({ state: st, seq: (prev?.seq ?? 0) + 1 }));
+          setLevel4JumpRequest((prev) => ({ state: st, biome, seq: (prev?.seq ?? 0) + 1 }));
         }}
         onReplay={() => {
           setPaused(false);

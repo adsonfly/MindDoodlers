@@ -1,638 +1,532 @@
 /**
- * Pure, Unit-Testable Logic for Level 4 — Collapse of the Sky Citadel (`src/game/level4/level4Logic.ts`).
+ * Pure, deterministic gameplay logic for Level 4 — The Stolen Diamond (`src/game/level4/level4Logic.ts`).
  *
  * Covers:
- *  - Act 1 (Sky-Bridge Storm Chase): 176m crumbling sky-bridge, Rift Storm Wall, 3 Crystal Barrier Gates
- *    (Candy-Crush chain blast openings), lane blocks, jumpable sweepers, and auto-framed Sky-Arc boost ring.
- *  - Act 2 (Rising Prism Elevator): 3 escalating waves of Two-Color Prisms + hovering Rift Drones.
- *  - Act 3 (The World-Eater Crown): 3-phase celestial crown boss with sweeping laser beams, Prism Rain
- *    shield-breaks, Skyfall Slam shockwaves, Sky-Pylon overloads, and blazing exposed-core combos.
+ *  - 5 streaming biomes across the 5-minute (300s) Temple Run: Oz auto-run chase
+ *  - Deterministic chunk generator with fair obstacles, crystal gates, 90° turns, guiding shards & power-ups
+ *  - Turn input buffer math so swiping just before or during a corner feels crisp & forgiving
+ *  - Red Ogre Giant chasing gap / stumble / lunge / hit logic
+ *  - Trap-hole escape climax sequence
+ *  - Altar of Restoration seal & placement helpers
+ *  - Persistent biome checkpoint save/load
  */
-import type { ChainOrbKind } from "../chainCombat";
-import { clampToCircle } from "../physics";
-import type { CrownBossState, Level4CheckpointId, Level4SaveData, RiftDroneState } from "./types";
+import type {
+  ChaseObstacleKind,
+  ChasePowerupKind,
+  ChaseSegmentBlueprint,
+  ChaseTurnDir,
+  Level4CheckpointId,
+  Level4SaveData,
+} from "./types";
 
-export const LEVEL4_SAVE_KEY = "minddoodlers_level4_save_v2";
-export const CHASE_LENGTH = 176;
-export const CHASE_HALF_WIDTH = 5.1;
-export const CHASE_LANES: readonly number[] = [-3.0, 0, 3.0];
+export const LEVEL4_SAVE_KEY = "rift_level4_stolen_diamond_v1";
 
-export const ELEVATOR_RADIUS = 12.2;
-export const ELEVATOR_TOTAL_WAVES = 3;
-export const DRONE_COLLISION_RADIUS = 0.65;
+/** Total duration of the Temple Run: Oz chase (5 minutes = 300 seconds). */
+export const OZ_CHASE_DURATION_SEC = 300;
+/** Each biome lasts 60 seconds (5 biomes total). */
+export const BIOME_DURATION_SEC = 60;
+export const BIOME_COUNT = 5;
 
-export const SANCTUM_ARENA_RADIUS = 14.2;
-export const CROWN_MAX_HP = 240;
-export const CROWN_COLLISION_RADIUS = 2.15;
-export const CROWN_BEAM_LENGTH = 14.2;
+export const LANE_WIDTH = 2.65;
+export const ROAD_HALF_WIDTH = 4.35;
+export const SEGMENT_LENGTH = 20;
 
-export const DEFAULT_LEVEL4_SAVE: Level4SaveData = {
-  checkpoint: "CP1",
-  bestTimeSec: null,
-  sagaCompleted: false,
-};
-
-export interface SimpleStorage {
-  getItem(k: string): string | null;
-  setItem(k: string, v: string): void;
+export interface BiomeDefinition {
+  index: 0 | 1 | 2 | 3 | 4;
+  id: string;
+  name: string;
+  subtitle: string;
+  checkpointId: Level4CheckpointId;
+  baseSpeed: number;
+  maxSpeed: number;
+  fogColor: string;
+  groundHex: string;
+  wallHex: string;
+  accentHex: string;
+  skyTop: string;
+  skyHorizon: string;
+  chapterArt: 1 | 2 | 3 | 4;
+  paintedSurface: "meadow" | "limestone" | "clockwork" | "rift";
+  hasTorches: boolean;
+  hasWaterfalls: boolean;
+  hasVines: boolean;
+  hasEmbers: boolean;
 }
 
-export function loadLevel4Save(storage?: SimpleStorage): Level4SaveData {
-  try {
-    const store = storage ?? (typeof window !== "undefined" ? window.localStorage : undefined);
-    const raw = store?.getItem(LEVEL4_SAVE_KEY);
-    if (!raw) return { ...DEFAULT_LEVEL4_SAVE };
-    const parsed = JSON.parse(raw) as Partial<Level4SaveData>;
-    const cp: Level4CheckpointId =
-      parsed.checkpoint === "CP3" || parsed.checkpoint === "CP2" ? parsed.checkpoint : "CP1";
+export const OZ_BIOMES: readonly BiomeDefinition[] = [
+  {
+    index: 0,
+    id: "cavern",
+    name: "Giant's Cavern",
+    subtitle: "Escape the waking cave!",
+    checkpointId: "CP1",
+    baseSpeed: 13.0,
+    maxSpeed: 14.2,
+    fogColor: "#2a1b18",
+    groundHex: "#6f5c4e",
+    wallHex: "#493730",
+    accentHex: "#ff9b3d",
+    skyTop: "#1f1419",
+    skyHorizon: "#573222",
+    chapterArt: 2,
+    paintedSurface: "limestone",
+    hasTorches: true,
+    hasWaterfalls: false,
+    hasVines: false,
+    hasEmbers: true,
+  },
+  {
+    index: 1,
+    id: "gorge",
+    name: "Emerald Gorge",
+    subtitle: "Sunlit cliffs & sharp turns!",
+    checkpointId: "CP2",
+    baseSpeed: 14.2,
+    maxSpeed: 15.6,
+    fogColor: "#8ed3ef",
+    groundHex: "#7db34b",
+    wallHex: "#557d3b",
+    accentHex: "#38bdf8",
+    skyTop: "#2f80ed",
+    skyHorizon: "#cbeeff",
+    chapterArt: 1,
+    paintedSurface: "meadow",
+    hasTorches: false,
+    hasWaterfalls: true,
+    hasVines: true,
+    hasEmbers: false,
+  },
+  {
+    index: 2,
+    id: "ruins",
+    name: "Cursed Jungle Ruins",
+    subtitle: "Smash the crystal gates!",
+    checkpointId: "CP3",
+    baseSpeed: 15.2,
+    maxSpeed: 16.5,
+    fogColor: "#46685e",
+    groundHex: "#648252",
+    wallHex: "#4a5648",
+    accentHex: "#22d3ee",
+    skyTop: "#1b4332",
+    skyHorizon: "#98c1a3",
+    chapterArt: 1,
+    paintedSurface: "meadow",
+    hasTorches: true,
+    hasWaterfalls: false,
+    hasVines: true,
+    hasEmbers: false,
+  },
+  {
+    index: 3,
+    id: "canyon",
+    name: "Sun-Scorched Canyon",
+    subtitle: "The Giant is gaining!",
+    checkpointId: "CP4",
+    baseSpeed: 16.2,
+    maxSpeed: 17.6,
+    fogColor: "#e6a36b",
+    groundHex: "#c98650",
+    wallHex: "#8c4a2e",
+    accentHex: "#fb923c",
+    skyTop: "#b84f26",
+    skyHorizon: "#ffd291",
+    chapterArt: 2,
+    paintedSurface: "limestone",
+    hasTorches: true,
+    hasWaterfalls: false,
+    hasVines: false,
+    hasEmbers: true,
+  },
+  {
+    index: 4,
+    id: "trapbridge",
+    name: "Trapbridge Approach",
+    subtitle: "Lure him to the chasm!",
+    checkpointId: "CP5",
+    baseSpeed: 17.0,
+    maxSpeed: 18.6,
+    fogColor: "#452c54",
+    groundHex: "#5d586e",
+    wallHex: "#3e374f",
+    accentHex: "#facc15",
+    skyTop: "#24193c",
+    skyHorizon: "#c4714f",
+    chapterArt: 4,
+    paintedSurface: "clockwork",
+    hasTorches: true,
+    hasWaterfalls: false,
+    hasVines: false,
+    hasEmbers: true,
+  },
+] as const;
+
+export function getBiomeForTime(chaseTimeSec: number): BiomeDefinition {
+  const idx = Math.max(0, Math.min(BIOME_COUNT - 1, Math.floor(chaseTimeSec / BIOME_DURATION_SEC)));
+  return OZ_BIOMES[idx];
+}
+
+export function getRunSpeedForTime(chaseTimeSec: number, boostActive: boolean, stumbledTimer: number): number {
+  const biome = getBiomeForTime(chaseTimeSec);
+  const localT = Math.max(0, Math.min(1, (chaseTimeSec % BIOME_DURATION_SEC) / BIOME_DURATION_SEC));
+  let speed = biome.baseSpeed + (biome.maxSpeed - biome.baseSpeed) * localT;
+  if (boostActive) speed *= 1.32;
+  if (stumbledTimer > 0) speed *= 0.68;
+  return Number(speed.toFixed(2));
+}
+
+function hashSeed(n: number): number {
+  let x = (n + 0x6d2b79f5) | 0;
+  x = Math.imul(x ^ (x >>> 15), x | 1);
+  x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+  return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+}
+
+/**
+ * Generates a deterministic, guaranteed-fair Temple Run: Oz segment for `index`.
+ * Segment 0..1 are always clear launch lanes so the player starts smoothly right after the Cave Heist!
+ */
+export function getChaseSegment(index: number): ChaseSegmentBlueprint {
+  const safeIdx = Math.max(0, Math.floor(index));
+  // Map segment index (~15.5m/s * 60s / 20m ≈ 46 segments/biome)
+  const biomeIdx = Math.min(BIOME_COUNT - 1, Math.floor(safeIdx / 46)) as 0 | 1 | 2 | 3 | 4;
+  const localIdx = safeIdx % 46;
+  const r1 = hashSeed(safeIdx * 13 + 7);
+  const r2 = hashSeed(safeIdx * 29 + 31);
+  const r3 = hashSeed(safeIdx * 47 + 97);
+
+  // Opening runway and biome gate breathing room
+  const isBiomeGate = localIdx === 0 && safeIdx > 0;
+  if (safeIdx <= 1 || isBiomeGate) {
     return {
-      checkpoint: cp,
-      bestTimeSec: typeof parsed.bestTimeSec === "number" && Number.isFinite(parsed.bestTimeSec) ? parsed.bestTimeSec : null,
+      index: safeIdx,
+      biomeIndex: biomeIdx,
+      length: SEGMENT_LENGTH,
+      turnDir: null,
+      obstacleKind: "none",
+      blockedLanes: [],
+      shardLane: 0,
+      shardArc: "flat",
+      shardCount: 5,
+      powerup: isBiomeGate ? { kind: "shield", lane: 0, zFrac: 0.62 } : null,
+      propSeed: safeIdx * 17,
+      isBiomeGate,
+    };
+  }
+
+  // Sharp 90° junction turns every ~7–9 segments (never right back-to-back!)
+  const wantsTurn = localIdx > 3 && localIdx < 43 && localIdx % 8 === 4;
+  if (wantsTurn) {
+    const turnDir: ChaseTurnDir = r1 < 0.5 ? "left" : "right";
+    return {
+      index: safeIdx,
+      biomeIndex: biomeIdx,
+      length: SEGMENT_LENGTH,
+      turnDir,
+      obstacleKind: "none",
+      blockedLanes: [],
+      shardLane: 0,
+      shardArc: "flat",
+      shardCount: 4,
+      powerup: null,
+      propSeed: safeIdx * 19,
+      isBiomeGate: false,
+    };
+  }
+
+  // Crystal Barrier Gates appear prominently in Jungle Ruins & every biome climax!
+  const isCrystalGate =
+    (biomeIdx === 2 && localIdx % 9 === 6) ||
+    (biomeIdx !== 2 && localIdx === 20);
+
+  let obstacleKind: ChaseObstacleKind = "none";
+  let blockedLanes: number[] = [];
+  let shardLane = Math.floor(r2 * 3) - 1;
+  let shardArc: "flat" | "jump" | "slide" = "flat";
+
+  if (isCrystalGate) {
+    obstacleKind = "crystal_gate";
+    blockedLanes = [];
+    shardLane = 0;
+    shardArc = "flat";
+  } else if (r1 < 0.22) {
+    obstacleKind = "jump_log";
+    blockedLanes = [-1, 0, 1];
+    shardArc = "jump";
+  } else if (r1 < 0.44) {
+    obstacleKind = "slide_arch";
+    blockedLanes = [-1, 0, 1];
+    shardArc = "slide";
+  } else if (r1 < 0.64) {
+    obstacleKind = "gap_pit";
+    blockedLanes = [-1, 0, 1];
+    shardLane = 0;
+    shardArc = "jump";
+  } else if (r1 < 0.90) {
+    obstacleKind = "lane_block";
+    // Always leave AT LEAST 1 open lane guaranteed!
+    if (r3 < 0.34) {
+      blockedLanes = [-1, 0];
+      shardLane = 1;
+    } else if (r3 < 0.67) {
+      blockedLanes = [0, 1];
+      shardLane = -1;
+    } else {
+      blockedLanes = [-1, 1];
+      shardLane = 0;
+    }
+    shardArc = "flat";
+  } else {
+    obstacleKind = "none";
+    shardArc = "flat";
+  }
+
+  let powerup: { kind: ChasePowerupKind; lane: number; zFrac: number } | null = null;
+  if (localIdx % 13 === 7 && obstacleKind !== "gap_pit") {
+    const pRoll = hashSeed(safeIdx * 61 + 5);
+    const kind: ChasePowerupKind = pRoll < 0.36 ? "magnet" : pRoll < 0.72 ? "shield" : "boost";
+    powerup = { kind, lane: shardLane, zFrac: 0.25 };
+  }
+
+  return {
+    index: safeIdx,
+    biomeIndex: biomeIdx,
+    length: SEGMENT_LENGTH,
+    turnDir: null,
+    obstacleKind,
+    blockedLanes,
+    shardLane,
+    shardArc,
+    shardCount: 5,
+    powerup,
+    propSeed: safeIdx * 23,
+    isBiomeGate: false,
+  };
+}
+
+/**
+ * Checks whether a queued turn input succeeds for the active corner segment.
+ * Forgiving window: player can press/swipe Left/Right as early as 11m before the corner edge!
+ */
+export function evaluateTurnInput(
+  segmentTurnDir: ChaseTurnDir | null,
+  distToTurnM: number,
+  queuedTurn: ChaseTurnDir | null,
+  queuedTurnTimer: number,
+): "none" | "turn_ok" | "turn_missed" {
+  if (!segmentTurnDir) return "none";
+  if (distToTurnM <= 11.5 && distToTurnM >= -1.8 && queuedTurn === segmentTurnDir && queuedTurnTimer > 0) {
+    return "turn_ok";
+  }
+  if (distToTurnM < -1.8) {
+    return "turn_missed";
+  }
+  return "none";
+}
+
+export interface ObstacleHitResult {
+  hit: "none" | "stumble" | "major" | "smash_gate";
+  reason: string;
+}
+
+/**
+ * Fair collision evaluation for a player on an Oz Chase segment.
+ * `localZ` goes from `0` (entry) to `SEGMENT_LENGTH` (exit). Obstacle sits centered at `z = SEGMENT_LENGTH * 0.56`.
+ */
+export function checkChaseSegmentObstacle(
+  seg: ChaseSegmentBlueprint,
+  localZ: number,
+  playerLane: number,
+  playerY: number,
+  isSliding: boolean,
+  isPulsingOrBoosting: boolean,
+  gateAlreadySmashed: boolean,
+): ObstacleHitResult {
+  if (seg.obstacleKind === "none") return { hit: "none", reason: "" };
+  const oz = seg.length * 0.56;
+  const dist = Math.abs(localZ - oz);
+
+  if (seg.obstacleKind === "crystal_gate") {
+    if (gateAlreadySmashed || dist > 1.75) return { hit: "none", reason: "" };
+    if (isPulsingOrBoosting) {
+      return { hit: "smash_gate", reason: "" };
+    }
+    return { hit: "stumble", reason: "Clashed with the Crystal Gate!" };
+  }
+
+  if (seg.obstacleKind === "jump_log") {
+    if (dist > 0.95) return { hit: "none", reason: "" };
+    if (playerY >= 0.82) return { hit: "none", reason: "" };
+    return { hit: "stumble", reason: "Tripped on a fallen log!" };
+  }
+
+  if (seg.obstacleKind === "slide_arch") {
+    if (dist > 1.05) return { hit: "none", reason: "" };
+    if (isSliding || playerY < -0.1) return { hit: "none", reason: "" };
+    return { hit: "stumble", reason: "Clipped the low stone arch!" };
+  }
+
+  if (seg.obstacleKind === "gap_pit") {
+    if (dist > 1.85) return { hit: "none", reason: "" };
+    if (playerY >= 0.45 || isPulsingOrBoosting) return { hit: "none", reason: "" };
+    return { hit: "major", reason: "Fell into the gorge chasm!" };
+  }
+
+  if (seg.obstacleKind === "lane_block") {
+    if (dist > 1.25) return { hit: "none", reason: "" };
+    if (seg.blockedLanes.includes(playerLane)) {
+      return { hit: "major", reason: "Slammed into a stone barrier!" };
+    }
+    return { hit: "none", reason: "" };
+  }
+
+  return { hit: "none", reason: "" };
+}
+
+export interface OgreChaserState {
+  gapM: number; // distance behind hero (ideal ~7.5m, danger < 3.6m, caught <= 0.6m)
+  swinging: boolean;
+  swingTimer: number;
+  roarCooldown: number;
+  stumbleCount: number;
+}
+
+export function createOgreChaserState(): OgreChaserState {
+  return {
+    gapM: 7.4,
+    swinging: false,
+    swingTimer: 0,
+    roarCooldown: 4.5,
+    stumbleCount: 0,
+  };
+}
+
+export function stepOgreChaser(
+  state: OgreChaserState,
+  dt: number,
+  cleanRunSec: number,
+  boostActive: boolean,
+  hasStumbledRecently: boolean,
+): { caught: boolean; roared: boolean } {
+  let roared = false;
+  state.roarCooldown = Math.max(0, state.roarCooldown - dt);
+  if (state.swingTimer > 0) {
+    state.swingTimer = Math.max(0, state.swingTimer - dt);
+    state.swinging = state.swingTimer > 0;
+  }
+
+  // Clean running slowly restores breathing room up to 7.8m (boost pushes to 10.5m!).
+  // Stumbling lets the Giant surge menacingly closer!
+  const targetGap = boostActive ? 10.5 : hasStumbledRecently ? 2.4 : cleanRunSec > 4 ? 7.8 : 5.8;
+  const pullSpeed = hasStumbledRecently ? 3.2 : boostActive ? 4.5 : 0.75;
+  state.gapM += (targetGap - state.gapM) * Math.min(1, dt * (pullSpeed * 0.45));
+
+  if (state.gapM < 3.8 && state.roarCooldown <= 0) {
+    state.roarCooldown = 5.5;
+    roared = true;
+  }
+
+  if (state.gapM <= 0.65) {
+    state.swinging = true;
+    state.swingTimer = 0.65;
+    state.gapM = 8.4; // reset distance after club strike
+    return { caught: true, roared: true };
+  }
+  return { caught: false, roared };
+}
+
+export function applyStumbleToOgre(state: OgreChaserState, isMajor: boolean): { caught: boolean } {
+  state.stumbleCount += 1;
+  state.gapM = Math.max(0.4, state.gapM - (isMajor ? 4.8 : 3.2));
+  state.swinging = true;
+  state.swingTimer = 0.55;
+  if (state.gapM <= 0.8) {
+    state.gapM = 8.4;
+    return { caught: true };
+  }
+  return { caught: false };
+}
+
+/**
+ * Computes which lane index (-1, 0, 1) corresponds to a horizontal X coordinate.
+ */
+export function snapLaneIndex(x: number): -1 | 0 | 1 {
+  if (x < -LANE_WIDTH * 0.5) return -1;
+  if (x > LANE_WIDTH * 0.5) return 1;
+  return 0;
+}
+
+export function laneToX(lane: number): number {
+  return Math.max(-1, Math.min(1, Math.round(lane))) * LANE_WIDTH;
+}
+
+/** Maps a biome index (0..4) to the starting segment index for instant biome jumps & checkpoints. */
+export function getBiomeStartSegment(biomeIndex: number): number {
+  const clamped = Math.max(0, Math.min(BIOME_COUNT - 1, Math.floor(biomeIndex)));
+  return clamped * 46;
+}
+
+export function getBiomeStartTime(biomeIndex: number): number {
+  const clamped = Math.max(0, Math.min(BIOME_COUNT - 1, Math.floor(biomeIndex)));
+  return clamped * BIOME_DURATION_SEC;
+}
+
+/** Default save state */
+export function defaultLevel4Save(): Level4SaveData {
+  return {
+    checkpoint: "CP1",
+    biomeCheckpoint: 0,
+    bestTimeSec: null,
+    bestShards: 0,
+    sagaCompleted: false,
+  };
+}
+
+export function loadLevel4Save(): Level4SaveData {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(LEVEL4_SAVE_KEY) : null;
+    if (!raw) return defaultLevel4Save();
+    const parsed = JSON.parse(raw) as Partial<Level4SaveData>;
+    const biome =
+      typeof parsed.biomeCheckpoint === "number" && parsed.biomeCheckpoint >= 0 && parsed.biomeCheckpoint <= 4
+        ? (Math.floor(parsed.biomeCheckpoint) as 0 | 1 | 2 | 3 | 4)
+        : 0;
+    return {
+      checkpoint: parsed.checkpoint ?? OZ_BIOMES[biome].checkpointId,
+      biomeCheckpoint: biome,
+      bestTimeSec: typeof parsed.bestTimeSec === "number" ? parsed.bestTimeSec : null,
+      bestShards: typeof parsed.bestShards === "number" ? parsed.bestShards : 0,
       sagaCompleted: Boolean(parsed.sagaCompleted),
     };
   } catch {
-    return { ...DEFAULT_LEVEL4_SAVE };
+    return defaultLevel4Save();
   }
 }
 
-export function saveLevel4Save(data: Level4SaveData, storage?: SimpleStorage): void {
+export function saveLevel4Save(data: Level4SaveData): void {
   try {
-    const store = storage ?? (typeof window !== "undefined" ? window.localStorage : undefined);
-    store?.setItem(LEVEL4_SAVE_KEY, JSON.stringify(data));
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(LEVEL4_SAVE_KEY, JSON.stringify(data));
+    }
   } catch {
-    // Ignore storage restrictions
+    // ignore storage quota errors
   }
 }
 
-// =========================================================================
-// ACT 1 — THE SHATTERING SKY-BRIDGE (STORM CHASE + CHAIN GATES)
-// =========================================================================
-export interface ChaseGateSpec {
-  readonly id: string;
-  readonly z: number;
-  readonly label: string;
+export function formatChaseClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 }
 
-export const CHASE_GATES: readonly ChaseGateSpec[] = [
-  { id: "gate_1", z: -46, label: "Shatter First Crystal Gate!" },
-  { id: "gate_2", z: -98, label: "Shatter Twin Crystal Gate!" },
-  { id: "gate_3", z: -148, label: "Shatter Citadel Lock Gate!" },
-] as const;
-
-export const SKY_ARC_BOOST = {
-  startZ: -68,
-  endZ: -84,
-  apexY: 4.8,
-} as const;
-
-export interface ChaseObstacleSpec {
-  readonly id: string;
-  readonly kind: "sweeper" | "block";
-  readonly z: number;
-  /** Blocked lane indices (0 = left -3, 1 = center 0, 2 = right +3). Empty for full-width sweeper. */
-  readonly lanes: readonly number[];
-  readonly label?: string;
-}
-
-export const CHASE_OBSTACLES: readonly ChaseObstacleSpec[] = [
-  { id: "obs_1", kind: "sweeper", z: -18, lanes: [0, 1, 2], label: "JUMP!" },
-  { id: "obs_2", kind: "block", z: -32, lanes: [1], label: "DODGE!" },
-  { id: "obs_3", kind: "block", z: -58, lanes: [0, 2], label: "CENTER!" },
-  // -68 to -84 is the cinematic Sky-Arc Boost Tunnel!
-  { id: "obs_4", kind: "sweeper", z: -88, lanes: [0, 1, 2], label: "JUMP!" },
-  { id: "obs_5", kind: "block", z: -112, lanes: [0, 1], label: "RIGHT!" },
-  { id: "obs_6", kind: "block", z: -124, lanes: [1, 2], label: "LEFT!" },
-  { id: "obs_7", kind: "sweeper", z: -135, lanes: [0, 1, 2], label: "JUMP!" },
-  { id: "obs_8", kind: "block", z: -160, lanes: [0], label: "DODGE!" },
-] as const;
-
-export function getChaseProgress(playerZ: number): number {
-  return Math.max(0, Math.min(1, -playerZ / CHASE_LENGTH));
-}
-
-export function stepStormWall(
-  stormZ: number,
-  playerZ: number,
-  dt: number,
-  chaseActive: boolean,
-): { stormZ: number; caught: boolean; gap: number } {
-  if (!chaseActive) {
-    return { stormZ, caught: false, gap: stormZ - playerZ };
+/** Trap Climax state helper */
+export function evaluateTrapStage(
+  timer: number,
+  ropeCut: boolean,
+): "approach" | "cut" | "fall" | "done" {
+  if (!ropeCut) {
+    return timer < 2.2 ? "approach" : "cut";
   }
-  const progress = getChaseProgress(playerZ);
-  // Base chase speed rises with progress, with gentle rubber-banding if player falls way behind or sprints way ahead
-  let speed = 5.4 + progress * 2.2;
-  const gapNow = stormZ - playerZ;
-  if (gapNow > 24) {
-    speed += Math.min(6.5, (gapNow - 24) * 0.45);
-  }
-  const nextStormZ = stormZ - speed * dt;
-  const nextGap = nextStormZ - playerZ;
-  return {
-    stormZ: nextStormZ,
-    caught: nextGap <= 0.85,
-    gap: Math.max(0, nextGap),
-  };
-}
-
-/** Smooth parabolic arc height when riding the Sky-Arc Boost Tunnel (-68 -> -84). */
-export function sampleSkyArcHeight(z: number): number {
-  if (z > SKY_ARC_BOOST.startZ || z < SKY_ARC_BOOST.endZ) return 0;
-  const t = (SKY_ARC_BOOST.startZ - z) / (SKY_ARC_BOOST.startZ - SKY_ARC_BOOST.endZ);
-  return Math.sin(t * Math.PI) * SKY_ARC_BOOST.apexY;
-}
-
-export function checkChaseObstacleHit(
-  obs: ChaseObstacleSpec,
-  playerX: number,
-  playerY: number,
-  playerZ: number,
-): boolean {
-  if (Math.abs(playerZ - obs.z) > 0.95) return false;
-  if (obs.kind === "sweeper") {
-    return playerY < 0.92;
-  }
-  // Lane block
-  for (let i = 0; i < obs.lanes.length; i++) {
-    const laneX = CHASE_LANES[obs.lanes[i]];
-    if (Math.abs(playerX - laneX) < 1.32 && playerY < 2.2) {
-      return true;
-    }
-  }
-  return false;
-}
-
-// =========================================================================
-// ACT 2 — THE RISING PRISM ELEVATOR (3-WAVE CHAIN-SMASH + RIFT DRONES)
-// =========================================================================
-export interface ElevatorCrystalSpawn {
-  kind: ChainOrbKind;
-  x: number;
-  z: number;
-  damage: number;
-}
-
-export interface ElevatorWaveBlueprint {
-  wave: number;
-  prompt: string;
-  crystals: ElevatorCrystalSpawn[];
-  drones: Array<{ angle: number; radius: number; hp: number }>;
-}
-
-export function getElevatorWaveBlueprint(wave: number): ElevatorWaveBlueprint {
-  if (wave === 1) {
-    return {
-      wave: 1,
-      prompt: "Wave 1 · Smash the Cyan & Gold Prisms!",
-      crystals: [
-        { kind: "shard", x: -3.8, z: -2.0, damage: 10 },
-        { kind: "shard", x: -1.9, z: -3.1, damage: 10 },
-        { kind: "gear", x: 0.0, z: -3.5, damage: 16 },
-        { kind: "shard", x: 1.9, z: -3.1, damage: 10 },
-        { kind: "shard", x: 3.8, z: -2.0, damage: 10 },
-        { kind: "gear", x: 0.0, z: -1.1, damage: 14 },
-        { kind: "shard", x: -2.2, z: -0.4, damage: 10 },
-        { kind: "shard", x: 2.2, z: -0.4, damage: 10 },
-      ],
-      drones: [{ angle: -Math.PI * 0.35, radius: 6.4, hp: 2 }],
-    };
-  }
-  if (wave === 2) {
-    return {
-      wave: 2,
-      prompt: "Wave 2 · Rift Drones Closing In — Chain Them!",
-      crystals: [
-        { kind: "shard", x: -5.4, z: -0.8, damage: 10 },
-        { kind: "gear", x: -3.4, z: -2.8, damage: 16 },
-        { kind: "shard", x: -1.6, z: -4.2, damage: 10 },
-        { kind: "gear", x: 0.0, z: -2.4, damage: 18 },
-        { kind: "shard", x: 1.6, z: -4.2, damage: 10 },
-        { kind: "gear", x: 3.4, z: -2.8, damage: 16 },
-        { kind: "shard", x: 5.4, z: -0.8, damage: 10 },
-        { kind: "shard", x: -2.4, z: 1.6, damage: 10 },
-        { kind: "shard", x: 2.4, z: 1.6, damage: 10 },
-      ],
-      drones: [
-        { angle: 0.8, radius: 7.4, hp: 2 },
-        { angle: 2.35, radius: 7.4, hp: 2 },
-      ],
-    };
-  }
-  return {
-    wave: 3,
-    prompt: "Final Wave · MEGA CHAIN Through the Storm Dome!",
-    crystals: [
-      { kind: "gear", x: 0, z: -2.0, damage: 22 },
-      { kind: "shard", x: -2.2, z: -2.0, damage: 10 },
-      { kind: "shard", x: 2.2, z: -2.0, damage: 10 },
-      { kind: "shard", x: -4.2, z: -2.8, damage: 10 },
-      { kind: "shard", x: 4.2, z: -2.8, damage: 10 },
-      { kind: "gear", x: 0, z: -4.8, damage: 20 },
-      { kind: "shard", x: -2.5, z: -5.2, damage: 10 },
-      { kind: "shard", x: 2.5, z: -5.2, damage: 10 },
-      { kind: "gear", x: -4.0, z: 0.8, damage: 16 },
-      { kind: "gear", x: 4.0, z: 0.8, damage: 16 },
-      { kind: "shard", x: -1.8, z: 1.8, damage: 10 },
-      { kind: "shard", x: 1.8, z: 1.8, damage: 10 },
-    ],
-    drones: [
-      { angle: 0.5, radius: 7.8, hp: 3 },
-      { angle: 2.6, radius: 7.8, hp: 3 },
-      { angle: Math.PI * 1.5, radius: 8.2, hp: 2 },
-    ],
-  };
-}
-
-let nextDroneId = 1;
-export function spawnRiftDrone(orbitAngle: number, orbitRadius: number, hp = 2): RiftDroneState {
-  return {
-    id: nextDroneId++,
-    x: Math.cos(orbitAngle) * orbitRadius,
-    y: 1.55,
-    z: Math.sin(orbitAngle) * orbitRadius,
-    yaw: Math.atan2(-Math.cos(orbitAngle), -Math.sin(orbitAngle)),
-    hp,
-    action: "orbit",
-    timer: 1.6 + (nextDroneId % 3) * 0.65,
-    orbitAngle,
-    orbitRadius,
-    dashDirX: 0,
-    dashDirZ: 1,
-    hitFlash: 0,
-    didDamage: false,
-  };
-}
-
-export interface DroneStepEvents {
-  playerHit: boolean;
-  telegraphLabel: string | null;
-}
-
-export function stepRiftDrones(
-  drones: RiftDroneState[],
-  playerX: number,
-  playerZ: number,
-  playerInvuln: boolean,
-  dt: number,
-  arenaRadius: number,
-): DroneStepEvents {
-  let playerHit = false;
-  let telegraphLabel: string | null = null;
-
-  for (let i = 0; i < drones.length; i++) {
-    const d = drones[i];
-    if (d.action === "defeated") continue;
-    if (d.hitFlash > 0) d.hitFlash = Math.max(0, d.hitFlash - dt);
-
-    const dx = playerX - d.x;
-    const dz = playerZ - d.z;
-    const dist = Math.hypot(dx, dz) || 1;
-    const nx = dx / dist;
-    const nz = dz / dist;
-
-    if (d.action === "staggered") {
-      d.timer -= dt;
-      d.y = 1.05;
-      if (d.timer <= 0) {
-        d.action = "orbit";
-        d.timer = 1.7;
-      }
-      continue;
-    }
-
-    if (d.action === "orbit") {
-      d.orbitAngle += dt * (i % 2 === 0 ? 0.72 : -0.72);
-      const tx = Math.cos(d.orbitAngle) * d.orbitRadius;
-      const tz = Math.sin(d.orbitAngle) * d.orbitRadius;
-      d.x += (tx - d.x) * Math.min(1, dt * 3.0);
-      d.z += (tz - d.z) * Math.min(1, dt * 3.0);
-      d.y = 1.65 + Math.sin(d.orbitAngle * 3.0) * 0.25;
-      d.yaw = Math.atan2(nx, nz);
-      d.timer -= dt;
-      if (d.timer <= 0 && dist < 13.0) {
-        d.action = "windup_dash";
-        d.timer = 0.78;
-        d.dashDirX = nx;
-        d.dashDirZ = nz;
-        d.didDamage = false;
-      }
-    } else if (d.action === "windup_dash") {
-      d.y = 1.35;
-      d.yaw = Math.atan2(d.dashDirX, d.dashDirZ);
-      telegraphLabel = "DRONE DASH! DODGE!";
-      d.timer -= dt;
-      if (d.timer <= 0) {
-        d.action = "dash";
-        d.timer = 0.56;
-      }
-    } else if (d.action === "dash") {
-      d.x += d.dashDirX * 14.5 * dt;
-      d.z += d.dashDirZ * 14.5 * dt;
-      d.y = 1.15;
-      if (!d.didDamage && !playerInvuln && dist < 1.38) {
-        d.didDamage = true;
-        playerHit = true;
-      }
-      d.timer -= dt;
-      if (d.timer <= 0) {
-        d.action = "orbit";
-        d.timer = 2.0;
-        d.orbitAngle = Math.atan2(d.z, d.x);
-      }
-    }
-
-    clampToCircle(d, arenaRadius - 0.8);
-  }
-
-  return { playerHit, telegraphLabel };
-}
-
-// =========================================================================
-// ACT 3 — FINAL BOSS: THE WORLD-EATER CROWN (3-PHASE SPECTACLE FINALE)
-// =========================================================================
-export function createCrownBossState(): CrownBossState {
-  return {
-    x: 0,
-    y: 3.7,
-    z: -6.2,
-    yaw: 0,
-    hp: CROWN_MAX_HP,
-    maxHp: CROWN_MAX_HP,
-    phase: 1,
-    action: "glide",
-    actionTimer: 2.0,
-    cycleCount: 0,
-    shieldActive: true,
-    coreExposed: 0,
-    hitFlashTimer: 0,
-    didDamageThisAction: false,
-    beamActive: false,
-    beamTelegraph: false,
-    beamAngle: Math.PI * 0.5,
-    beamSpeed: 0.9,
-    beamHitPlayer: false,
-    slamTargetX: 0,
-    slamTargetZ: 0,
-    slamRingProgress: -1,
-    shockwaveRadius: -1,
-    shockwaveHitPlayer: false,
-    orbitAngle: -Math.PI * 0.5,
-    pylonCooldown: 0,
-  };
-}
-
-export function resolveCrownPhase(hp: number): 1 | 2 | 3 {
-  if (hp <= Math.floor(CROWN_MAX_HP * 0.34)) return 3;
-  if (hp <= Math.floor(CROWN_MAX_HP * 0.68)) return 2;
-  return 1;
-}
-
-export function staggerCrownBoss(boss: CrownBossState, duration = 4.0): void {
-  boss.action = "staggered";
-  boss.actionTimer = duration;
-  boss.shieldActive = false;
-  boss.coreExposed = 1;
-  boss.beamActive = false;
-  boss.beamTelegraph = false;
-  boss.slamRingProgress = -1;
-}
-
-export interface CrownStepEvents {
-  phaseChangedTo: 1 | 2 | 3 | null;
-  playerDamaged: boolean;
-  damageReason: string | null;
-  alertPrompt: string | null;
-  summonPrisms: boolean;
-  slamImpact: boolean;
-}
-
-/** Check if player stands inside a rotating sweeping beam from the Crown center. */
-export function isPlayerHitByBeam(
-  bossX: number,
-  bossZ: number,
-  beamAngle: number,
-  playerX: number,
-  playerY: number,
-  playerZ: number,
-  doubleBeam: boolean,
-): boolean {
-  if (playerY > 0.95) return false; // Jumping cleanly clears the beam!
-  const dx = playerX - bossX;
-  const dz = playerZ - bossZ;
-  const r = Math.hypot(dx, dz);
-  if (r > CROWN_BEAM_LENGTH || r < 1.2) return false;
-
-  const checkAngle = (ang: number) => {
-    const bx = Math.cos(ang);
-    const bz = Math.sin(ang);
-    const along = dx * bx + dz * bz;
-    if (along < 0) return false;
-    const perp = Math.abs(dx * -bz + dz * bx);
-    return perp < 0.72;
-  };
-  return checkAngle(beamAngle) || (doubleBeam && checkAngle(beamAngle + Math.PI));
-}
-
-export function stepCrownBoss(
-  boss: CrownBossState,
-  dt: number,
-  playerX: number,
-  playerY: number,
-  playerZ: number,
-  playerInvuln: boolean,
-  arenaRadius: number,
-): CrownStepEvents {
-  const ev: CrownStepEvents = {
-    phaseChangedTo: null,
-    playerDamaged: false,
-    damageReason: null,
-    alertPrompt: null,
-    summonPrisms: false,
-    slamImpact: false,
-  };
-
-  if (boss.action === "defeated") return ev;
-  if (boss.hitFlashTimer > 0) boss.hitFlashTimer = Math.max(0, boss.hitFlashTimer - dt);
-  if (boss.pylonCooldown > 0) boss.pylonCooldown = Math.max(0, boss.pylonCooldown - dt);
-
-  const nextPhase = resolveCrownPhase(boss.hp);
-  if (nextPhase > boss.phase) {
-    boss.phase = nextPhase;
-    boss.shieldActive = true;
-    boss.action = "prism_rain";
-    boss.actionTimer = 1.4;
-    boss.beamActive = false;
-    boss.beamTelegraph = false;
-    boss.slamRingProgress = -1;
-    ev.phaseChangedTo = nextPhase;
-    ev.summonPrisms = true;
-  }
-
-  // Active shockwave ring expansion
-  if (boss.shockwaveRadius >= 0) {
-    boss.shockwaveRadius += (9.6 + boss.phase * 1.1) * dt;
-    const dist = Math.hypot(playerX - boss.slamTargetX, playerZ - boss.slamTargetZ);
-    if (
-      !boss.shockwaveHitPlayer &&
-      !playerInvuln &&
-      playerY < 0.88 &&
-      Math.abs(dist - boss.shockwaveRadius) < 0.95
-    ) {
-      boss.shockwaveHitPlayer = true;
-      ev.playerDamaged = true;
-      ev.damageReason = "Hit by the Skyfall Shockwave!";
-    }
-    if (boss.shockwaveRadius > arenaRadius + 4.5) {
-      boss.shockwaveRadius = -1;
-    }
-  }
-
-  boss.actionTimer -= dt;
-  const distToPlayer = Math.hypot(playerX - boss.x, playerZ - boss.z);
-
-  if (boss.action === "staggered" || boss.action === "exposed") {
-    boss.y += (1.55 - boss.y) * Math.min(1, dt * 6.5);
-    boss.coreExposed = 1;
-    ev.alertPrompt = boss.action === "staggered" ? "CORE SHATTERED · COMBO NOW!" : "EXPOSED · STRIKE!";
-    if (boss.actionTimer <= 0) {
-      boss.action = "glide";
-      boss.actionTimer = 1.6;
-      boss.coreExposed = 0;
-      boss.shieldActive = true;
-    }
-    return ev;
-  }
-
-  if (boss.action === "glide") {
-    boss.coreExposed = 0;
-    boss.beamActive = false;
-    boss.beamTelegraph = false;
-    boss.orbitAngle += dt * (0.45 + boss.phase * 0.14);
-    const orbitR = 5.8;
-    const tx = Math.cos(boss.orbitAngle) * orbitR;
-    const tz = Math.sin(boss.orbitAngle) * orbitR;
-    boss.x += (tx - boss.x) * Math.min(1, dt * 2.4);
-    boss.z += (tz - boss.z) * Math.min(1, dt * 2.4);
-    boss.y += (3.6 - boss.y) * Math.min(1, dt * 3.5);
-    boss.yaw = Math.atan2(playerX - boss.x, playerZ - boss.z);
-
-    if (boss.actionTimer <= 0) {
-      boss.cycleCount++;
-      const slot = boss.cycleCount % 3;
-      if (slot === 1) {
-        boss.action = "windup_beam";
-        boss.actionTimer = Math.max(0.85, 1.15 - boss.phase * 0.08);
-        boss.beamAngle = Math.atan2(playerZ - boss.z, playerX - boss.x);
-        boss.beamSpeed = (boss.phase === 3 ? 1.32 : 0.96) * (boss.cycleCount % 2 === 0 ? -1 : 1);
-        boss.beamTelegraph = true;
-        boss.beamActive = false;
-        boss.beamHitPlayer = false;
-      } else if (slot === 2) {
-        boss.action = "windup_skyfall";
-        boss.actionTimer = 1.15;
-        boss.slamTargetX = playerX;
-        boss.slamTargetZ = playerZ;
-        boss.slamRingProgress = 0.05;
-        boss.didDamageThisAction = false;
-      } else {
-        boss.action = "prism_rain";
-        boss.actionTimer = 1.25;
-        ev.summonPrisms = true;
-      }
-    }
-  } else if (boss.action === "prism_rain") {
-    boss.y += (4.3 - boss.y) * Math.min(1, dt * 3.2);
-    boss.yaw += dt * 3.2;
-    ev.alertPrompt = "PRISMS DROPPED · SMASH OR PULSE (Q)!";
-    if (boss.actionTimer <= 0) {
-      boss.action = "glide";
-      boss.actionTimer = 1.5;
-    }
-  } else if (boss.action === "windup_beam") {
-    boss.beamTelegraph = true;
-    boss.beamActive = false;
-    boss.y += (2.8 - boss.y) * Math.min(1, dt * 4.5);
-    ev.alertPrompt = boss.phase === 3 ? "DOUBLE BEAM · JUMP!" : "SWEEP BEAM · JUMP!";
-    if (boss.actionTimer <= 0) {
-      boss.action = "laser_sweep";
-      boss.actionTimer = boss.phase === 3 ? 2.5 : 2.1;
-      boss.beamTelegraph = false;
-      boss.beamActive = true;
-      boss.beamHitPlayer = false;
-    }
-  } else if (boss.action === "laser_sweep") {
-    boss.beamActive = true;
-    boss.beamAngle += boss.beamSpeed * dt;
-    ev.alertPrompt = "JUMP OVER THE BEAM!";
-    if (
-      !boss.beamHitPlayer &&
-      !playerInvuln &&
-      isPlayerHitByBeam(boss.x, boss.z, boss.beamAngle, playerX, playerY, playerZ, boss.phase === 3)
-    ) {
-      boss.beamHitPlayer = true;
-      ev.playerDamaged = true;
-      ev.damageReason = "Sliced by the World-Eater Beam!";
-    }
-    if (boss.actionTimer <= 0) {
-      boss.beamActive = false;
-      boss.action = "glide";
-      boss.actionTimer = 1.1;
-    }
-  } else if (boss.action === "windup_skyfall") {
-    boss.x += (boss.slamTargetX - boss.x) * Math.min(1, dt * 3.5);
-    boss.z += (boss.slamTargetZ - boss.z) * Math.min(1, dt * 3.5);
-    boss.y += (7.2 - boss.y) * Math.min(1, dt * 3.8);
-    boss.slamRingProgress = Math.min(1, 1 - boss.actionTimer / 1.15);
-    ev.alertPrompt = "SKYFALL SLAM · MOVE & JUMP!";
-    if (boss.actionTimer <= 0) {
-      boss.action = "skyfall_slam";
-      boss.actionTimer = 0.35;
-      boss.y = 1.35;
-      boss.slamRingProgress = -1;
-      boss.shockwaveRadius = 0.9;
-      boss.shockwaveHitPlayer = false;
-      ev.slamImpact = true;
-      if (!boss.didDamageThisAction && !playerInvuln && Math.hypot(playerX - boss.slamTargetX, playerZ - boss.slamTargetZ) < 2.8) {
-        boss.didDamageThisAction = true;
-        ev.playerDamaged = true;
-        ev.damageReason = "Crushed by Skyfall Slam!";
-      }
-    }
-  } else if (boss.action === "skyfall_slam") {
-    boss.y = 1.45;
-    if (boss.actionTimer <= 0) {
-      // Brief rewarding melee punish window after every Skyfall Slam!
-      boss.action = "exposed";
-      boss.actionTimer = 2.6;
-      boss.coreExposed = 1;
-      boss.shieldActive = false;
-    }
-  }
-
-  // Keep player collision push-out clean if boss is very low
-  if (distToPlayer < 0.01) {
-    boss.z -= 0.05;
-  }
-
-  clampToCircle(boss, arenaRadius - 2.2);
-  return ev;
-}
-
-export function strikeCrownBoss(
-  boss: CrownBossState,
-  playerX: number,
-  playerZ: number,
-  baseDamage = 14,
-): { dealt: number; weakPoint: boolean } {
-  if (boss.action === "defeated") return { dealt: 0, weakPoint: false };
-  const dist = Math.hypot(playerX - boss.x, playerZ - boss.z);
-  const maxReach = boss.y > 4.2 ? 0 : 4.8; // Can hit when Crown dips down low or staggered!
-  if (dist > maxReach) return { dealt: 0, weakPoint: false };
-
-  const weakPoint = boss.action === "staggered" || boss.action === "exposed";
-  const mult = weakPoint ? 2.6 : boss.shieldActive ? 0.3 : 1.0;
-  const dealt = Math.max(2, Math.round(baseDamage * mult));
-  boss.hp = Math.max(0, boss.hp - dealt);
-  boss.hitFlashTimer = 0.2;
-  return { dealt, weakPoint };
+  return timer < 4.8 ? "fall" : "done";
 }
