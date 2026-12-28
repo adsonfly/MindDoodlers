@@ -31,6 +31,12 @@ export const LANE_WIDTH = 2.65;
 export const ROAD_HALF_WIDTH = 4.35;
 export const SEGMENT_LENGTH = 20;
 
+// Integrate sideways speed independently of the render rate. Level phone holds position.
+export function steerRunner(x: number, tilt: number, dt: number) {
+  const speed = Math.sign(tilt)*Math.min(1,Math.abs(tilt))**1.22*12;
+  return Math.max(-3.22,Math.min(3.22,x+speed*dt));
+}
+
 export interface BiomeDefinition {
   index: 0 | 1 | 2 | 3 | 4;
   id: string;
@@ -56,9 +62,9 @@ export interface BiomeDefinition {
 export const OZ_BIOMES: readonly BiomeDefinition[] = [
   {
     index: 0,
-    id: "cavern",
-    name: "Giant's Cavern",
-    subtitle: "Escape the waking cave!",
+    id: "forest",
+    name: "Enchanted Forest",
+    subtitle: "Follow the diamond trail",
     checkpointId: "CP1",
     baseSpeed: 13.0,
     maxSpeed: 14.2,
@@ -78,7 +84,7 @@ export const OZ_BIOMES: readonly BiomeDefinition[] = [
   {
     index: 1,
     id: "gorge",
-    name: "Emerald Gorge",
+    name: "Emerald Highlands",
     subtitle: "Sunlit cliffs & sharp turns!",
     checkpointId: "CP2",
     baseSpeed: 14.2,
@@ -99,8 +105,8 @@ export const OZ_BIOMES: readonly BiomeDefinition[] = [
   {
     index: 2,
     id: "ruins",
-    name: "Cursed Jungle Ruins",
-    subtitle: "Smash the crystal gates!",
+    name: "Forgotten Kingdom",
+    subtitle: "Swipe up through crystal gates",
     checkpointId: "CP3",
     baseSpeed: 15.2,
     maxSpeed: 16.5,
@@ -119,9 +125,9 @@ export const OZ_BIOMES: readonly BiomeDefinition[] = [
   },
   {
     index: 3,
-    id: "canyon",
-    name: "Sun-Scorched Canyon",
-    subtitle: "The Giant is gaining!",
+    id: "sky",
+    name: "Sky Kingdom",
+    subtitle: "Ride the wind",
     checkpointId: "CP4",
     baseSpeed: 16.2,
     maxSpeed: 17.6,
@@ -141,7 +147,7 @@ export const OZ_BIOMES: readonly BiomeDefinition[] = [
   {
     index: 4,
     id: "trapbridge",
-    name: "Trapbridge Approach",
+    name: "The Last Crossing",
     subtitle: "Lure him to the chasm!",
     checkpointId: "CP5",
     baseSpeed: 17.0,
@@ -197,7 +203,8 @@ export function getChaseSegment(index: number): ChaseSegmentBlueprint {
 
   // Opening runway and biome gate breathing room
   const isBiomeGate = localIdx === 0 && safeIdx > 0;
-  if (safeIdx <= 1 || isBiomeGate) {
+  if (safeIdx <= 2 || isBiomeGate || localIdx % 8 === 7 ||
+      (localIdx % 8 === 5 && localIdx <= 37) || localIdx === 45) {
     return {
       index: safeIdx,
       biomeIndex: biomeIdx,
@@ -215,7 +222,7 @@ export function getChaseSegment(index: number): ChaseSegmentBlueprint {
   }
 
   // Sharp 90° junction turns every ~7–9 segments (never right back-to-back!)
-  const wantsTurn = localIdx > 3 && localIdx < 43 && localIdx % 8 === 4;
+  const wantsTurn = localIdx >= 6 && localIdx <= 38 && localIdx % 8 === 6;
   if (wantsTurn) {
     const turnDir: ChaseTurnDir = r1 < 0.5 ? "left" : "right";
     return {
@@ -244,11 +251,18 @@ export function getChaseSegment(index: number): ChaseSegmentBlueprint {
   let shardLane = Math.floor(r2 * 3) - 1;
   let shardArc: "flat" | "jump" | "slide" = "flat";
 
-  if (isCrystalGate) {
+  if (safeIdx === 3 || safeIdx === 9) {
+    obstacleKind = safeIdx === 3 ? "jump_log" : "slide_arch";
+    shardArc = safeIdx === 3 ? "jump" : "slide";
+    shardLane = 0;
+    blockedLanes = [-1, 0, 1];
+  } else if (isCrystalGate) {
     obstacleKind = "crystal_gate";
     blockedLanes = [];
     shardLane = 0;
     shardArc = "flat";
+  } else if (localIdx % 2 === 0 && biomeIdx < 2) {
+    shardLane = 0;
   } else if (r1 < 0.22) {
     obstacleKind = "jump_log";
     blockedLanes = [-1, 0, 1];
@@ -282,7 +296,7 @@ export function getChaseSegment(index: number): ChaseSegmentBlueprint {
   }
 
   let powerup: { kind: ChasePowerupKind; lane: number; zFrac: number } | null = null;
-  if (localIdx % 13 === 7 && obstacleKind !== "gap_pit") {
+  if (localIdx % 13 === 8 && obstacleKind !== "gap_pit") {
     const pRoll = hashSeed(safeIdx * 61 + 5);
     const kind: ChasePowerupKind = pRoll < 0.36 ? "magnet" : pRoll < 0.72 ? "shield" : "boost";
     powerup = { kind, lane: shardLane, zFrac: 0.25 };
@@ -318,7 +332,7 @@ export function evaluateTurnInput(
   if (distToTurnM <= 11.5 && distToTurnM >= -1.8 && queuedTurn === segmentTurnDir && queuedTurnTimer > 0) {
     return "turn_ok";
   }
-  if (distToTurnM < -1.8) {
+  if (distToTurnM <= 0) {
     return "turn_missed";
   }
   return "none";
@@ -336,7 +350,7 @@ export interface ObstacleHitResult {
 export function checkChaseSegmentObstacle(
   seg: ChaseSegmentBlueprint,
   localZ: number,
-  playerLane: number,
+  playerLane: number, // signed, continuous position in lane widths
   playerY: number,
   isSliding: boolean,
   isPulsingOrBoosting: boolean,
@@ -374,7 +388,7 @@ export function checkChaseSegmentObstacle(
 
   if (seg.obstacleKind === "lane_block") {
     if (dist > 1.25) return { hit: "none", reason: "" };
-    if (seg.blockedLanes.includes(playerLane)) {
+    if (seg.blockedLanes.some(lane => Math.abs(lane - playerLane) < .51)) {
       return { hit: "major", reason: "Slammed into a stone barrier!" };
     }
     return { hit: "none", reason: "" };

@@ -16,9 +16,10 @@
  * from the source PNG into a cached transparent data URL for crisp HUD/danger badges.
  */
 import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { makeCanvasTex } from "../../engine/pbr_kit";
 
-export type OgrePoseMode = "sleep" | "wake" | "chase" | "swing" | "skid" | "fall";
+export type OgrePoseMode = "sleep" | "wake" | "chase" | "swing" | "threat" | "skid" | "fall";
 
 export interface OgreRig {
   root: THREE.Group;
@@ -37,7 +38,7 @@ export interface OgreRig {
   legLeft: THREE.Group;
   legRight: THREE.Group;
   club: THREE.Group;
-  zzzGroup: THREE.Group;
+
   setPose: (mode: OgrePoseMode, time: number, intensity?: number) => void;
 }
 
@@ -164,11 +165,11 @@ function makeSkinTexture(): THREE.CanvasTexture {
     grad.addColorStop(1, "rgba(128, 14, 24, 0.28)");
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = "rgba(120, 16, 20, 0.55)";
+    ctx.fillStyle = "rgba(120, 16, 20, 0.32)";
     for (let i = 0; i < 42; i++) {
       const x = ((i * 37) % 116) + 6;
       const y = ((i * 53) % 116) + 6;
-      const r = 1.2 + (i % 3) * 0.9;
+      const r = .55 + (i % 3) * .57;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
@@ -281,6 +282,17 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
   body.position.set(0, 2.35, 0);
   root.add(body);
 
+  const smooth = new THREE.SphereGeometry(1,18,12);
+  const dark = new THREE.MeshStandardMaterial({color:0x81121b});
+  function oval(parent: THREE.Object3D,mat:THREE.Material,x:number,y:number,z:number,w:number,h:number,d:number){
+    const o=new THREE.Mesh(smooth,mat);
+    o.position.set(x,y,z);o.scale.set(w,h,d);parent.add(o);return o;
+  }
+  for(const side of [-1,1]){
+    oval(body,skinMat,side*.48,.8,.65,.63,.47,.31).rotation.z=side*.14;
+    oval(body,skinMat,side*.25,.25,.69,.29,.24,.13);
+    oval(body,skinMat,side*.25,-.09,.68,.29,.22,.12);
+  }
   // Broad muscular torso
   const chest = new THREE.Mesh(new THREE.SphereGeometry(1.18, 14, 12), skinMat);
   chest.scale.set(1.18, 1.05, 0.78);
@@ -303,14 +315,14 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
   body.add(vestBack);
 
   for (const side of [-1, 1]) {
-    const flap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.48, 0.14), vestMat);
-    flap.position.set(side * 0.94, 0.64, 0.56);
+    const flap = new THREE.Mesh(new RoundedBoxGeometry(0.53, 1.62, 0.21, 2, .085), vestMat);
+    flap.position.set(side * 0.94, 0.65, 0.76);
     flap.rotation.y = side * -0.58;
     flap.rotation.z = side * -0.14;
     body.add(flap);
 
     // Shoulder straps connecting front flap cleanly over the shoulders
-    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.22, 0.72), vestMat);
+    const strap = new THREE.Mesh(new RoundedBoxGeometry(0.49, 0.27, 1.16, 2, .085), vestMat);
     strap.position.set(side * 0.86, 1.48, 0.12);
     strap.rotation.z = side * -0.22;
     body.add(strap);
@@ -318,21 +330,23 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
     // Jagged lower teeth hem
     for (let j = 0; j < 3; j++) {
       const spike = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.3, 4), vestMat);
-      spike.position.set(side * (0.82 + j * 0.14), -0.18, 0.54 + (1 - j) * 0.08);
+      spike.position.set(side * (0.82 + j * 0.14), -0.18, 0.76 + (1 - j) * 0.08);
       spike.rotation.z = Math.PI;
       body.add(spike);
     }
   }
 
   // Fang necklace (white conical teeth strung clearly across the exposed red chest!)
-  const cord = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.045, 6, 18, Math.PI * 1.15), hairMat);
-  cord.position.set(0, 1.48, 0.42);
-  cord.rotation.set(Math.PI * 0.38, 0, Math.PI * -0.08);
+  const cord = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-.83,1.49,.71),new THREE.Vector3(-.52,1.32,.96),
+    new THREE.Vector3(0,1.25,1.05),new THREE.Vector3(.52,1.32,.96),new THREE.Vector3(.83,1.49,.71),
+  ]),20,.034,6,false),hairMat);
+  cord.position.y=-.11;
   body.add(cord);
   for (let i = 0; i < 7; i++) {
     const a = -0.95 + (i / 6) * 1.9;
-    const fang = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.4, 5), fangMat);
-    fang.position.set(Math.sin(a) * 0.74, 1.32 - Math.cos(a) * 0.2, 0.78 + Math.cos(a) * 0.22);
+    const fang = new THREE.Mesh(new THREE.ConeGeometry(0.105, 0.38, 12), fangMat);
+    fang.position.set(Math.sin(a) * 0.74, 1.21 - Math.cos(a) * 0.2, 0.70 + Math.cos(a) * 0.35);
     fang.rotation.set(Math.PI * 0.88, 0, -a * 0.55);
     body.add(fang);
   }
@@ -349,12 +363,19 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
 
   // ---- HEAD ----
   const head = new THREE.Group();
-  head.position.set(0, 1.98, 0.18);
+  head.position.set(0, 2.18, 0.18);
   body.add(head);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.76, 14, 12), skinMat);
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.76, 32, 24), skinMat);
   cranium.scale.set(0.96, 1.05, 0.94);
   head.add(cranium);
+  head.scale.setScalar(1.11);
+  for(const side of [-1,1]){
+    oval(head,skinMat,.34*side,-.085,.43,.31,.24,.21);
+    oval(head,dark,.76*side,.07,.096,.205,.078,.052).rotation.z=.32*side;
+    oval(head,dark,.106*side,-.083,.873,.043,.03,.014);
+    for(let i=0;i<3;i++)oval(head,dark,(.327+i*.058)*side,-.04-i%2*.064,.645-i*.011,.016,.018,.012);
+  }
 
   // Nose
   const nose = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 8), skinMat);
@@ -375,41 +396,50 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
   hoop.rotation.y = Math.PI * 0.18;
   head.add(hoop);
 
-  // Full swept spiky brown mohawk tuft matching the reference artwork
-  for (let i = 0; i < 5; i++) {
-    const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.28 - i * 0.025, 0.78 - i * 0.08, 7), hairMat);
-    tuft.position.set((i % 2 === 0 ? -0.06 : 0.06), 0.84 - i * 0.05, 0.26 - i * 0.17);
-    tuft.rotation.x = -0.45 - i * 0.18;
-    tuft.rotation.z = (i % 2 === 0 ? -0.18 : 0.18);
-    head.add(tuft);
+  // Sweep the locks back along separate curved, tapered spines.
+  const honey=new THREE.MeshStandardMaterial({color:0xde9e50,roughness:.78});
+  for(let j=0;j<7;j++){
+    const x=(j-3)*.076;
+    const line=new THREE.CatmullRomCurve3([
+      new THREE.Vector3(x*.4,.49,.53),new THREE.Vector3(x,.79,.38),
+      new THREE.Vector3(x*.82+.1,1.03-Math.abs(x)*.68,.14),
+      new THREE.Vector3(x*.53-.065,1.19-Math.abs(x)*.86,-.12),
+    ]);
+    const geo=new THREE.TubeGeometry(line,12,.103,8,false);
+    const v=geo.getAttribute("position");
+    for(let k=0;k<v.count;k++){
+      const t=Math.floor(k/9)/12, p=line.getPointAt(t);
+      const q=new THREE.Vector3().fromBufferAttribute(v,k).lerp(p,t**4+(1-t)**12*.84);
+      v.setXYZ(k,q.x,q.y,q.z);
+    }
+    geo.computeVertexNormals();
+    head.add(new THREE.Mesh(geo,j%3===1?honey:hairMat));
   }
-
   // Expressive eyes + glowing pupils + angry brows
   const eyeGeo = new THREE.SphereGeometry(0.14, 10, 8);
   const eyeLeft = new THREE.Mesh(eyeGeo, eyeMat);
   eyeLeft.scale.set(1.25, 0.85, 0.65);
-  eyeLeft.position.set(-0.26, 0.16, 0.64);
+  eyeLeft.position.set(-0.26, 0.16, 0.665);
   head.add(eyeLeft);
 
   const eyeRight = new THREE.Mesh(eyeGeo, eyeMat);
   eyeRight.scale.set(1.25, 0.85, 0.65);
-  eyeRight.position.set(0.26, 0.16, 0.64);
+  eyeRight.position.set(0.26, 0.16, 0.665);
   head.add(eyeRight);
 
-  for (const sx of [-0.26, 0.26]) {
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), pupilMat);
-    pupil.position.set(sx, 0.16, 0.72);
-    head.add(pupil);
+  const glint=new THREE.MeshBasicMaterial({color:0xfff9da});
+  for(const eye of [eyeLeft,eyeRight]){
+    oval(eye,pupilMat,eye===eyeLeft?.012:-.012,0,.098,.052,.082,.038);
+    oval(eye,glint,-.02,.031,.131,.018,.022,.016);
   }
-
-  const browGeo = new THREE.BoxGeometry(0.38, 0.1, 0.12);
-  const browLeft = new THREE.Mesh(browGeo, hairMat);
-  browLeft.position.set(-0.28, 0.34, 0.68);
+  const browGeo = new RoundedBoxGeometry(0.455, 0.132, 0.16, 2, .085);
+  const browLeft = new THREE.Mesh(browGeo, dark);
+  browLeft.position.set(-0.28, 0.31, 0.704);
   browLeft.rotation.z = -0.28;
   head.add(browLeft);
 
-  const browRight = new THREE.Mesh(browGeo, hairMat);
-  browRight.position.set(0.28, 0.34, 0.68);
+  const browRight = new THREE.Mesh(browGeo, dark);
+  browRight.position.set(0.28, 0.31, 0.704);
   browRight.rotation.z = 0.28;
   head.add(browRight);
 
@@ -418,20 +448,26 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
   jaw.position.set(0, -0.34, 0.28);
   head.add(jaw);
 
-  const chin = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.34, 0.62), skinMat);
+  const chin = new THREE.Mesh(new RoundedBoxGeometry(.92,.39,.72,3,.17), skinMat);
   chin.position.set(0, -0.05, 0.2);
   jaw.add(chin);
+  for(const side of [-1,1]){
+    const tusk=new THREE.Mesh(new THREE.ConeGeometry(.067,.196,10),fangMat);
+    tusk.position.set(side*.275,.15,.577);
+    tusk.rotation.z=-side*.25;
+    jaw.add(tusk);
+  }
 
   const mouthInner = new THREE.Mesh(
-    new THREE.BoxGeometry(0.56, 0.18, 0.22),
+    new RoundedBoxGeometry(0.662, 0.21, 0.24, 2, .085),
     new THREE.MeshStandardMaterial({ color: 0x2a0608, roughness: 0.9 }),
   );
-  mouthInner.position.set(0, 0.08, 0.44);
+  mouthInner.position.set(0,.09,.475);
   jaw.add(mouthInner);
 
   for (let t = -2; t <= 2; t++) {
-    const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.11, 4), fangMat);
-    tooth.position.set(t * 0.1, 0.11, 0.54);
+    const tooth = new THREE.Mesh(new RoundedBoxGeometry(.091,.084,.068,2,.018), fangMat);
+    tooth.position.set(t * 0.1, .152, .596);
     jaw.add(tooth);
   }
 
@@ -447,6 +483,7 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
     const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.3, 1.15, 10), skinMat);
     upper.position.set(0, -0.56, 0);
     shoulder.add(upper);
+    oval(shoulder,skinMat,.055*side,-.52,.015,.413,.651,.405);
 
     const fore = new THREE.Group();
     fore.position.set(0, -1.16, 0);
@@ -457,9 +494,14 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
     fore.add(foreSkin);
 
     // White cloth wrist wraps matching reference!
-    const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.255, 0.48, 10), wrapMat);
-    wrap.position.set(0, -0.68, 0);
-    fore.add(wrap);
+    oval(fore,skinMat,0,-.25,0,.34,.46,.334);
+    for(let k=0;k<4;k++){
+      const band=new THREE.Mesh(new THREE.CylinderGeometry(.315-k*.008,.309-k*.008,.134,16),wrapMat);
+      band.position.y=-.49-k*.116;
+      band.rotation.z=(k%2?-.07:.1)*side;
+      fore.add(band);
+    }
+    for(let k=-1;k<3;k++)oval(fore,skinMat,k*.105-.055,-1.117,.202,.087,.163,.103);
 
     const fist = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), skinMat);
     fist.position.set(0, -1.04, 0.04);
@@ -477,7 +519,7 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
   club.rotation.set(Math.PI * 0.18, 0, -0.48);
   left.fore.add(club);
 
-  const clubShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.44, 2.95, 10), clubMat);
+  const clubShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.446, 0.107, 2.95, 18), clubMat);
   clubShaft.position.set(0, 1.05, 0);
   club.add(clubShaft);
   const clubTip = new THREE.Mesh(new THREE.SphereGeometry(0.44, 12, 10), clubMat);
@@ -494,52 +536,47 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
     const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.3, 1.08, 10), skinMat);
     thigh.position.set(0, -0.5, 0);
     hip.add(thigh);
+    oval(hip,skinMat,0,-.46,0,.435,.577,.43);
 
+    const knee = new THREE.Group(), ankle = new THREE.Group();
+    knee.position.y = -.9;
+    ankle.position.y = -.78;
+    hip.add(knee);
+    knee.add(ankle);
     const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.25, 0.85, 10), skinMat);
-    shin.position.set(0, -1.25, 0);
-    hip.add(shin);
+    shin.position.set(0, -.35, 0);
+    knee.add(shin);
+    oval(knee,skinMat,0,-.29,-.035,.307,.414,.287);
+    oval(knee,skinMat,0,0,.03,.316,.29,.311);
 
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.28, 0.96), skinMat);
-    foot.position.set(0, -1.72, 0.2);
-    hip.add(foot);
+    const foot = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.28, 0.96, 2, .085), skinMat);
+    foot.position.set(0, -.04, 0.2);
+    ankle.add(foot);
+    for(let k=-1;k<3;k++)oval(ankle,skinMat,k*.134-.065,-.08,.61,.09,.104,.14);
 
-    return hip;
+    return {hip,knee,ankle};
   };
-  const legLeft = makeLeg(1);
-  const legRight = makeLeg(-1);
+  const leading = makeLeg(1), trailing = makeLeg(-1);
+  const legLeft = leading.hip, legRight = trailing.hip;
 
-  // ---- Floating Zzz icons for Cave Heist sleeping pose ----
-  const zzzGroup = new THREE.Group();
-  zzzGroup.position.set(0.8, 3.2, 0.6);
-  root.add(zzzGroup);
-  const zMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.82 });
-  for (let i = 0; i < 3; i++) {
-    const zBlock = new THREE.Mesh(new THREE.PlaneGeometry(0.45 + i * 0.14, 0.45 + i * 0.14), zMat);
-    const zCanvas = makeCanvasTex(64, 64, (ctx, w, h) => {
-      ctx.clearRect(0, 0, w, h);
-      ctx.font = "900 54px sans-serif";
-      ctx.fillStyle = "#f8fafc";
-      ctx.strokeStyle = "#1e293b";
-      ctx.lineWidth = 6;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.strokeText("Z", w / 2, h / 2);
-      ctx.fillText("Z", w / 2, h / 2);
-    });
-    zBlock.material = new THREE.MeshBasicMaterial({
-      map: zCanvas,
-      transparent: true,
-      opacity: 0.85,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    zBlock.position.set(i * 0.52, i * 0.62, 0);
-    zzzGroup.add(zBlock);
+  // A heel recovers under the body before the next step. The planted
+  // foot counter-rotates as the hips pitch and the knee straightens.
+  function strideLeg(leg:typeof leading, side:number, swing:number, lift:number){
+    const recovery=Math.max(0,lift);
+    const flex=.18+1.12*recovery;
+    const hip=.72*swing-.35-.45*recovery;
+    leg.hip.rotation.set(hip,0,.078*side);
+    leg.knee.rotation.x=flex;
+    leg.ankle.rotation.x=-.28-hip-flex+.67*recovery;
   }
-  zzzGroup.visible = false;
 
+  root.traverse(o=>{ if(o instanceof THREE.Mesh)o.castShadow=true; });
   const setPose = (mode: OgrePoseMode, time: number, intensity = 1) => {
-    zzzGroup.visible = mode === "sleep";
+    leading.knee.rotation.x=trailing.knee.rotation.x=0;
+    leading.ankle.rotation.x=trailing.ankle.rotation.x=0;
+    hoop.rotation.set(.09*Math.cos(time*5),Math.PI*.18,.12*Math.sin(time*5));
+    jaw.position.y=-.34;
+    eyeLeft.scale.y=eyeRight.scale.y=.91;
     if (mode === "sleep") {
       // Seated heavy slumber facing camera so crimson face, mohawk, gold hoop, fang necklace & club shine!
       const breath = Math.sin(time * 1.45);
@@ -562,37 +599,29 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
       legRight.rotation.set(1.28, -0.18, -0.22);
       club.rotation.set(Math.PI * 0.48, 0, -0.32);
 
-      for (let i = 0; i < zzzGroup.children.length; i++) {
-        const z = zzzGroup.children[i];
-        const phase = (time * 0.65 + i * 0.33) % 1;
-        z.position.set(0.3 + phase * 1.1 + Math.sin(phase * 6) * 0.18, phase * 2.2, 0.2);
-        z.scale.setScalar(0.55 + phase * 0.75);
-        (z as THREE.Mesh).material = (z as THREE.Mesh).material;
-        const mat = (z as THREE.Mesh).material as THREE.MeshBasicMaterial;
-        mat.opacity = Math.sin(phase * Math.PI) * 0.9;
-      }
+      eyeLeft.scale.y=eyeRight.scale.y=.034;
       return;
     }
 
     if (mode === "wake") {
       const roar = Math.sin(time * 14);
       const t = THREE.MathUtils.clamp(intensity, 0, 1);
-      body.position.set(0, THREE.MathUtils.lerp(1.5, 2.45, t), 0);
-      body.rotation.set(THREE.MathUtils.lerp(-1.1, 0.22, t), 0, 0);
-      head.rotation.set(-0.18 + roar * 0.04, 0, roar * 0.05);
-      jaw.rotation.x = 0.68 + Math.abs(roar) * 0.14;
+      body.position.set(0, THREE.MathUtils.lerp(1.85, 2.63, t), 0);
+      body.rotation.set(THREE.MathUtils.lerp(-.26,.13,t), 0, 0);
+      head.rotation.set(.34-.49*t+roar*.03*t,.12-.42*t,-.18*(1-t)+roar*.05*t);
+      jaw.rotation.x = .22 + t * (.48 + Math.abs(roar)*.14);
       eyeLeft.scale.y = 1.08;
       eyeRight.scale.y = 1.08;
       eyeMat.emissive.setHex(0xff3b00);
-      eyeMat.emissiveIntensity = 1.65;
+      eyeMat.emissiveIntensity = .25;
       browLeft.rotation.z = -0.52;
       browRight.rotation.z = 0.52;
-      left.shoulder.rotation.set(-2.3 * t + roar * 0.08, 0.15, 0.58);
+      left.shoulder.rotation.set(.55 - 2.85 * t + roar * 0.08, 0.15, 0.58);
       left.fore.rotation.set(-0.3, 0, 0);
-      right.shoulder.rotation.set(-1.9 * t - roar * 0.08, -0.15, -0.68);
+      right.shoulder.rotation.set(.42 - 2.32 * t - roar * 0.08, -0.15, -0.68);
       right.fore.rotation.set(-0.45, 0, 0);
-      legLeft.rotation.set(-0.1, 0, 0.12);
-      legRight.rotation.set(0.1, 0, -0.12);
+      legLeft.rotation.set(1.22-1.32*t, 0, 0.12);
+      legRight.rotation.set(1.28-1.18*t, 0, -0.12);
       club.rotation.set(Math.PI * 0.2, 0, -0.12);
       return;
     }
@@ -601,9 +630,11 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
       const stride = time * (8.5 + intensity * 2.5);
       const s = Math.sin(stride);
       const c = Math.cos(stride);
-      body.position.set(0, 2.38 + Math.abs(s) * 0.28, 0);
-      body.rotation.set(0.28, s * 0.12, -s * 0.07);
-      head.rotation.set(-0.18 + c * 0.06, -s * 0.1, 0);
+      body.position.set(.095*c, 2.49 + .17*s*s, 0);
+      body.rotation.set(.28+.04*Math.cos(2*stride-.4), s*.15, -c*.067);
+      head.rotation.set(-.18+.055*Math.sin(2*stride-.93), -s*.12, c*.045);
+      hoop.rotation.x=.37*Math.sin(stride-.55);
+      hoop.rotation.z=.19*Math.cos(2*stride-.8);
       jaw.rotation.x = 0.34 + Math.max(0, c) * 0.2;
       eyeLeft.scale.y = 0.92;
       eyeRight.scale.y = 0.92;
@@ -612,25 +643,30 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
       browLeft.rotation.z = -0.45;
       browRight.rotation.z = 0.45;
 
-      legLeft.rotation.set(s * 0.72, 0, 0.08);
-      legRight.rotation.set(-s * 0.72, 0, -0.08);
+      strideLeg(leading,1,s,-c);
+      strideLeg(trailing,-1,-s,c);
       left.shoulder.rotation.set(-s * 0.65 - 0.55, 0, 0.35);
       left.fore.rotation.set(-0.65 - Math.max(0, s) * 0.25, 0, 0);
       right.shoulder.rotation.set(s * 0.85 - 0.25, 0, -0.35);
       right.fore.rotation.set(-0.75 + Math.min(0, s) * 0.25, 0, 0);
-      club.rotation.set(Math.PI * 0.38, 0, -0.15);
+      club.rotation.set(Math.PI*.38+.17*Math.sin(stride-.68),.08*c,-.15);
       return;
     }
 
     if (mode === "swing") {
       const p = THREE.MathUtils.clamp(intensity, 0, 1);
-      const arc = p < 0.45 ? -2.4 * (p / 0.45) : -2.4 + 3.25 * ((p - 0.45) / 0.55);
-      body.position.set(0, 2.35 + (p < 0.45 ? p * 0.4 : -0.18), 0);
-      body.rotation.set(0.18 + (p > 0.45 ? 0.38 : -0.15), -0.25 + p * 0.5, 0);
+      const windup=THREE.MathUtils.smoothstep(p,0,.45);
+      const strike=THREE.MathUtils.smoothstep(p,.45,.88);
+      const arc=-2.4*windup+3.25*strike-.33*THREE.MathUtils.smoothstep(p,.88,1);
+      leading.knee.rotation.x=.14+.34*strike;
+      trailing.knee.rotation.x=.11+.21*windup;
+      hoop.rotation.x=.4*Math.sin(strike*4.2);
+      body.position.set(0, 2.52 + .12*Math.sin(p*Math.PI*2), 0);
+      body.rotation.set(.18-.15*windup+.53*strike, -.25+p*.5, -.07*strike);
       head.rotation.set(-0.1, 0, 0);
       jaw.rotation.x = 0.62;
       eyeMat.emissive.setHex(0xff2200);
-      eyeMat.emissiveIntensity = 1.9;
+      eyeMat.emissiveIntensity = .21;
       left.shoulder.rotation.set(arc, 0.1, 0.28);
       left.fore.rotation.set(-0.25, 0, 0);
       right.shoulder.rotation.set(0.45, 0, -0.55);
@@ -640,8 +676,35 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
       return;
     }
 
+    if (mode === "threat") {
+      // Brace on the bridge and draw the club back while waiting for the cut.
+      const load=THREE.MathUtils.smoothstep(time,0,.62);
+      const breath=Math.sin(time*4.4);
+      body.position.set(0,2.62+.046*breath,0);
+      body.rotation.set(.18-.12*load+.03*breath,-.19*load,0);
+      head.rotation.set(.04+.035*breath,.15*load,-.05);
+      jaw.rotation.x=.37+.18*breath;
+      browLeft.rotation.z=-.47;
+      browRight.rotation.z=.47;
+      eyeMat.emissive.setHex(0xff5900);
+      eyeMat.emissiveIntensity=.42;
+      left.shoulder.rotation.set(-.76-1.42*load,.05,.4);
+      right.shoulder.rotation.set(-.48-.38*load,0,-.53);
+      left.fore.rotation.set(-.62,0,0);
+      right.fore.rotation.set(-.4,0,0);
+      legLeft.rotation.set(-.28,0,.16);
+      legRight.rotation.set(.16,0,-.16);
+      leading.knee.rotation.x=.29;
+      trailing.knee.rotation.x=.09;
+      club.rotation.set(1.35+.17*load,0,-.32);
+      return;
+    }
+
     if (mode === "skid") {
-      body.position.set(0, 2.15, 0);
+      leading.knee.rotation.x=.46;
+      trailing.knee.rotation.x=.23;
+      const skidWave = Math.sin(time*18)*intensity;
+      body.position.set(0, 2.15+.06*skidWave, 0);
       body.rotation.set(-0.32, 0.12, Math.sin(time * 22) * 0.1);
       head.rotation.set(0.25, 0, 0);
       jaw.rotation.x = 0.72;
@@ -651,16 +714,21 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
       eyeMat.emissiveIntensity = 1.5;
       browLeft.rotation.z = 0.32;
       browRight.rotation.z = -0.32;
-      left.shoulder.rotation.set(-1.55 + Math.sin(time * 18) * 0.4, 0.2, 0.75);
-      right.shoulder.rotation.set(-1.55 - Math.sin(time * 18) * 0.4, -0.2, -0.75);
+      left.shoulder.rotation.set(-1.55 + skidWave*.4, 0.2, 0.75);
+      right.shoulder.rotation.set(-1.55 - skidWave*.4, -0.2, -0.75);
       legLeft.rotation.set(-0.55, 0, 0.2);
       legRight.rotation.set(0.65, 0, -0.2);
-      club.rotation.set(0.4, 0, 0.4);
+      left.fore.rotation.x=-.48;
+      right.fore.rotation.x=-.37;
+      club.rotation.set(1.75+.15*Math.sin(time*12),0,-.74);
       return;
     }
 
     // fall — flailing cartoon plunge down the Trap Pit!
     const flail = Math.sin(time * 18);
+    leading.knee.rotation.x=.49+.43*flail;
+    trailing.knee.rotation.x=.49-.43*flail;
+    hoop.rotation.z=.29*Math.sin(time*13);
     body.position.set(0, 2.2, 0);
     body.rotation.set(-0.55 + flail * 0.22, time * 1.1, flail * 0.35);
     head.rotation.set(0.2, 0, -flail * 0.18);
@@ -695,7 +763,6 @@ export function createRedOgreRig(scale = 1.0): OgreRig {
     legLeft,
     legRight,
     club,
-    zzzGroup,
     setPose,
   };
 }

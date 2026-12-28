@@ -70,6 +70,9 @@ export interface PlayerState {
 export type ActiveLevel = 1 | 2 | 3 | 4;
 
 export interface InputState {
+  runnerSteer?: number;
+  runnerSwipe?: "left" | "right" | "up" | "down";
+  runnerHold?: boolean;
   moveX: number; // -1..1 (right positive)
   moveY: number; // -1..1 (forward positive)
   sprint: boolean;

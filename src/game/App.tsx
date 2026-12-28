@@ -287,7 +287,7 @@ export const App: React.FC = () => {
           setStartLevel4Signal((s) => s + 1);
         }}
         onJumpLevel4={(st, biome) => {
-          requestLandscape();
+          if (st !== "OZ_CHASE" && st !== "TRAP_ESCAPE") requestLandscape();
           setPaused(false);
           const updated = setPersistedCurrentLevel(4);
           setSavedLevel(updated.currentLevel);

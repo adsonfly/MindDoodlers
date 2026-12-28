@@ -6,7 +6,7 @@ const regions = [
   { id: 1, name: "Ancient Forest", x: 29, y: 64 },
   { id: 2, name: "Underground Pursuit", x: 52, y: 43 },
   { id: 3, name: "The Sleeping Giant", x: 77, y: 39 },
-  { id: 4, name: "The Shattered Rift", x: 88, y: 20 },
+  { id: 4, name: "The Stolen Diamond", x: 88, y: 20 },
 ] as const;
 
 interface MapProps {

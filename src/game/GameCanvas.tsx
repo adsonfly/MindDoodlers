@@ -173,6 +173,7 @@ function hasHudChanged(prev: HudSnapshot | null, next: HudSnapshot): boolean {
   if (a4 && b4) {
     return (
       a4.state !== b4.state ||
+      Math.floor((prev.cutsceneProgress??0)*100)!==Math.floor((next.cutsceneProgress??0)*100) ||
       a4.hudMode !== b4.hudMode ||
       a4.playerHp !== b4.playerHp ||
       a4.playerMaxHp !== b4.playerMaxHp ||
@@ -183,6 +184,7 @@ function hasHudChanged(prev: HudSnapshot | null, next: HudSnapshot): boolean {
       a4.shardsCollected !== b4.shardsCollected ||
       Math.round(a4.giantGapM * 2) !== Math.round(b4.giantGapM * 2) ||
       a4.pendingTurnDir !== b4.pendingTurnDir ||
+      a4.popups?.at(-1)?.id !== b4.popups?.at(-1)?.id ||
       a4.trapPromptActive !== b4.trapPromptActive ||
       a4.trapStage !== b4.trapStage ||
       a4.powerupActive !== b4.powerupActive ||
@@ -1349,6 +1351,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ky /= kLen;
       }
 
+      mergedInput.runnerSteer = ti.runnerSteer;
+      mergedInput.runnerSwipe = ti.runnerSwipe;
+      mergedInput.runnerHold = ti.runnerHold;
+      ti.runnerSwipe = undefined;
       mergedInput.moveX = Math.abs(ti.moveX) > 0.04 ? ti.moveX : kx;
       mergedInput.moveY = Math.abs(ti.moveY) > 0.04 ? ti.moveY : ky;
       mergedInput.sprint = ti.sprint || keys.has("ShiftLeft") || keys.has("ShiftRight");
@@ -1388,6 +1394,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         scene.background = null;
 
         const out = l4.step(dt, totalTime, mergedInput, camera, pausedRef.current, measuredFps);
+        sky.visible = out.hud.level4?.state !== "OZ_CHASE" && out.hud.level4?.state !== "TRAP_ESCAPE";
         applyPresetToScene(out.preset);
         sun.target.position.copy(camera.position);
         sun.position.set(

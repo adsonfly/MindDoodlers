@@ -21,7 +21,9 @@ import {
   laneToX,
   snapLaneIndex,
   stepOgreChaser,
+  steerRunner,
 } from "./level4Logic";
+import { MountainRoute } from "./route";
 import { normalizeLevel4State } from "./types";
 
 test("legacy deep-link state names normalize cleanly to the new 4-act states", () => {
@@ -40,11 +42,11 @@ test("5-minute chase divides cleanly into 5 escalating biomes", () => {
   assert.equal(BIOME_COUNT, 5);
   assert.equal(OZ_BIOMES.length, 5);
 
-  assert.equal(getBiomeForTime(0).name, "Giant's Cavern");
-  assert.equal(getBiomeForTime(60).name, "Emerald Gorge");
-  assert.equal(getBiomeForTime(120).name, "Cursed Jungle Ruins");
-  assert.equal(getBiomeForTime(180).name, "Sun-Scorched Canyon");
-  assert.equal(getBiomeForTime(240).name, "Trapbridge Approach");
+  assert.equal(getBiomeForTime(0).name, "Enchanted Forest");
+  assert.equal(getBiomeForTime(60).name, "Emerald Highlands");
+  assert.equal(getBiomeForTime(120).name, "Forgotten Kingdom");
+  assert.equal(getBiomeForTime(180).name, "Sky Kingdom");
+  assert.equal(getBiomeForTime(240).name, "The Last Crossing");
   assert.equal(getBiomeForTime(299.9).index, 4);
   assert.equal(getBiomeForTime(400).index, 4);
 
@@ -90,6 +92,7 @@ test("forgiving 90-degree turn input buffer evaluates ok vs missed accurately", 
   assert.equal(evaluateTurnInput("left", 10.0, "left", 0.5), "turn_ok");
   assert.equal(evaluateTurnInput("right", 2.0, "right", 0.2), "turn_ok");
   assert.equal(evaluateTurnInput("left", 15.0, "left", 0.5), "none");
+  assert.equal(evaluateTurnInput("left", 0, null, 0), "turn_missed");
   assert.equal(evaluateTurnInput("left", -2.5, "right", 0.5), "turn_missed");
   assert.equal(evaluateTurnInput(null, 0, "left", 0.5), "none");
 });
@@ -148,4 +151,50 @@ test("lane mapping, trap climax staging, and clock formatting work properly", ()
   assert.equal(formatChaseClock(0), "00:00");
   assert.equal(formatChaseClock(75), "01:15");
   assert.equal(formatChaseClock(300), "05:00");
+});
+
+test("tilt is continuous, frame-rate independent and neutral holds position",()=>{
+  const run=(fps:number)=>{
+    let x=0;
+    for(let f=0;f<fps;f++)x=steerRunner(x,.2,1/fps);
+    return x;
+  };
+  const partial=run(60);
+  assert.ok(partial>0 && partial<LANE_WIDTH);
+  assert.ok(Math.abs(partial-run(30))<1e-6);
+  assert.equal(steerRunner(partial,0,.1),partial);
+  assert.equal(steerRunner(0,-1,10),-3.22);
+  assert.equal(steerRunner(0,1,10),3.22);
+  const barrier={...getChaseSegment(0),obstacleKind:"lane_block" as const,blockedLanes:[0,1]};
+  assert.equal(checkChaseSegmentObstacle(barrier,11.2,-.4,0,false,false,false).hit,"major");
+  assert.equal(checkChaseSegmentObstacle(barrier,11.2,-.7,0,false,false,false).hit,"none");
+});
+
+test("curves turn with the sign, keep a constant road width and clear the exit",()=>{
+  const route=new MountainRoute();
+  for(let i=0;i<280;i++){
+    const seg=getChaseSegment(i);
+    const d=(i+1)*SEGMENT_LENGTH;
+    if(seg.turnDir){
+      const turn=route.at(d+10).a-route.at(d-10).a;
+      assert.ok(turn*(seg.turnDir==="left"?-1:1)>1.13);
+      assert.equal(getChaseSegment(i+1).obstacleKind,"none");
+      assert.equal(getChaseSegment(i-1).obstacleKind,"none");
+    }
+    const left=route.at(d,-4), right=route.at(d,4);
+    assert.ok(Math.abs(Math.hypot(left.x-right.x,left.z-right.z)-8)<1e-7);
+    const prev=route.at(d-.01);
+    const next=route.at(d+.01);
+    assert.ok(Math.hypot(next.x-prev.x,next.z-prev.z)<.021);
+  }
+});
+
+test("each chapter can be restarted safely and powerups occur on the route",()=>{
+  const available=new Set<string>();
+  for(let i=0;i<230;i++){
+    const seg=getChaseSegment(i);
+    if(i%46===0)assert.equal(seg.obstacleKind,"none");
+    if(seg.powerup)available.add(seg.powerup.kind);
+  }
+  assert.deepEqual([...available].sort(),["boost","magnet","shield"]);
 });

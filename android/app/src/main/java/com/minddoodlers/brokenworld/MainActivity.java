@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(RunnerMotionPlugin.class);
         super.onCreate(savedInstanceState);
         applyImmersiveWindowSafely();
     }
@@ -35,6 +36,14 @@ public class MainActivity extends BridgeActivity {
             Window window = getWindow();
             if (window != null) {
                 WindowCompat.setDecorFitsSystemWindows(window, false);
+                // Match the game background on older WebViews that reserve cutout padding.
+                window.getDecorView().setBackgroundColor(0xff0d1322);
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    View web = getBridge().getWebView();
+                    if (web.getParent() instanceof View) {
+                        ((View) web.getParent()).setBackgroundColor(0xff0d1322);
+                    }
+                }
             }
         } catch (Throwable ignored) {
         }

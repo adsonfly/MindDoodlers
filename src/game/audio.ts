@@ -32,6 +32,29 @@ class SoundEngine {
     return this.ctx && this.ctx.state === "running" ? this.ctx : null;
   }
 
+  // A short, clocked ostinato. Nothing is scheduled beyond the current beat.
+  playPursuitBeat(step: number, danger: number, sky: boolean): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const note = (f: number, end: number, volume: number, length: number, type: OscillatorType) => {
+      const o = ctx.createOscillator(), gain = ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(f, t);
+      o.frequency.exponentialRampToValueAtTime(end, t + length * .65);
+      gain.gain.setValueAtTime(.0001, t);
+      gain.gain.exponentialRampToValueAtTime(volume, t + .008);
+      gain.gain.exponentialRampToValueAtTime(.0001, t + length);
+      o.connect(gain).connect(ctx.destination);
+      o.start(t); o.stop(t + length);
+    };
+    if (!sky && step % 2 === 0) note(120, 41, .05 + danger * .16, .3, "sine");
+    const scale = [147,220,294,330,392,440,392,330,147,220,294,440,523,392,330,220];
+    const f = scale[step % 16] * (sky ? 2 : 1);
+    if (sky || step % 4 !== 1) note(f, f, .029, .34, "triangle");
+    if (!sky && danger > .38) note(167, 58, danger * .076, .16, "triangle");
+  }
+
   playJump(): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;

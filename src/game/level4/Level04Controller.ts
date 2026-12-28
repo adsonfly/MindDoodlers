@@ -17,7 +17,7 @@ import {
   disposeObject3D,
   type StylePreset,
 } from "../../engine/style_core";
-import type { BodyMode } from "../../engine/toon";
+import { HEIST_DURATION, IMPACT, stageHeist } from "./heist";
 import { sound } from "../audio";
 import {
   type ChainOrb,
@@ -69,12 +69,14 @@ import {
   getChaseSegment,
   getRunSpeedForTime,
   laneToX,
+  LANE_WIDTH,
+  steerRunner,
+  snapLaneIndex,
   loadLevel4Save,
   saveLevel4Save,
   stepOgreChaser,
   type OgreChaserState,
 } from "./level4Logic";
-import { loadTransparentOgrePortrait } from "./ogreModel";
 import { buildOzChaseWorld, type OzChaseWorldBuild } from "./ozChaseWorld";
 import {
   normalizeLevel4State,
@@ -106,13 +108,14 @@ interface ActivePopup {
   life: number;
 }
 
+const LATCH_Z = SEGMENT_LENGTH * .56;
 const PRESET_CAVE = blendStylePresets(STYLE_PRESETS.chamber, STYLE_PRESETS.cataclysm, 0.25);
 const PRESET_BIOMES: StylePreset[] = [
-  blendStylePresets(STYLE_PRESETS.chamber, STYLE_PRESETS.cataclysm, 0.22), // Cavern
-  STYLE_PRESETS.day, // Emerald Gorge
-  blendStylePresets(STYLE_PRESETS.day, STYLE_PRESETS.chamber, 0.35), // Jungle Ruins
-  blendStylePresets(STYLE_PRESETS.golden, STYLE_PRESETS.cataclysm, 0.28), // Scorch Canyon
-  blendStylePresets(STYLE_PRESETS.cataclysm, STYLE_PRESETS.golden, 0.42), // Trapbridge
+  blendStylePresets(STYLE_PRESETS.day, STYLE_PRESETS.golden, .28),
+  STYLE_PRESETS.day,
+  blendStylePresets(STYLE_PRESETS.day, STYLE_PRESETS.chamber, .23),
+  STYLE_PRESETS.day,
+  blendStylePresets(STYLE_PRESETS.golden, STYLE_PRESETS.cataclysm, .18),
 ];
 const PRESET_ALTAR = blendStylePresets(STYLE_PRESETS.day, STYLE_PRESETS.golden, 0.28);
 const PRESET_REBORN = blendStylePresets(STYLE_PRESETS.day, STYLE_PRESETS.golden, 0.55);
@@ -128,7 +131,6 @@ export class Level04Controller {
 
   private state: Level4State = "CAVE_HEIST";
   private save: Level4SaveData;
-  private ogrePortraitUrl: string | null = null;
 
   private player: PlayerState = {
     pos: new THREE.Vector3(0, 0, 0),
@@ -208,7 +210,14 @@ export class Level04Controller {
   private queuedTurn: ChaseTurnDir | null = null;
   private queuedTurnTimer = 0;
   private turnHandledSeg = -1;
-  private turnCamWhip = 0;
+  private jumpBuffer = 0;
+  private lastBeat = -1;
+  private flank = -1;
+  private cameraX = 0;
+  private cameraBank = 0;
+  private cameraLift = 0;
+  private landingTime = 0;
+  private chaseLens = 0;
   private prevMoveX = 0;
   private prevMoveY = 0;
   private prevJump = false;
@@ -248,10 +257,6 @@ export class Level04Controller {
     this.vfx = new CombatVfxPool(64, 16, 12, 16);
     this.root.add(this.vfx.group);
 
-    // Pre-decode transparent Red Ogre portrait asynchronously (no white background!)
-    void loadTransparentOgrePortrait().then((url) => {
-      if (url) this.ogrePortraitUrl = url;
-    });
   }
 
   getPerfMetrics(): { activeZone: string; mountedObstacles: number } {
@@ -280,6 +285,7 @@ export class Level04Controller {
       },
       (oldWorld) => {
         this.root.remove(oldWorld.group);
+        oldWorld.group.traverse(o=>{ if (o instanceof THREE.InstancedMesh) o.dispose(); });
         disposeObject3D(oldWorld.group);
       },
     );
@@ -288,6 +294,7 @@ export class Level04Controller {
   private releaseCurrentZone(): void {
     this.lifecycle.release((w) => {
       this.root.remove(w.group);
+      w.group.traverse(o=>{ if (o instanceof THREE.InstancedMesh) o.dispose(); });
       disposeObject3D(w.group);
     });
   }
@@ -369,6 +376,8 @@ export class Level04Controller {
       this.chaseTimeSec = getBiomeStartTime(targetBiome);
       this.chaseSegIndex = getBiomeStartSegment(targetBiome);
       this.chaseDistanceM = this.chaseSegIndex * SEGMENT_LENGTH;
+      this.cameraX = this.cameraBank = this.cameraLift = this.landingTime = this.chaseLens = 0;
+      this.flank = -1;
       this.chaseLocalZ = 0;
       this.targetLane = 0;
       this.laneX = 0;
@@ -388,7 +397,8 @@ export class Level04Controller {
       this.queuedTurn = null;
       this.queuedTurnTimer = 0;
       this.turnHandledSeg = -1;
-      this.turnCamWhip = 0;
+      this.jumpBuffer = 0;
+      this.lastBeat = -1;
       this.ogreChaser = createOgreChaserState();
       this.hero.group.visible = true;
       this.carriedDiamond.visible = true;
@@ -404,9 +414,11 @@ export class Level04Controller {
       const world = this.ensureZone("chase") as OzChaseWorldBuild;
       world.applyBiomeVisuals(4);
       world.trackRoot.visible = false;
+      world.wind.visible = false;
       world.trapBridge.group.visible = true;
       world.ogre.root.visible = true;
       this.trapTimer = 0;
+      world.trapBridge.update(0,false,0);
       this.trapRopeCut = false;
       this.trapBooomPlayed = false;
       this.trapAlertPlayed = false;
@@ -582,7 +594,12 @@ export class Level04Controller {
     paused: boolean,
     measuredFps: number,
   ): Level4StepResult {
-    const dt = paused || this.outOfHearts ? 0 : Math.min(rawDt, 0.05);
+    const running = this.state === "OZ_CHASE" || this.state === "TRAP_ESCAPE";
+    const dt = paused || this.outOfHearts || (running && input.runnerHold) ? 0 : Math.min(rawDt, 0.05);
+    if (this.state !== "OZ_CHASE") {
+      const fov = this.state === "TRAP_ESCAPE" ? 57 : 48;
+      if (camera.fov !== fov) { camera.fov=fov; camera.updateProjectionMatrix(); }
+    }
     this.elapsedSec += dt;
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
@@ -635,150 +652,35 @@ export class Level04Controller {
 
       if (this.hitstopTimer <= 0) this.heistTime += dt;
       const t = this.heistTime;
-      const diamondTaken = t >= 3.35;
-      const wakePulse = t >= 3.7 ? Math.min(1, (t - 3.7) / 1.2) : 0;
-
-      if (t < 3.35) {
-        const p = Math.max(0, Math.min(1, t / 3.2));
-        const hz = THREE.MathUtils.lerp(7.2, -1.6, p * p * (3 - 2 * p));
-        this.hero.update({
-          pos: new THREE.Vector3(0, 0, hz),
-          yaw: Math.PI,
-          visualRoll: 0,
-          gravDir: -1,
-          camPos: camera.position,
-          mode: "crouch" as BodyMode,
-          phase: t * 3.8,
-          expr: "focus",
-          squash: 0,
-          timeSec: totalTime,
-          grounded: true,
-          surfaceY: 0,
-          hitFlash: 0,
-        });
-        world.ogre.setPose("sleep", totalTime, 0);
-        world.diamond.visible = true;
-        world.diamond.position.set(0, 2.55 + Math.sin(totalTime * 3) * 0.14, -3.5);
-        world.diamond.rotation.y = totalTime * 2.1;
-        this.carriedDiamond.visible = false;
-
-        this.dialogueSpeaker = t < 1.6 ? "Narrator" : "Hero";
-        this.dialogueText =
-          t < 1.6
-            ? "Deep beneath the Broken World lies the Cave of the Red Giant..."
-            : "There it is... the Sacred Diamond. Quietly now...";
-
-        const camX = THREE.MathUtils.lerp(-4.8, -2.5, p);
-        const camY = THREE.MathUtils.lerp(3.8, 2.7, p);
-        const camZ = THREE.MathUtils.lerp(9.8, 1.8, p);
-        camera.position.set(camX, camY, camZ);
-        camera.lookAt(1.3, 2.0, -4.2);
-      } else if (t < 4.55) {
-        if (!this.heistClicked) {
-          this.heistClicked = true;
-          sound.playOrb();
-          sound.playAlarm();
-          this.vfx.spawnHitBurst(0, 2.4, -3.5, "#38bdf8", { count: 18, speed: 6.5 });
-          this.shakeTimer = 0.25;
-          this.shakeMag = 0.25;
-        }
-        world.diamond.visible = false;
-        this.carriedDiamond.visible = true;
-        this.carriedDiamond.position.set(0.35, 2.15, -1.9);
-        this.carriedDiamond.rotation.y = totalTime * 4;
-        world.ogre.setPose("wake", totalTime, Math.min(1, (t - 3.65) / 0.85));
-
-        this.hero.update({
-          pos: new THREE.Vector3(0, 0, -1.6),
-          yaw: Math.PI - (t > 4.0 ? (t - 4.0) * 1.4 : 0),
-          visualRoll: 0,
-          gravDir: -1,
-          camPos: camera.position,
-          mode: "stand",
-          phase: 0,
-          expr: "hurt",
-          squash: 0.14,
-          timeSec: totalTime,
-          grounded: true,
-          surfaceY: 0,
-          hitFlash: 0,
-        });
-        this.dialogueSpeaker = "Hero";
-        this.dialogueText = "CLICK— Uh oh... did I just wake him up?!";
-        camera.position.set(-1.6, 2.4, 0.2);
-        camera.lookAt(2.8, 3.0, -5.6);
-      } else if (t < 6.75) {
-        if (!this.heistRoared) {
-          this.heistRoared = true;
-          sound.playBossSlam();
-          this.shakeTimer = 0.7;
-          this.shakeMag = 0.52;
-        }
-        const sp = Math.min(1, (t - 4.55) / 2.2);
-        world.ogre.setPose(sp < 0.55 ? "wake" : "swing", totalTime, sp < 0.55 ? 1 : (sp - 0.55) / 0.45);
-        this.carriedDiamond.position.set(-0.35, 1.85, -1.5);
-        this.hero.update({
-          pos: new THREE.Vector3(-0.6, 0, -1.4),
-          yaw: 0.65,
-          visualRoll: 0,
-          gravDir: -1,
-          camPos: camera.position,
-          mode: "shock",
-          phase: 0,
-          expr: "hurt",
-          squash: 0,
-          timeSec: totalTime,
-          grounded: true,
-          surfaceY: 0,
-          hitFlash: 0,
-        });
-        this.dialogueSpeaker = "Red Ogre Giant";
-        this.dialogueText = "GRAAAARGH!! THIEF!! DROP MY SHINY DIAMOND!!";
-        camera.position.set(-2.9, 2.2, 2.8);
-        camera.lookAt(2.2, 3.3, -5.4);
-      } else if (t < 9.4) {
-        if (!this.heistBoltPlayed) {
-          this.heistBoltPlayed = true;
-          sound.playDodge();
-        }
-        const p = Math.min(1, (t - 6.75) / 2.65);
-        const hz = THREE.MathUtils.lerp(-1.4, -18.5, p);
-        const oz = THREE.MathUtils.lerp(-5.5, -11.5, p);
-        world.ogre.root.position.set(THREE.MathUtils.lerp(3.4, 0, p), 0, oz);
-        world.ogre.root.rotation.y = Math.PI;
-        world.ogre.setPose("chase", totalTime, 1.1);
-
-        this.hero.update({
-          pos: new THREE.Vector3(0, 0, hz),
-          yaw: Math.PI,
-          visualRoll: 0,
-          gravDir: -1,
-          camPos: camera.position,
-          mode: "walk",
-          phase: totalTime * 16,
-          expr: "hurt",
-          squash: 0,
-          timeSec: totalTime,
-          grounded: true,
-          surfaceY: 0,
-          hitFlash: 0,
-        });
-        this.carriedDiamond.position.set(0.45, 1.85 + Math.sin(totalTime * 12) * 0.1, hz + 0.35);
-        this.dialogueSpeaker = "Hero";
-        this.dialogueText = "RUN!! DON'T LOOK BACK—TO THE SUNLIT EXIT!!";
-        camera.position.set(0, 3.3, hz + 6.5);
-        camera.lookAt(0, 2.0, hz - 5.5);
-      } else {
-        this.enterState("OZ_CHASE", { biome: 0 });
+      stageHeist(world,this.hero,camera,t);
+      if(t>=9.5 && !this.heistClicked){
+        this.heistClicked=true;
+        sound.playOrb();
+        this.vfx.spawnHitBurst(0,1.98,-3.5,"#83f4ff",{count:10,speed:2.7});
       }
-
-      world.update(totalTime, diamondTaken, wakePulse);
-      if (this.shakeTimer > 0) {
-        camera.position.x += (Math.random() - 0.5) * this.shakeMag;
-        camera.position.y += (Math.random() - 0.5) * this.shakeMag;
+      if(t>=12.15 && t-dt<12.15)sound.playAlarm();
+      if(t>=15.25 && !this.heistRoared){
+        this.heistRoared=true;
+        sound.playBossSlam();
       }
-      focusDist = 11;
-      dofScale = 0.14;
+      if(t>=18.95 && t-dt<18.95)sound.playAttack();
+      if(t>=IMPACT && t-dt<IMPACT){
+        sound.playBossSlam();
+        sound.playClash();
+        this.vfx.spawnHitBurst(0,1.85,-3.5,"#ffa640",{count:38,speed:9.5});
+      }
+      if(t>20.32 && !this.heistBoltPlayed){this.heistBoltPlayed=true;sound.playDodge();}
+      if((t>2 && t<7.4) || t>20.7)sound.playStep(t>20.7);
+      this.dialogueSpeaker=null;
+      this.dialogueText=t<1.1?null:t<4.2?"The Stolen Diamond":t<5.8?null:
+        t<8?"Quietly…":t<10.15?null:t<11.15?"Click.":t<15.26?null:
+        t<17.45?"Give it back!":t<20.75?null:t<22.3?"Run!":null;
+      focusDist=8;
+      dofScale=0;
+      if(t>=HEIST_DURATION) {
+        this.enterState("OZ_CHASE",{biome:0});
+        return this.step(0,totalTime,input,camera,paused,measuredFps);
+      }
     }
 
     // ---- ACT 2: 5-MINUTE TEMPLE RUN: OZ AUTO-RUN CHASE ----
@@ -816,7 +718,7 @@ export class Level04Controller {
       this.stumbleTimer = Math.max(0, this.stumbleTimer - dt);
       this.queuedTurnTimer = Math.max(0, this.queuedTurnTimer - dt);
       if (this.queuedTurnTimer <= 0) this.queuedTurn = null;
-      this.turnCamWhip *= Math.max(0, 1 - dt * 5.2);
+
 
       const seg = getChaseSegment(this.chaseSegIndex);
       const nextSeg = getChaseSegment(this.chaseSegIndex + 1);
@@ -826,57 +728,56 @@ export class Level04Controller {
           ? { bp: nextSeg, distToTurn: seg.length - this.chaseLocalZ + nextSeg.length }
           : null;
 
-      if (moveLeftEdge) {
-        if (activeTurnSeg && activeTurnSeg.distToTurn <= 12.5 && activeTurnSeg.bp.turnDir === "left") {
-          this.queuedTurn = "left";
-          this.queuedTurnTimer = 1.1;
-          this.turnCamWhip = -0.32;
-          sound.playDodge();
-        } else {
-          this.targetLane = Math.max(-1, this.targetLane - 1) as -1 | 0 | 1;
-          sound.playStep(true);
+      const swipe = input.runnerSwipe;
+      const steer = input.runnerSteer;
+      const turn = swipe === "left" || swipe === "right" ? swipe :
+        moveLeftEdge ? "left" : moveRightEdge ? "right" : null;
+      if (dt > 0 && turn) {
+        if (activeTurnSeg && activeTurnSeg.distToTurn <= 32) {
+          this.queuedTurn = turn;
+          this.queuedTurnTimer = 3;
+        } else if (steer === undefined) {
+          this.targetLane = Math.max(-1, Math.min(1, this.targetLane + (turn === "right" ? 1 : -1))) as -1|0|1;
         }
       }
-      if (moveRightEdge) {
-        if (activeTurnSeg && activeTurnSeg.distToTurn <= 12.5 && activeTurnSeg.bp.turnDir === "right") {
-          this.queuedTurn = "right";
-          this.queuedTurnTimer = 1.1;
-          this.turnCamWhip = 0.32;
-          sound.playDodge();
-        } else {
-          this.targetLane = Math.min(1, this.targetLane + 1) as -1 | 0 | 1;
-          sound.playStep(true);
-        }
-      }
-
-      if (jumpEdge && this.chaseY <= 0.05) {
+      this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
+      if (dt > 0 && (jumpEdge || swipe === "up")) this.jumpBuffer = .17;
+      if (this.jumpBuffer > 0 && this.chaseY <= .04) {
+        this.jumpBuffer = 0;
         this.chaseVy = 11.4;
         this.slideTimer = 0;
         sound.playJump();
       }
-      if (duckEdge) {
-        this.slideTimer = 0.78;
-        if (this.chaseY > 0.2) this.chaseVy = -14;
+      if (dt > 0 && (duckEdge || swipe === "down")) {
+        this.jumpBuffer = 0;
+        this.slideTimer = .81;
+        if (this.chaseY > .2) this.chaseVy = -14;
         sound.playDodge();
       }
-      if ((input.attackPressed || input.gravityPulsePressed || input.dodgePressed) && this.attackCooldown <= 0) {
+      if (dt > 0 && (input.attackPressed || input.gravityPulsePressed || input.dodgePressed) && this.attackCooldown <= 0) {
         this.triggerPulseOrAttack(this.laneX, this.chaseY, 0);
       }
-
+      const airborne = this.chaseY > 0;
       this.chaseVy -= 28.5 * dt;
-      this.chaseY += this.chaseVy * dt;
-      if (this.chaseY < 0) {
-        this.chaseY = 0;
-        this.chaseVy = 0;
+      this.chaseY = Math.max(0,this.chaseY + this.chaseVy*dt);
+      if (!this.chaseY) this.chaseVy = 0;
+      this.landingTime = airborne && !this.chaseY ? .24 : Math.max(0,this.landingTime-dt);
+
+      const goalX = steer === undefined ? laneToX(this.targetLane) : this.laneX + steer * 1.14;
+      if (steer === undefined) this.laneX += (goalX - this.laneX) * (1 - Math.exp(-dt * 16));
+      else {
+        this.laneX = steerRunner(this.laneX,steer,dt);
+        this.targetLane = snapLaneIndex(this.laneX);
       }
-
-      const goalX = laneToX(this.targetLane);
-      this.laneX += (goalX - this.laneX) * Math.min(1, dt * 13.5);
-
-      this.chaseTimeSec += dt;
       const stepDist = runSpeed * dt;
+      this.chaseTimeSec += dt;
       this.chaseDistanceM += stepDist;
       this.chaseLocalZ += stepDist;
+      const beat = Math.floor(this.chaseDistanceM / 4.25);
+      if (beat !== this.lastBeat && dt > 0) {
+        this.lastBeat = beat;
+        sound.playPursuitBeat(beat, Math.max(0,1-this.ogreChaser.gapM/7.8), curBiome.index===3);
+      }
 
       if (seg.turnDir && this.turnHandledSeg !== seg.index) {
         const distToEdge = seg.length - this.chaseLocalZ;
@@ -885,7 +786,7 @@ export class Level04Controller {
           this.turnHandledSeg = seg.index;
           this.queuedTurn = null;
           this.queuedTurnTimer = 0;
-          this.turnCamWhip = seg.turnDir === "left" ? -0.45 : 0.45;
+
           this.cleanRunSec += 1.5;
           sound.playPerfectDodge();
           this.pushPopup("SHARP TURN!", "#facc15", 50, 34);
@@ -913,12 +814,25 @@ export class Level04Controller {
         const obsRes = checkChaseSegmentObstacle(
           curSeg,
           this.chaseLocalZ,
-          this.targetLane,
+          this.laneX / LANE_WIDTH,
           this.chaseY,
           this.slideTimer > 0,
-          boostActive || this.slashTimer > 0,
+          boostActive || this.slashTimer > 0 || this.chaseY > .12,
           this.smashedGates.has(curSeg.index),
         );
+        if (this.chaseLocalZ > LATCH_Z + 1.86 &&
+            (curSeg.obstacleKind === "gap_pit" || curSeg.obstacleKind === "jump_log" ||
+             curSeg.obstacleKind === "slide_arch" || curSeg.obstacleKind === "lane_block")) {
+          this.hitObstacles.add(curSeg.index);
+          const tight = curSeg.obstacleKind === "lane_block"
+            ? Math.abs(this.laneX-laneToX(curSeg.shardLane)) > .79
+            : curSeg.obstacleKind === "slide_arch" ? this.slideTimer < .16 : this.chaseY < 1.1;
+          if (tight) {
+            this.shardsCollected += 3;
+            this.pushPopup("Close call  +3", "#ffdc61");
+            sound.playPerfectDodge();
+          }
+        }
         if (obsRes.hit === "smash_gate") {
           this.smashedGates.add(curSeg.index);
           this.hitObstacles.add(curSeg.index);
@@ -1006,82 +920,77 @@ export class Level04Controller {
         this.damagePlayer("Caught by the Red Giant!", curBiome.name);
       }
 
-      world.syncWindow(
-        this.chaseSegIndex,
-        this.chaseLocalZ,
-        this.smashedGates,
-        this.takenShards,
-        this.takenPowerups,
-        totalTime,
+      const {bend,rise} = world.syncWindow(
+        this.chaseSegIndex, this.chaseLocalZ, this.smashedGates, this.takenShards,
+        this.takenPowerups, this.elapsedSec, this.laneX, this.chaseY,
       );
+      const gap = this.ogreChaser.gapM;
+      world.ogre.root.visible = curBiome.index !== 3 && gap < 6.9;
+      world.ogre.root.scale.setScalar(.49);
+      // Pick the approach side while off screen. Never teleport the giant
+      // across the hero when the player quickly changes lanes.
+      const flank = gap < 6.9 ? this.flank : this.laneX > .55 ? -1 : this.laneX < -.55 ? 1 : this.flank;
+      this.flank = flank;
+      const ogreX = this.laneX*.9 + flank*(1.63+Math.max(0,gap-2)*.34);
+      world.ogre.root.position.set(ogreX,-.06,Math.max(3.8,gap));
+      world.ogre.root.rotation.y = Math.PI + flank * .18;
+      world.ogre.setPose(this.ogreChaser.swinging ? "swing" : "chase",
+        this.elapsedSec, this.ogreChaser.swinging ? 1 - this.ogreChaser.swingTimer / .65 : 1);
 
-      // Place chasing Red Ogre menacingly behind on the hero's flank so hero, track & horizon stay 100% clear!
-      world.ogre.root.scale.setScalar(0.62);
-      const ogreVisZ = Math.min(5.2, Math.max(3.2, this.ogreChaser.gapM * 0.62));
-      const flankOffset = this.laneX >= 0 ? -2.25 : 2.25;
-      const ogreX = THREE.MathUtils.lerp(world.ogre.root.position.x, this.laneX * 0.4 + flankOffset, dt * 4.5);
-      world.ogre.root.position.set(ogreX, 0, ogreVisZ);
-      world.ogre.root.rotation.y = Math.PI;
-      world.ogre.setPose(
-        this.ogreChaser.swinging ? "swing" : "chase",
-        totalTime,
-        this.ogreChaser.swinging ? 1 - this.ogreChaser.swingTimer / 0.65 : 1,
-      );
-
-      const mode: BodyMode = this.slideTimer > 0 ? "crouch" : "walk";
-      this.hero.update({
-        pos: new THREE.Vector3(this.laneX, this.chaseY, 0),
-        yaw: Math.PI + (goalX - this.laneX) * -0.14,
-        visualRoll: (goalX - this.laneX) * -0.1,
-        gravDir: -1,
-        camPos: camera.position,
-        mode,
-        phase: totalTime * (12 + runSpeed * 0.4),
-        expr: this.ogreChaser.gapM < 4 ? "hurt" : boostActive ? "happy" : "focus",
-        squash: this.slideTimer > 0 ? 0.35 : 0,
-        timeSec: totalTime,
-        grounded: this.chaseY <= 0.05,
-        surfaceY: 0,
-        hitFlash: this.hitFlashTimer > 0 ? 1 : 0,
-      });
-
-      this.carriedDiamond.visible = true;
-      this.carriedDiamond.position.set(
-        this.laneX + 0.55,
-        this.chaseY + (this.slideTimer > 0 ? 0.95 : 1.75) + Math.sin(totalTime * 6) * 0.12,
-        0.35,
-      );
-      this.carriedDiamond.rotation.y = totalTime * 4.5;
-
-      // Wide elevated Temple Run: Oz chase camera — clear hero, clear track & obstacles, clear horizon, AND menacing Red Giant flanking behind!
-      camera.position.set(
-        this.laneX * 0.5 + Math.sin(this.turnCamWhip) * 3.8,
-        6.2 + this.chaseY * 0.3,
-        10.6,
-      );
-      camera.lookAt(
-        this.laneX * 0.36 - Math.sin(this.turnCamWhip) * 6.5,
-        1.2,
-        -12.0,
-      );
-      if (this.shakeTimer > 0) {
-        camera.position.x += (Math.random() - 0.5) * this.shakeMag;
-        camera.position.y += (Math.random() - 0.5) * this.shakeMag;
+      const air = curBiome.index===3;
+      const lean = THREE.MathUtils.clamp(goalX-this.laneX,-1.4,1.4);
+      const landing = Math.sin(Math.PI*this.landingTime/.24);
+      const tuck = this.slideTimer>0 ? Math.min(1,this.slideTimer*9,(.81-this.slideTimer)*9) : 0;
+      const targetFov = (camera.aspect < .8 ? 62 : 50) + (boostActive ? 5 : 0) + tuck*1.6;
+      const damp = THREE.MathUtils.damp;
+      this.chaseLens = this.chaseLens ? damp(this.chaseLens,targetFov,6.5,dt) : targetFov;
+      if (Math.abs(camera.fov-this.chaseLens)>.02) {
+        camera.fov=this.chaseLens;
+        camera.updateProjectionMatrix();
       }
-
-      if (activeTurnSeg && activeTurnSeg.distToTurn <= 14) {
-        hint = activeTurnSeg.bp.turnDir === "left" ? "◀ TURN LEFT NOW!" : "TURN RIGHT NOW! ▶";
-      } else if (curSeg.obstacleKind === "crystal_gate" && !this.smashedGates.has(curSeg.index)) {
-        hint = "Press Q / Attack to SMASH Crystal Gate!";
-      } else if (this.biomeBannerTimer > 0) {
-        hint = curBiome.subtitle;
+      this.cameraX=damp(this.cameraX,this.laneX,13,dt);
+      this.cameraLift=damp(this.cameraLift,this.chaseY*.24-tuck*.4,11,dt);
+      const roll=THREE.MathUtils.clamp(bend*.022+lean*.014,-.075,.075);
+      this.cameraBank=damp(this.cameraBank,roll,7,dt);
+      camera.position.set(this.cameraX*.75-bend*.22,5.7+this.cameraLift-rise*.49-landing*.15,10.1);
+      camera.lookAt(this.laneX*.42+bend*.94,.64+rise*.92+this.cameraLift*.55,-10);
+      camera.rotateZ(this.cameraBank);
+      if (this.shakeTimer > 0) {
+        camera.position.x += Math.sin(totalTime*109)*this.shakeMag*.29;
+        camera.position.y += Math.cos(totalTime*81)*this.shakeMag*.31;
+      }
+      this.hero.update({
+        pos: new THREE.Vector3(this.laneX,this.chaseY,0),
+        yaw: Math.PI-lean*.18,
+        visualRoll: -lean*.114-bend*.025+(air ? Math.sin(this.elapsedSec*3)*.027 : 0),
+        gravDir:-1,camPos:camera.position,roadSpeed:runSpeed,
+        mode: this.slideTimer>0 ? "trailSlide" : this.chaseY>.05 ? "trailLeap" : air ? "trailGlide" : "trailRun",
+        phase: this.slideTimer>0 ? 0 : this.chaseY>.05 ? THREE.MathUtils.clamp(.4-this.chaseVy/28.5,0,.8)
+          : air ? this.elapsedSec*.8 : this.chaseDistanceM/5.95,
+        expr: gap<4 ? "hurt" : boostActive ? "happy" : "focus",
+        squash: .18*landing,timeSec:this.elapsedSec,grounded:this.chaseY<=.05,
+        surfaceY:0, hitFlash:this.hitFlashTimer>0?1:0,
+      });
+      this.carriedDiamond.visible=true;
+      this.carriedDiamond.position.set(this.laneX+.51-lean*.084,this.chaseY+1.34-.69*tuck
+        +Math.sin(this.elapsedSec*6)*.075+this.chaseY*.13,.29);
+      this.carriedDiamond.rotation.y=this.elapsedSec*4;
+      const upcoming = this.chaseLocalZ > LATCH_Z ? getChaseSegment(this.chaseSegIndex+1) : curSeg;
+      const dist = LATCH_Z - this.chaseLocalZ + (upcoming===curSeg ? 0 : SEGMENT_LENGTH);
+      if (dist < (runSpeed*.96) && !this.hitObstacles.has(upcoming.index)) {
+        switch (upcoming.obstacleKind) {
+          case "gap_pit": case "jump_log": hint="↑  Swipe up to jump"; break;
+          case "slide_arch": hint="↓  Swipe down to slide"; break;
+          case "crystal_gate": hint="↑  Swipe up to shatter"; break;
+        }
       }
 
       if (this.chaseTimeSec >= OZ_CHASE_DURATION_SEC) {
         this.enterState("TRAP_ESCAPE");
+        return this.step(0,totalTime,input,camera,paused,measuredFps);
       }
       focusDist = 18;
-      dofScale = 0.04;
+      dofScale = 0;
     }
 
     // ---- ACT 3: TRAP-HOLE ESCAPE CLIMAX ----
@@ -1102,18 +1011,18 @@ export class Level04Controller {
 
       if (!this.trapRopeCut) {
         const p = Math.min(1, this.trapTimer / 2.2);
-        const hz = THREE.MathUtils.lerp(11.0, -8.8, p);
+        const hz = THREE.MathUtils.lerp(11.0, -9.8, p);
         const hy = p > 0.65 && p < 0.92 ? Math.sin(((p - 0.65) / 0.27) * Math.PI) * 2.1 : 0;
-        const oz = THREE.MathUtils.lerp(17.0, 1.5, Math.min(1, this.trapTimer / 2.8));
+        const oz = THREE.MathUtils.lerp(17.0, 1.5, Math.min(1, this.trapTimer / 2.1));
 
         this.hero.update({
           pos: new THREE.Vector3(0, hy, hz),
-          yaw: Math.PI,
+          yaw: Math.PI-2.85*THREE.MathUtils.smoothstep(this.trapTimer,2.09,2.42),
           visualRoll: 0,
           gravDir: -1,
           camPos: camera.position,
-          mode: "walk",
-          phase: totalTime * 15,
+          mode: p<1 ? "walk" : "stand",
+          phase: p<1 ? this.trapTimer*1.9 : 0,
           expr: "focus",
           squash: 0,
           timeSec: totalTime,
@@ -1121,26 +1030,24 @@ export class Level04Controller {
           surfaceY: 0,
           hitFlash: 0,
         });
-        this.carriedDiamond.position.set(0.45, hy + 1.85, hz + 0.35);
+        this.carriedDiamond.position.set(.58, hy + 1.36, hz + .3);
 
         world.ogre.root.scale.setScalar(1.25);
         world.ogre.root.position.set(0, 0, oz);
         world.ogre.root.rotation.y = Math.PI;
-        world.ogre.setPose("chase", totalTime, 1.3);
+        if(this.trapTimer<2.1)world.ogre.setPose("chase",totalTime,1.3);
+        else world.ogre.setPose("threat",this.trapTimer-2.1);
 
         if (stage === "cut") {
           if (!this.trapAlertPlayed) {
             this.trapAlertPlayed = true;
             sound.playAlarm();
           }
-          this.alertPrompt = "PRESS Q / SPACE TO SLASH THE ROPE LATCH!";
+          this.alertPrompt = "Swipe across the rope";
           hint = "Cut the glowing yellow rope as the Giant hits the bridge!";
         }
-        if (
-          (this.trapTimer > 1.8 &&
-            (input.attackPressed || input.gravityPulsePressed || input.interactPressed || jumpEdge)) ||
-          this.trapTimer > 4.6
-        ) {
+        if (dt > 0 && this.trapTimer >= 2 && (input.runnerSwipe === "left" || input.runnerSwipe === "right" ||
+            input.attackPressed || input.gravityPulsePressed || input.interactPressed || jumpEdge)) {
           this.trapRopeCut = true;
           this.trapTimer = 0;
           this.triggerPulseOrAttack(2.95, 2.2, -7.2);
@@ -1152,8 +1059,8 @@ export class Level04Controller {
         }
 
         world.trapBridge.update(totalTime, false, 0);
-        camera.position.set(-5.8, 5.2, -13.5);
-        camera.lookAt(0, 1.4, 2.5);
+        camera.position.set(.6, 5.6, -19.6);
+        camera.lookAt(1, 2.45, -.7);
       } else {
         const ft = this.trapTimer;
         if (!this.trapBooomPlayed && ft > 2.2) {
@@ -1179,32 +1086,37 @@ export class Level04Controller {
           surfaceY: 0,
           hitFlash: 0,
         });
-        this.carriedDiamond.position.set(0.65, 1.9 + Math.sin(totalTime * 4) * 0.14, -9.4);
+        this.carriedDiamond.position.set(.58,1.36+Math.sin(totalTime*4)*.11,-9.5);
 
         const skidDur = 0.72;
         if (ft < skidDur) {
-          world.ogre.root.position.set(0, Math.sin(ft * 20) * 0.1, 0.4);
-          world.ogre.setPose("skid", totalTime, 1);
+          const skid = 1-(1-ft/skidDur)**3;
+          world.ogre.root.position.set(.19*Math.sin(ft*9),.09*Math.sin(ft*19),1.5-1.1*skid);
+          world.ogre.setPose("skid", ft, 1);
           this.dialogueSpeaker = "Red Ogre Giant";
           this.dialogueText = "WHOAAA!! WAIT—NO, NO, NOOOO!!";
         } else {
           const dropT = ft - skidDur;
           world.ogre.root.position.set(0, -dropT * dropT * 9.2, 0.4);
-          world.ogre.root.rotation.y = Math.PI + dropT * 1.6;
-          world.ogre.setPose("fall", totalTime, 1);
+          world.ogre.root.rotation.y = Math.PI + dropT * .58;
+          world.ogre.setPose("fall", dropT, 1);
           this.dialogueSpeaker = "Hero";
           this.dialogueText = "Ha! Gotcha! Now let's return this Diamond to the Ancient Altar!";
         }
 
-        camera.position.set(-7.2, 6.2 - Math.min(2.0, ft * 0.4), -12.0);
-        camera.lookAt(0, Math.max(-6, 1.2 - ft * 1.8), 0.4);
+        // Keep the falling giant centered as the camera cranes over the edge.
+        const fall = THREE.MathUtils.smoothstep(ft, .54, 1.83);
+        const drop = Math.max(0,ft-skidDur);
+        camera.position.set(.6-fall*.2, 5.6+6.4*fall, -19.6+fall*15.3);
+        camera.lookAt(1-fall, 2.45-9.2*drop*drop, -.7+fall*1.1);
         if (this.shakeTimer > 0) {
           camera.position.x += (Math.random() - 0.5) * this.shakeMag;
           camera.position.y += (Math.random() - 0.5) * this.shakeMag;
         }
 
-        if (ft > 4.6) {
+        if (ft > 2.7) {
           this.enterState("ALTAR_FINALE");
+          return this.step(0,totalTime,input,camera,paused,measuredFps);
         }
       }
       focusDist = 14;
@@ -1395,7 +1307,7 @@ export class Level04Controller {
     const segNext = getChaseSegment(this.chaseSegIndex + 1);
     const upcomingTurn: ChaseTurnDir | null =
       this.state === "OZ_CHASE"
-        ? segNow.turnDir ?? (segNext.turnDir && this.chaseLocalZ > 8 ? segNext.turnDir : null)
+        ? this.turnHandledSeg === segNow.index ? null : segNow.turnDir ?? (segNext.turnDir && this.chaseLocalZ > 8 ? segNext.turnDir : null)
         : null;
     const turnDist = segNow.turnDir
       ? segNow.length - this.chaseLocalZ
@@ -1446,7 +1358,7 @@ export class Level04Controller {
       trapStage: evaluateTrapStage(this.trapTimer, this.trapRopeCut),
       powerupActive: this.activePowerup,
       powerupTimeLeft: Number(this.powerupTimeLeft.toFixed(1)),
-      ogrePortraitUrl: this.ogrePortraitUrl,
+      ogrePortraitUrl: null,
       altarSealBroken: this.altarSealBroken,
       altarDiamondPlaced: this.altarDiamondPlaced,
       smashWave: curBiome.index + 1,
@@ -1474,7 +1386,7 @@ export class Level04Controller {
       alertPrompt: this.alertPrompt,
       bossRetries: this.ogreChaser.stumbleCount,
       canSkipCinematic:
-        this.state === "CAVE_HEIST" || this.state === "TRAP_ESCAPE" || this.state === "WORLD_REBORN",
+        this.state === "CAVE_HEIST" || this.state === "WORLD_REBORN",
       outOfHearts: this.outOfHearts,
       outReason: this.outReason,
       outLocationLabel: this.outLocationLabel,
@@ -1505,7 +1417,7 @@ export class Level04Controller {
         cutsceneSubtitle: this.dialogueText,
         cutsceneProgress:
           this.state === "CAVE_HEIST"
-            ? Math.min(1, this.heistTime / 9.4)
+            ? Math.min(1, this.heistTime / HEIST_DURATION)
             : this.state === "WORLD_REBORN"
               ? Math.min(1, this.rebornTimer / 5.2)
               : 0,

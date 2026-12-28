@@ -630,6 +630,8 @@ export class GameDoodleActor {
     timeSec: number;
     grounded: boolean;
     surfaceY?: number;
+    /** Backward travel of the road under a stationary runner, in units/sec. */
+    roadSpeed?: number;
     fogColor?: THREE.Color;
     fogNear?: number;
     fogFar?: number;
@@ -661,7 +663,8 @@ export class GameDoodleActor {
     this.mat.uniforms.uHitFlash.value = hitFlash;
 
     // Reference planted walk bounce (4% vertical bob synchronized to 2x stride frequency)
-    const walkBob = mode === "walk" && grounded ? Math.abs(Math.sin(phase * Math.PI * 2)) * 0.055 * this.scale : 0;
+    const striding = mode === "walk" || mode === "trailRun";
+    const walkBob = striding && grounded ? Math.abs(Math.sin(phase * Math.PI * 2)) * 0.055 * this.scale : 0;
     // Keep the drawing centered in the collider while its feet turn through 180°.
     const rollOffset = (-gravDir - Math.cos(visualRoll)) * .79 * this.scale;
     this.group.position.set(pos.x, pos.y + rollOffset - gravDir * walkBob, pos.z);
@@ -700,7 +703,7 @@ export class GameDoodleActor {
     // Keep 2D canvas tilt only for intentional "reach" pose; apply running/sliding lean via 0ms 3D mesh.rotation.z!
     const qTilt = mode === "reach" && Math.abs(tilt) >= 2.5 ? Math.sign(tilt) : 0;
     const qHeadTilt = actorPerf.enableHeadTilt && mode === "stand" ? Math.round(headTilt) : 0;
-    const qBreathe = mode === "walk" ? 0 : Math.round(breathe * actorPerf.breatheSteps);
+    const qBreathe = striding || mode.startsWith("trail") ? 0 : Math.round(breathe * actorPerf.breatheSteps);
     const qLid = Math.round(lid * 2);
     const vTag = view === "back" ? "B" : view === "side" ? "S" : "F";
     const key = `${vTag}|${face}|${mode}|${expr}|${qLid}|${qPhase}|${qSq}|${qTilt}|${qHeadTilt}|${qBreathe}|${lightBucket}`;
@@ -846,7 +849,7 @@ export class GameDoodleActor {
       }
       this.prevGrounded = grounded;
 
-      if (mode === "walk" && grounded) {
+      if (striding && grounded) {
         const stepHalf = Math.floor(cyc * 2);
         if (stepHalf !== this.prevStepHalf) {
           this.prevStepHalf = stepHalf;
@@ -869,6 +872,7 @@ export class GameDoodleActor {
           continue;
         }
         const k = p.age / p.life;
+        p.worldZ += (params.roadSpeed ?? 0) * dtVfx;
         p.worldY += p.velY * dtVfx * (gravDir < 0 ? 1 : -1);
         p.mesh.position.set(p.worldX - gx, p.worldY - gy, p.worldZ - gz);
         p.mesh.scale.setScalar((0.75 + k * 1.15) * this.scale);
@@ -882,6 +886,7 @@ export class GameDoodleActor {
           this.landRingAge = -1;
           this.landRing.visible = false;
         } else {
+          this.landRingWorld.z += (params.roadSpeed ?? 0) * dtVfx;
           this.landRing.position.set(this.landRingWorld.x - gx, this.landRingWorld.y - gy, this.landRingWorld.z - gz);
           this.landRing.scale.setScalar((0.65 + rk * 1.75) * this.scale);
           this.landRingMat.opacity = (1 - rk) * 0.55;

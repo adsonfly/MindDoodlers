@@ -30,8 +30,8 @@ android {
         applicationId "com.minddoodlers.brokenworld"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName "3.0.3"
+        versionCode 8
+        versionName "3.0.7"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -39,7 +39,16 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // -Plevel4Preview produces a separate local install with its own save data.
+    if (project.hasProperty("level4Preview")) {
+        sourceSets.debug.res.srcDir("src/level4Preview/res")
+    }
     buildTypes {
+        debug {
+            if (project.hasProperty("level4Preview")) {
+                applicationIdSuffix ".preview"
+            }
+        }
         release {
             signingConfig signingConfigs.release
             // Keep R8 minification disabled for Capacitor + AdMob Next-Gen reflection safety on release AABs.

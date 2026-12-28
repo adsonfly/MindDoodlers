@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MindDoodlers Preview</string>
+    <string name="title_activity_main">MindDoodlers Preview</string>
+    <string name="package_name">com.minddoodlers.brokenworld.preview</string>
+    <string name="custom_url_scheme">com.minddoodlers.brokenworld.preview</string>
+</resources>

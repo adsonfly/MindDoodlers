@@ -1997,14 +1997,19 @@ export const bodySide = (p: Pen, o: Outfit, opts: SideOpts) => {
  */
 export const bodyBack = (p: Pen, o: Outfit, opts: FrontOpts) => {
   const { phase = 0, mode: rawMode = "walk", lift = 52, tilt = 0, headTilt = 0, squash = 0, light = DEF_LIGHT, seed = 1, breathe = 0 } = opts;
+  // Only the mountain chase asks for these silhouettes. Keep the original
+  // drawing, clothes and proportions, changing the limb targets per action.
+  const running = rawMode === "trailRun", jumping = rawMode === "trailLeap";
+  const sliding = rawMode === "trailSlide", gliding = rawMode === "trailGlide";
+  const arc = jumping ? Math.sin(Math.PI * Math.min(1,phase * 1.25)) : 0;
   const sq = clamp(squash, -0.18, 0.18);
   const mode = normalizeMode(rawMode, null);
   const Bd = BUILD[o.build ?? "adult"], two = Math.PI * 2;
   const H = headBlob(seed, Bd.a, 0), W = 2 * H.a, HH = 2 * H.b, u = W / 100;
   const tall = (1 + Bd.torso + Bd.legs) * HH, sole = 975;
-  const walking = mode === "walk" || mode === "carry";
+  const walking = running || mode === "walk" || mode === "carry";
   const bob = walking ? 0.028 * tall * Math.cos(2 * two * phase) : 0.005 * HH * breathe;
-  const torsoDrop = mode === "crouch" ? 0.44 * HH : 0;
+  const torsoDrop = sliding ? 1.08 * HH : gliding ? (.17+.04*Math.sin(two*phase))*HH : mode === "crouch" ? 0.44 * HH : 0;
   const torsoBot = sole - Bd.legs * HH + bob + torsoDrop + sq * 0.42 * HH;
   const chin = torsoBot - Bd.torso * HH, hc = chin - H.b, hipY = torsoBot - 0.12 * HH;
   const thick = thickAngle(light), ow = 5 * u;
@@ -2013,17 +2018,18 @@ export const bodyBack = (p: Pen, o: Outfit, opts: FrontOpts) => {
 
   // 1) Back Legs + Heels (pronounced alternating step lift, knee flare & heel tilt for 3rd-person readability)
   p.rot = null;
-  const L = walking ? lift * 1.75 : 0;
+  const L = running ? lift * 2.96 : walking ? lift * 1.75 : 0;
   for (const [side, ph] of [[-1, 0], [1, 0.5]] as const) {
     const stepWave = Math.sin(two * (phase + ph));
-    const liftK = Math.max(0, stepWave);
-    const up = liftK * L;
+    const liftK = jumping ? arc : Math.max(0, stepWave);
+    const up = jumping ? (side === -1 ? .85 : .48)*HH*arc : liftK * L;
     const strideShift = walking ? Math.cos(two * (phase + ph)) * 6 * u : 0;
     const hx = 300 + side * 16 * u;
-    const fx = 300 + side * (21 * u - liftK * 4 * u);
+    const spread = sliding ? 18 : gliding ? 13 : jumping ? 17*arc : running ? 6*liftK : 0;
+    const fx = 300 + side * (21 + spread - liftK * 4) * u;
     const fy = sole - 4 * u - up;
     const k: P2 = [
-      (hx + fx) / 2 + side * (4 * u + liftK * 11 * u),
+      (hx + fx) / 2 + side * (4 + liftK * 11 + (sliding ? 21 : jumping ? 22*arc : gliding ? 9 : 0)) * u,
       (hipY + fy) / 2 - up * 0.18 + strideShift * 0.3,
     ];
     p.stroke(curve([hx, hipY], k, [fx, fy]), legW, legCol);
@@ -2043,9 +2049,11 @@ export const bodyBack = (p: Pen, o: Outfit, opts: FrontOpts) => {
   const sw = walking ? Math.sin(two * phase) : 0;
   for (const side of [-1, 1]) {
     const sx = tcx + side * T.a * 0.96, sy = chin + 0.14 * HH;
-    const armY = torsoBot - 0.06 * HH + side * sw * 24 * u;
-    const elbowX = sx + side * (14 * u + Math.abs(sw) * 4 * u);
-    const handX = sx + side * (9 * u - side * sw * 5 * u);
+    const extension = jumping ? 66*arc : gliding ? 61 : sliding ? 20 : 0;
+    const reach = jumping ? (side===1 ? 1.4 : .86)*arc : gliding ? .69+side*.12*Math.cos(two*phase) : running ? .18 : 0;
+    const armY = torsoBot - (.06+reach)*HH + side*sw*(running ? 33 : 24)*u;
+    const elbowX = sx + side*(14+extension*.56+Math.abs(sw)*(running ? 14 : 4))*u;
+    const handX = sx + side*(9+extension-side*sw*(running ? 11 : 5))*u;
     const pts: P2[] = [[sx, sy], [elbowX, (sy + armY) * 0.5], [handX, armY]];
     p.stroke(curve(pts[0], pts[1], pts[2]), 5.2 * u, armCol);
     drawHandDot(p, pts[2][0], pts[2][1], u, false);
