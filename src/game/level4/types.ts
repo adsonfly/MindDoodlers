@@ -3,7 +3,7 @@
  *
  * 4-Act Adventure:
  *   1. CAVE_HEIST      — Animated underground cavern cutscene: steal the Diamond, wake the Red Ogre Giant
- *   2. OZ_CHASE        — 5-minute (300s) Temple Run: Oz-style auto-run chase across 5 sunlit & subterranean biomes
+ *   2. OZ_CHASE        — One-minute chase through five landscapes
  *   3. TRAP_ESCAPE     — Climax at the cracked chasm bridge: leap safe, slash rope latch, Giant plunges into the Trap Pit
  *   4. ALTAR_FINALE    — Grounded sunlit temple: carry the Diamond, shatter the 2-color seal, restore the Altar
  *   5. WORLD_REBORN    — Radiant golden restoration beam cinematic

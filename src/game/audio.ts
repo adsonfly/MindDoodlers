@@ -140,6 +140,45 @@ class SoundEngine {
     osc2.stop(now + 0.56);
   }
 
+  // Accent a streak with one short pitched strike per pickup. The decay fits
+  // between adjacent shards even near the bridge. A single resonant tail
+  // marks the full-sized gem in the cave. All voices use the game's mute path.
+  playDiamond(chain:number,treasure=false):void {
+    const ctx=this.ensureCtx();
+    if(!ctx)return;
+    const now=ctx.currentTime;
+    const pitch=treasure ? 718 : 875*Math.pow(2,[0,2,5,7,10][Math.max(0,Math.min(4,chain))]/12);
+    const strike=(ratio:number,peak:number,duration:number,delay=0)=>{
+      const t=now+delay, tone=ctx.createOscillator(), env=ctx.createGain();
+      tone.type="sine";
+      tone.frequency.setValueAtTime(pitch*ratio*1.048,t);
+      tone.frequency.exponentialRampToValueAtTime(pitch*ratio,t+.018);
+      env.gain.setValueAtTime(.0001,t);
+      env.gain.linearRampToValueAtTime(peak,t+.003);
+      env.gain.exponentialRampToValueAtTime(.0001,t+duration);
+      tone.connect(env).connect(ctx.destination);
+      tone.start(t);tone.stop(t+duration+.004);
+    };
+    strike(1,treasure?.15:.089,treasure?.76:.185);
+    strike(2.018,.036,treasure?.42:.089);
+    strike(3.16,.014,.046);
+    if(treasure || chain===4)strike(1.5,treasure?.075:.041,treasure?.6:.16,.049);
+  }
+
+  playRunnerStep(wood:boolean):void {
+    const ctx=this.ensureCtx();
+    if(!ctx)return;
+    const t=ctx.currentTime,hit=ctx.createOscillator(),env=ctx.createGain();
+    hit.type="triangle";
+    hit.frequency.setValueAtTime(wood?205:137,t);
+    hit.frequency.exponentialRampToValueAtTime(wood?97:57,t+.047);
+    env.gain.setValueAtTime(.0001,t);
+    env.gain.linearRampToValueAtTime(.033,t+.004);
+    env.gain.exponentialRampToValueAtTime(.0001,t+.061);
+    hit.connect(env).connect(ctx.destination);
+    hit.start(t);hit.stop(t+.067);
+  }
+
   playOrb(): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;

@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import type { InputState } from "../types";
 import type { Level4HudData } from "./types";
 import { setRunnerMode, watchTilt } from "./runnerMotion";
+import { BIOME_COUNT, BIOME_DURATION_SEC, formatChaseClock } from "./level4Logic";
 import { sound } from "../audio";
 import "./runner.css";
 
@@ -55,12 +56,14 @@ export function RunnerHud({ data, input, paused, pause, sensitivity, hint }: {
   };
   if (!active) return null;
   const warning = data.pendingTurnDir;
-  const early = data.chaseTimeSec % 60 < 4;
+  const early = data.chaseTimeSec % BIOME_DURATION_SEC < 1.9;
+  const remaining = Math.ceil(Math.max(0, data.chaseDurationSec-data.chaseTimeSec));
+  const steeringHint = data.chaseTimeSec < 2.4 ? (tilting ? "Tilt to steer" : "Swipe left or right to steer") : null;
   const note = data.popups?.at(-1);
   const prompt = holding ? (innerWidth > innerHeight ? "Turn your phone upright" : "Get ready")
     : trap ? (data.trapPromptActive ? "Swipe across the rope" : "")
     : warning ? warning === "left" ? "‹  Swipe left" : "Swipe right  ›"
-    : early ? (tilting ? "Tilt to steer" : "Swipe left or right to steer") : hint;
+    : hint || steeringHint;
   return <div className="run4" onPointerDown={e => {
     if (!e.isPrimary || holding) return;
     sound.unlock();
@@ -72,13 +75,19 @@ export function RunnerHud({ data, input, paused, pause, sensitivity, hint }: {
       <div className="run4-bar">
         <div className="run4-score"><span>◆</span> {data.shardsCollected}</div>
         <div className="run4-meter">
-          <div className="run4-hearts">{"♥".repeat(data.playerHp)}<span>{"♥".repeat(Math.max(0,data.playerMaxHp-data.playerHp))}</span></div>
-          <div className="run4-track"><i style={{width: data.chaseProgress * 100 + "%"}} /></div>
+          <div key={data.playerHp} className="run4-hearts" aria-label={data.playerHp+" hearts left"}>{"♥".repeat(data.playerHp)}<span>{"♥".repeat(Math.max(0,data.playerMaxHp-data.playerHp))}</span></div>
+          <div className="run4-track" role="progressbar" aria-label="Chase" aria-valuenow={Math.round(data.chaseProgress*100)}>
+            {Array.from({length:BIOME_COUNT},(_,i)=><span key={i}>
+              <i style={{transform:"scaleX("+Math.min(1,Math.max(0,data.chaseProgress*BIOME_COUNT-i))+")"}}/>
+            </span>)}
+          </div>
+          <time className={remaining<=5?"run4-time last":"run4-time"}>{formatChaseClock(remaining)}</time>
         </div>
         <button type="button" onPointerDown={e=>e.stopPropagation()} aria-label="Pause" onClick={pause}>Ⅱ</button>
       </div>
-      {early && !holding && <div className="run4-chapter">{data.biomeName}</div>}
-      {!early && note && <div key={note.id} className="run4-note">{note.text}</div>}
+      {early && !holding && <div key={data.biomeIndex} className="run4-chapter">{data.biomeName}</div>}
+      {note && (!early || note.text.includes("♥") || note.text.includes("SAVED")) &&
+        <div key={"note"+note.id} className="run4-note" style={{color:note.color}}>{note.text}</div>}
       {data.powerupActive && <div className="run4-power">{data.powerupActive} · {Math.ceil(data.powerupTimeLeft)}s</div>}
       {data.giantGapM < 4 && data.biomeIndex !== 3 && <div className="run4-danger" />}
     </>}

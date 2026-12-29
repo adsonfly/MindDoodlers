@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BIOME_COUNT,
+  CHASE_SEGMENTS,
+  CRYSTAL_GATE_COUNT,
+  advanceChase,
+  chaseDistanceAt,
+  sceneryAt,
+  gliderAt,
   BIOME_DURATION_SEC,
   LANE_WIDTH,
   OZ_BIOMES,
@@ -37,27 +43,29 @@ test("legacy deep-link state names normalize cleanly to the new 4-act states", (
   assert.equal(normalizeLevel4State("unknown_value"), "CAVE_HEIST");
 });
 
-test("5-minute chase divides cleanly into 5 escalating biomes", () => {
-  assert.equal(OZ_CHASE_DURATION_SEC, 300);
+test("One-minute chase visits all five environments in twelve-second sections", () => {
+  assert.equal(OZ_CHASE_DURATION_SEC, 60);
+  assert.equal(BIOME_DURATION_SEC,12);
   assert.equal(BIOME_COUNT, 5);
   assert.equal(OZ_BIOMES.length, 5);
 
   assert.equal(getBiomeForTime(0).name, "Enchanted Forest");
-  assert.equal(getBiomeForTime(60).name, "Emerald Highlands");
-  assert.equal(getBiomeForTime(120).name, "Forgotten Kingdom");
-  assert.equal(getBiomeForTime(180).name, "Sky Kingdom");
-  assert.equal(getBiomeForTime(240).name, "The Last Crossing");
-  assert.equal(getBiomeForTime(299.9).index, 4);
+  assert.equal(getBiomeForTime(12).name, "Emerald Highlands");
+  assert.equal(getBiomeForTime(24).name, "Forgotten Kingdom");
+  assert.equal(getBiomeForTime(36).name, "Sky Kingdom");
+  assert.equal(getBiomeForTime(48).name, "The Last Crossing");
+  assert.equal(getBiomeForTime(59.99).index, 4);
   assert.equal(getBiomeForTime(400).index, 4);
 
   // Speed escalates across biomes
-  assert.ok(getRunSpeedForTime(250, false, 0) > getRunSpeedForTime(10, false, 0));
-  assert.ok(getRunSpeedForTime(120, true, 0) > getRunSpeedForTime(120, false, 0));
-  assert.ok(getRunSpeedForTime(120, false, 0.5) < getRunSpeedForTime(120, false, 0));
+  assert.ok(getRunSpeedForTime(55, false, 0) > getRunSpeedForTime(10, false, 0));
+  assert.ok(getRunSpeedForTime(28, true, 0) > getRunSpeedForTime(28, false, 0));
+  assert.ok(getRunSpeedForTime(28, false, 0.5) < getRunSpeedForTime(28, false, 0));
 
   for (let i = 0; i < BIOME_COUNT; i++) {
     assert.equal(getBiomeStartTime(i), i * BIOME_DURATION_SEC);
-    assert.ok(getBiomeStartSegment(i) >= 0);
+    assert.equal(getBiomeStartSegment(i)*SEGMENT_LENGTH,chaseDistanceAt(i*12));
+    assert.equal(getChaseSegment(getBiomeStartSegment(i)).biomeIndex,i);
   }
 });
 
@@ -68,7 +76,7 @@ test("deterministic chase segment generator stays fair across all 5 biomes", () 
 
   let turnCount = 0;
   let gateCount = 0;
-  for (let i = 0; i < 230; i++) {
+  for (let i = 0; i < CHASE_SEGMENTS; i++) {
     const seg = getChaseSegment(i);
     assert.equal(seg.length, SEGMENT_LENGTH);
     if (seg.obstacleKind === "lane_block") {
@@ -84,8 +92,8 @@ test("deterministic chase segment generator stays fair across all 5 biomes", () 
       gateCount++;
     }
   }
-  assert.ok(turnCount >= 12, "should include plenty of 90° junction turns");
-  assert.ok(gateCount >= 5, "should include Candy-Crush crystal barrier gates");
+  assert.ok(turnCount >= 4, "should include plenty of 90° junction turns");
+  assert.ok(gateCount === CRYSTAL_GATE_COUNT && gateCount>0, "the HUD counts the available gates");
 });
 
 test("forgiving 90-degree turn input buffer evaluates ok vs missed accurately", () => {
@@ -150,7 +158,7 @@ test("lane mapping, trap climax staging, and clock formatting work properly", ()
 
   assert.equal(formatChaseClock(0), "00:00");
   assert.equal(formatChaseClock(75), "01:15");
-  assert.equal(formatChaseClock(300), "05:00");
+  assert.equal(formatChaseClock(OZ_CHASE_DURATION_SEC), "01:00");
 });
 
 test("tilt is continuous, frame-rate independent and neutral holds position",()=>{
@@ -172,7 +180,7 @@ test("tilt is continuous, frame-rate independent and neutral holds position",()=
 
 test("curves turn with the sign, keep a constant road width and clear the exit",()=>{
   const route=new MountainRoute();
-  for(let i=0;i<280;i++){
+  for(let i=0;i<CHASE_SEGMENTS+6;i++){
     const seg=getChaseSegment(i);
     const d=(i+1)*SEGMENT_LENGTH;
     if(seg.turnDir){
@@ -191,10 +199,64 @@ test("curves turn with the sign, keep a constant road width and clear the exit",
 
 test("each chapter can be restarted safely and powerups occur on the route",()=>{
   const available=new Set<string>();
-  for(let i=0;i<230;i++){
+  for(let i=0;i<CHASE_SEGMENTS;i++){
     const seg=getChaseSegment(i);
-    if(i%46===0)assert.equal(seg.obstacleKind,"none");
+    if(seg.isBiomeGate||i===0)assert.equal(seg.obstacleKind,"none");
     if(seg.powerup)available.add(seg.powerup.kind);
   }
   assert.deepEqual([...available].sort(),["boost","magnet","shield"]);
+});
+
+test("route position and checkpoint time agree through boosts, stumbles and pauses",()=>{
+  for(const fps of [20,30,60,90,120]){
+    let t=0, offset=0, distance=0;
+    for(let i=1;i<=60*fps;i++){
+      const advance=advanceChase(t,offset,1/fps,i%(fps*7)<fps*4,i%(fps*5)<fps ? 1:0);
+      const speed=(advance.distance-distance)*fps;
+      assert.ok(speed>3&&speed<30,"pace must stay forward with no jumps");
+      t=advance.seconds;
+      offset=advance.offset;
+      distance=advance.distance;
+      assert.equal(getChaseSegment(Math.floor(distance/SEGMENT_LENGTH)).biomeIndex,getBiomeForTime(t).index);
+      if(i%(12*fps)===0) {
+        assert.equal(t,i/fps);
+        assert.equal(distance%SEGMENT_LENGTH,0);
+        assert.equal(advanceChase(t,offset,0,false,0).distance,distance);
+      }
+    }
+    assert.equal(t,60);
+    assert.equal(distance,CHASE_SEGMENTS*SEGMENT_LENGTH);
+  }
+});
+
+test("crossings have clear approaches, smooth scenery and a deployed glider over open air",()=>{
+  for(let i=1;i<BIOME_COUNT;i++){
+    const seg=getBiomeStartSegment(i),d=seg*SEGMENT_LENGTH;
+    for(const j of [seg-1,seg]){
+      assert.equal(getChaseSegment(j).obstacleKind,"none");
+      assert.equal(getChaseSegment(j).turnDir,null);
+    }
+    const weight=(m:number)=>{const b=sceneryAt(m);return b.from+(b.next-b.from)*b.mix;};
+    assert.equal(weight(d-26),i-1);
+    assert.equal(weight(d),i-.5);
+    assert.equal(weight(d+26),i);
+    for(let x=d-30;x<=d+30;x++)assert.ok(Math.abs(weight(x)-weight(x-.1))<.004);
+  }
+  for(let t=36;t<=48;t+=.125)assert.equal(gliderAt(chaseDistanceAt(t)),1);
+  assert.equal(gliderAt(chaseDistanceAt(35)),0);
+  assert.equal(gliderAt(chaseDistanceAt(49)),0);
+});
+
+test("each required action has a collision and a clean way through",()=>{
+  for(let i=0;i<CHASE_SEGMENTS;i++){
+    const seg=getChaseSegment(i);
+    if(seg.powerup?.kind==="shield")assert.notEqual(seg.powerup.lane,0);
+    if(seg.obstacleKind==="none") continue;
+    const latch=seg.length*.56;
+    const hit=checkChaseSegmentObstacle(seg,latch,0,0,false,false,false);
+    assert.ok(hit.hit==="major" || hit.hit==="stumble");
+    const clear=checkChaseSegmentObstacle(seg,latch,seg.shardLane,seg.shardArc==="jump"?1.5:0,
+      seg.shardArc==="slide",seg.obstacleKind==="crystal_gate",false);
+    assert.ok(clear.hit==="none"||clear.hit==="smash_gate");
+  }
 });

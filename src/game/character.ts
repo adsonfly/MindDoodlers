@@ -664,7 +664,10 @@ export class GameDoodleActor {
 
     // Reference planted walk bounce (4% vertical bob synchronized to 2x stride frequency)
     const striding = mode === "walk" || mode === "trailRun";
-    const walkBob = striding && grounded ? Math.abs(Math.sin(phase * Math.PI * 2)) * 0.055 * this.scale : 0;
+    const running = mode === "trailRun";
+    const flight = Math.sin(Math.PI * Math.max(0, ((phase % .5)-.30)/.20));
+    const walkBob = running && grounded ? .066*this.scale*flight*flight :
+      striding && grounded ? Math.abs(Math.sin(phase * Math.PI * 2)) * 0.055 * this.scale : 0;
     // Keep the drawing centered in the collider while its feet turn through 180°.
     const rollOffset = (-gravDir - Math.cos(visualRoll)) * .79 * this.scale;
     this.group.position.set(pos.x, pos.y + rollOffset - gravDir * walkBob, pos.z);
@@ -698,7 +701,10 @@ export class GameDoodleActor {
     }
     const headTilt = actorPerf.enableHeadTilt && mode === "stand" ? Math.sin(timeSec * 1.4 + this.seed) * 2.2 : 0;
 
-    const qPhase = Math.round(cyc * actorPerf.phaseSteps) % Math.max(1, actorPerf.phaseSteps);
+    // Keep paired footfalls exactly half a cycle apart. Bound cached sprint
+    // frames so an action pose still fits on smaller sprite atlases.
+    const steps = running ? (actorPerf.phaseSteps>=16 ? 20 : 12) : Math.max(1,actorPerf.phaseSteps);
+    const qPhase = Math.round(cyc*steps)%steps;
     const qSq = Math.abs(squash) < 0.08 ? 0 : Math.round(squash * 4);
     // Keep 2D canvas tilt only for intentional "reach" pose; apply running/sliding lean via 0ms 3D mesh.rotation.z!
     const qTilt = mode === "reach" && Math.abs(tilt) >= 2.5 ? Math.sign(tilt) : 0;
@@ -709,7 +715,7 @@ export class GameDoodleActor {
     const key = `${vTag}|${face}|${mode}|${expr}|${qLid}|${qPhase}|${qSq}|${qTilt}|${qHeadTilt}|${qBreathe}|${lightBucket}`;
 
     const drawPose = (pen: Pen) => {
-      const snapPhase = qPhase / Math.max(1, actorPerf.phaseSteps);
+      const snapPhase = qPhase / steps;
       const snapTilt = qTilt * 4.5;
       const snapSq = qSq / 4;
       const snapBreathe = actorPerf.breatheSteps > 0 ? qBreathe / actorPerf.breatheSteps : 0;
@@ -759,7 +765,7 @@ export class GameDoodleActor {
     const atlas = this.ensureAtlas(actorPerf.canvasScale);
     const normKey =
       view === "back"
-        ? `B|1|${mode}|${mode === "walk" ? "neutral" : expr}|0|${qPhase}|${qSq}|${qTilt}|${qHeadTilt}|${qBreathe}|${lightBucket}`
+        ? `B|1|${mode}|${striding ? "neutral" : expr}|0|${qPhase}|${qSq}|${qTilt}|${qHeadTilt}|${qBreathe}|${lightBucket}`
         : key;
 
     if (atlas.allocator.capacity === 1) {
@@ -853,7 +859,8 @@ export class GameDoodleActor {
         const stepHalf = Math.floor(cyc * 2);
         if (stepHalf !== this.prevStepHalf) {
           this.prevStepHalf = stepHalf;
-          this.spawnDustPuff(pos.x, pos.y, pos.z, 0.36);
+          const footOffset=running ? (stepHalf===0 ? -.14 : .14)*this.scale : 0;
+          this.spawnDustPuff(pos.x + footOffset, pos.y, pos.z, running ? .23 : .36);
         }
       } else {
         this.prevStepHalf = -1;

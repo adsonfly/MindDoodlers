@@ -5,6 +5,7 @@ import type { GraphicsQuality } from "../engine/style_core";
 import { sound } from "./audio";
 import type { Level2State } from "./level2/types";
 import type { Level3State } from "./level3/types";
+import { formatChaseClock } from "./level4/level4Logic";
 import type { Level4State } from "./level4/types";
 import type { ActiveLevel, HudSnapshot, InputState } from "./types";
 import { WorldMap } from "./WorldMap";
@@ -97,7 +98,7 @@ function Mission({ hud }: {hud: HudSnapshot}) {
     l4?.state === "OZ_CHASE" ? {
       label: `Biome ${l4.biomeIndex + 1}/5 · ${l4.biomeName}`,
       value: l4.chaseProgress ?? 0,
-      right: `${String(Math.floor(l4.chaseTimeSec / 60)).padStart(2, "0")}:${String(Math.floor(l4.chaseTimeSec) % 60).padStart(2, "0")} / 05:00`,
+      right: `${formatChaseClock(l4.chaseTimeSec)} / ${formatChaseClock(l4.chaseDurationSec)}`,
     } : null;
   return (
     <div className={stats?.hudMode === "combat" ? "mission battle" : "mission"}>

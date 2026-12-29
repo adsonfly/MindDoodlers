@@ -1,12 +1,16 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { getChaseSegment, laneToX, SEGMENT_LENGTH as L } from "./level4Logic";
+import { biomeAtSegment, gliderAt, sceneryAt, getBiomeStartSegment, getChaseSegment, laneToX, SEGMENT_LENGTH as L } from "./level4Logic";
 import { MountainRoute } from "./route";
 import { foliage, halo, sunlight, mist, fern, grain, randomStream, wildflowers } from "./trailArt";
 import { cascade, trailSky, trailStone } from "./trailLight";
 import type { ChaseSegmentBlueprint } from "./types";
 
-const ROAD = [0xffbc42, 0xfff8ee, 0xb7d1d3, 0x69efff, 0xeba360];
+const ROAD = [0xffc044, 0xfff8ee, 0xb7d1d3, 0x75ecff, 0xeba360].map(hex=>new T.Color(hex));
+const SHADE = [.92,.29,.82,0,0];
+const WIDTH = [5.05,4.12,5.05,3.65,4.12];
+const AIR_START=getBiomeStartSegment(3)*L, AIR_END=getBiomeStartSegment(4)*L;
+const dustColors=[0xffed94,0xfffbcc,0x70ffeb,0xcffbff,0xffca70].map(hex=>new T.Color(hex));
 const LEAVES = [0xbada4e,0x69bb49,0x35875a,0xe0dc5e,0x86c33b];
 const STONE = [0x768174,0xa2a087,0x818984,0x627062];
 const metal = (color: number) => new T.MeshStandardMaterial({color,roughness:.34,metalness:.26});
@@ -47,7 +51,7 @@ export function createTrail(root: T.Group, world: T.Group) {
          if (trailPoint.z > 2.42 && trailPoint.y > .6 && trailPoint.y < 6.5 && abs(trailPoint.x) < 4.6) discard;`);
     };
   }
-  const {material:roadMat,intensity}=trailStone(breeze);
+  const roadMat=trailStone(breeze);
   const {mesh:sky,select}=trailSky();
   world.add(sky);
   sky.renderOrder=1;
@@ -76,8 +80,14 @@ export function createTrail(root: T.Group, world: T.Group) {
   const board = new T.Mesh(new T.CylinderGeometry(1.16,.68,.32,8),metal(0x285c74));
   board.position.y=-.15;
   wind.add(board);
+  const wakes:T.Mesh[]=[];
+  const wakeMat=new T.MeshBasicMaterial({map:halo(),color:0x62f5ff,opacity:.56,transparent:true,
+    side:T.DoubleSide,blending:T.AdditiveBlending,depthWrite:false});
   const wings:T.Group[]=[];
   for(const side of [-1,1]){
+    const wake=new T.Mesh(quad,wakeMat);
+    wake.rotation.x=-Math.PI*.5;wake.position.set(side*1.25,-.08,1.49);
+    wake.scale.set(.31,3.5,1);wind.add(wake);wakes.push(wake);
     const wing=new T.Group();
     wing.position.set(side*.79,0,0);
     wings.push(wing);wind.add(wing);
@@ -131,6 +141,10 @@ export function createTrail(root: T.Group, world: T.Group) {
     roadGeo.setAttribute("uv",new T.Float32BufferAttribute(uv,2));
     const distances=new T.BufferAttribute(new Float32Array((L+1)*2),1);
     roadGeo.setAttribute("trailDistance",distances);
+    const grade=new T.BufferAttribute(new Float32Array((L+1)*2),1);
+    const palette=new T.BufferAttribute(new Float32Array((L+1)*6),3);
+    roadGeo.setAttribute("shadeAmount",grade);
+    roadGeo.setAttribute("color",palette);
     const deck=new T.Mesh(roadGeo,roadMat);
     deck.frustumCulled=false;deck.receiveShadow=true;
     group.add(deck);
@@ -163,18 +177,25 @@ export function createTrail(root: T.Group, world: T.Group) {
       const r=randomStream(index*463);
       for(const b of pools)b.count=0;
       const woods=biome===0||biome===2, air=biome===3, bridge=biome===4;
-      const width=woods?5.05:air?3.65:4.12;
+      const width=WIDTH[biome];
       const faces:number[]=[];
       for(let j=0;j<=L;j++){
-        const i=j*2;
+        // Neighbouring sections sample exactly the same boundary vertices.
+        const i=j*2,distance=index*L+j;
+        const {from,next,mix}=sceneryAt(distance);
+        const half=T.MathUtils.lerp(WIDTH[from],WIDTH[next],mix);
+        tint.copy(ROAD[from]).lerp(ROAD[next],mix);
         for(let k=0;k<2;k++){
-          const p=route.at(index*L+j,(k*2-1)*width);
+          const p=route.at(distance,(k*2-1)*half);
+          grade.setX(i+k,T.MathUtils.lerp(SHADE[from],SHADE[next],mix));
+          palette.setXYZ(i+k,tint.r,tint.g,tint.b);
           distances.setX(i+k,index*L+j);
           points.setXYZ(i+k,p.x,p.y-.025,p.z);
         }
         if(j<L && !(bp.obstacleKind==="gap_pit" && j>=9 && j<13))
           faces.push(i,i+1,i+2,i+2,i+1,i+3);
       }
+      palette.needsUpdate=grade.needsUpdate=true;
       distances.needsUpdate=true;
       points.needsUpdate=true;
       if(!roadGeo.index) roadGeo.setIndex(new T.BufferAttribute(new Uint16Array(L*6),1));
@@ -264,13 +285,15 @@ export function createTrail(root: T.Group, world: T.Group) {
           for(let j=0;j<10;j++){
             const d=1+j*2;
             if(bp.obstacleKind==="gap_pit" && d>=9 && d<=13)continue;
-            const x=side*(width+.16+r()*.62);
+            const {from,next,mix}=sceneryAt(index*L+d);
+            const shoulder=T.MathUtils.lerp(WIDTH[from],WIDTH[next],mix);
+            const x=side*(shoulder+.16+r()*.62);
             put(rocks,d,x,-1.38,2.1+r(),2.5+r(),3.4,woods?0x669431:STONE[j%4],r()*.35);
             if(r()>.27)put(rocks,d,x,.05,1.35+r(),.38+r()*.68,2.6,LEAVES[j%5]);
             const tuftHeight=.65+r()*(woods?1.33:.99);
-            put(plants,d+.42,side*(width-.65+r()*.65),tuftHeight*.44,tuftHeight*1.58,tuftHeight,1,
+            put(plants,d+.42,side*(shoulder-.65+r()*.65),tuftHeight*.44,tuftHeight*1.58,tuftHeight,1,
               j%2?0xe6fc92:0x9dd9b5,side*r()*.35,0,r()-.5);
-            if(r()>.58)put(herbs,d,side*(width-.85+r()*.74),.24,.78+r()*.79,.54+r()*.52,1,
+            if(r()>.58)put(herbs,d,side*(shoulder-.85+r()*.74),.24,.78+r()*.79,.54+r()*.52,1,
               [0xffb656,0xd6bcff,0xff85c9,0xffffff][index%4],0,0,r()-.5);
             if(r()>.67)put(rocks,d,x+side*.39,.37,1+r(),.9+r()*1.75,1.8,STONE[j%4],r()*.88);
           }
@@ -308,6 +331,20 @@ export function createTrail(root: T.Group, world: T.Group) {
           for(const side of [-1,1])put(limbs,k,side*3.48,.015,.16,.06,.16,0x50301e);
         }
         else if(j%2===0)put(blocks,k+.5,0,-1.98,width*1.93,3.38,3,0x706852,0,slope);
+      }
+      // A glowing stone lip marks takeoff. Wisps span the seam at both
+      // landings without covering the center lane or the next obstacle.
+      for(const edge of [AIR_START,AIR_END]) {
+        if(index*L!==edge) continue;
+        for(const sign of [-1,1]){
+          put(clouds,2,sign*6.7,-2.35,14.5,5.8,1,0xf1faff,0,-.4,sign*.42);
+          put(blocks,0,sign*4.17,1.19,.56,2.48,.56,0x1f5358);
+          put(blocks,0,sign*4.17,2.38,.8,.2,.8,0xf2c372);
+          put(bright,0,sign*4.17,3.07,.79,1.82,.79,0x63f6ff);
+          put(halos,-.1,sign*4.17,3.07,3.6,3.6,1,0x64d7ff);
+        }
+        put(blocks,0,0,-.14,8.24,.31,.55,0xc38c4d);
+        for(let i=-3;i<=3;i++)put(bright,-.04,i,.02,.34,.06,.32,0x9bf9ff);
       }
       if(bp.turnDir){
         const side=bp.turnDir==="left"?-1:1;
@@ -403,17 +440,13 @@ export function createTrail(root: T.Group, world: T.Group) {
   }
 
   const slots=Array.from({length:7},makeSection);
-  let biome=0;
   const moteCount=100;
   const motes=new T.InstancedMesh(prism,new T.MeshBasicMaterial({color:0xfff9bc}),moteCount);
   motes.frustumCulled=false;root.add(motes);
 
-  function applyBiomeVisuals(next:number){
-    biome=next;
-    roadMat.color.setHex(ROAD[next]);
-    select(next);
-    intensity.value=[.95,.29,.82,0,0][next];
-    wind.visible=next===3;
+  function applyBiomeVisuals(from:number,next=from,mix=0){
+    select(from,next,mix);
+    motes.material.color.copy(dustColors[from]).lerp(dustColors[next],mix);
   }
   function syncWindow(index:number,z:number,smashed:Set<number>,taken:Map<string,boolean>,used:Set<number>,time:number,x:number,y:number){
     breeze.value=time;
@@ -423,18 +456,26 @@ export function createTrail(root: T.Group, world: T.Group) {
     root.position.set(-f.x,-f.y,-f.z).applyAxisAngle(new V(0,1,0),f.a);
     sky.rotation.y=f.a;
     for(let i=index-1;i<=index+5;i++){
-      slots[(i+slots.length)%slots.length](i,biome,smashed,taken,used,time,d-i*L);
+      slots[(i+slots.length)%slots.length](i,biomeAtSegment(i),smashed,taken,used,time,d-i*L);
     }
     for(let i=0;i<moteCount;i++){
-      const p=route.at(Math.floor(d/54)*54+i*1.07,(i%2?1:-1)*(1+(i*17%11)+Math.sin(time+i)));
+      const p=route.at(d-5+((i*1.07+112-d%107)%107),(i%2?1:-1)*(1+(i*17%11)+Math.sin(time+i)));
       pose.position.set(p.x,p.y+1+(i*7%9)+Math.sin(time*2+i),p.z);
       pose.scale.setScalar(.02+.045*((1+Math.cos(i+time*2))*.5));
       pose.updateMatrix();motes.setMatrixAt(i,pose.matrix);
     }
     motes.instanceMatrix.needsUpdate=true;
-    wind.position.set(x,y,0);wind.rotation.z=-x*.044+.024*Math.sin(time*3);
+    const lift=gliderAt(d);
+    wind.scale.setScalar(lift);
+    wind.position.set(x,y+lift*(.24+.055*Math.sin(time*4.8)),0);
+    wind.rotation.z=-x*.044+.024*Math.sin(time*3);
     for(const [i,wing] of wings.entries())wing.rotation.z=(i?1:-1)*(.13+.2*Math.sin(time*5.6));
-    wind.visible=biome===3 && root.visible;
+    for(let i=0;i<wakes.length;i++){
+      const length=3.4+.53*Math.sin(time*9+i);
+      wakes[i].scale.y=length;
+      wakes[i].position.z=length*.49;
+    }
+    wind.visible=lift>.001 && root.visible;
     const look=route.at(d+9);
     return {bend:(look.x-f.x)*Math.cos(f.a)+(look.z-f.z)*Math.sin(f.a),rise:look.y-f.y};
   }

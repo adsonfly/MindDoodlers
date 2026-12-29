@@ -69,8 +69,8 @@ export function stageHeist(world:CaveHeistWorldBuild,hero:GameDoodleActor,camera
   hero.update({
     pos:new V(hx,hy,hz), yaw:Math.PI-(Math.PI/2)*ease(t,5.45,7.66)*(1-ease(t,19.82,20.52)),
     visualRoll:Math.sin(dodge*Math.PI)*.4,gravDir:-1,camPos:eye,
-    mode:t<7.86?"walk":t<9.65?"reach":t<11.92?"carry":t<18.53?"shock":t<20.31?"crouch":"walk",
-    phase:approach*7.2+sprint*sprint*.71,expr:t<11.91?"focus":"hurt",squash:.14*Math.sin(dodge*Math.PI),
+    mode:t<7.86?"walk":t<9.65?"reach":t<11.92?"carry":t<18.53?"shock":t<20.31?"crouch":"trailRun",
+    phase:approach*7.2+1.4*sprint+.105*sprint*sprint,expr:t<11.91?"focus":"hurt",squash:.14*Math.sin(dodge*Math.PI),
     timeSec:t,grounded:hy<.02 || stepUp>.98,surfaceY:stepUp*.84,hitFlash:0,
   });
   const held = new V(hx+.42,hy+(t>18.6&&t<20.31?.74:1.06)+.05*Math.sin(t*10),hz+.18);

@@ -2,7 +2,7 @@
  * Pure, deterministic gameplay logic for Level 4 — The Stolen Diamond (`src/game/level4/level4Logic.ts`).
  *
  * Covers:
- *  - 5 streaming biomes across the 5-minute (300s) Temple Run: Oz auto-run chase
+ *  - Five landscapes along a continuous one-minute chase
  *  - Deterministic chunk generator with fair obstacles, crystal gates, 90° turns, guiding shards & power-ups
  *  - Turn input buffer math so swiping just before or during a corner feels crisp & forgiving
  *  - Red Ogre Giant chasing gap / stumble / lunge / hit logic
@@ -21,11 +21,10 @@ import type {
 
 export const LEVEL4_SAVE_KEY = "rift_level4_stolen_diamond_v1";
 
-/** Total duration of the Temple Run: Oz chase (5 minutes = 300 seconds). */
-export const OZ_CHASE_DURATION_SEC = 300;
-/** Each biome lasts 60 seconds (5 biomes total). */
-export const BIOME_DURATION_SEC = 60;
+/** Active pursuit only. The heist, pauses and rope prompt do not consume time. */
+export const OZ_CHASE_DURATION_SEC = 60;
 export const BIOME_COUNT = 5;
+export const BIOME_DURATION_SEC = OZ_CHASE_DURATION_SEC / BIOME_COUNT;
 
 export const LANE_WIDTH = 2.65;
 export const ROAD_HALF_WIDTH = 4.35;
@@ -108,7 +107,7 @@ export const OZ_BIOMES: readonly BiomeDefinition[] = [
     name: "Forgotten Kingdom",
     subtitle: "Swipe up through crystal gates",
     checkpointId: "CP3",
-    baseSpeed: 15.2,
+    baseSpeed: 15.6,
     maxSpeed: 16.5,
     fogColor: "#46685e",
     groundHex: "#648252",
@@ -129,7 +128,7 @@ export const OZ_BIOMES: readonly BiomeDefinition[] = [
     name: "Sky Kingdom",
     subtitle: "Ride the wind",
     checkpointId: "CP4",
-    baseSpeed: 16.2,
+    baseSpeed: 16.5,
     maxSpeed: 17.6,
     fogColor: "#e6a36b",
     groundHex: "#c98650",
@@ -150,7 +149,7 @@ export const OZ_BIOMES: readonly BiomeDefinition[] = [
     name: "The Last Crossing",
     subtitle: "Lure him to the chasm!",
     checkpointId: "CP5",
-    baseSpeed: 17.0,
+    baseSpeed: 17.6,
     maxSpeed: 18.6,
     fogColor: "#452c54",
     groundHex: "#5d586e",
@@ -174,147 +173,103 @@ export function getBiomeForTime(chaseTimeSec: number): BiomeDefinition {
 
 export function getRunSpeedForTime(chaseTimeSec: number, boostActive: boolean, stumbledTimer: number): number {
   const biome = getBiomeForTime(chaseTimeSec);
-  const localT = Math.max(0, Math.min(1, (chaseTimeSec % BIOME_DURATION_SEC) / BIOME_DURATION_SEC));
+  const localT = Math.max(0, Math.min(1, (chaseTimeSec - biome.index * BIOME_DURATION_SEC) / BIOME_DURATION_SEC));
   let speed = biome.baseSpeed + (biome.maxSpeed - biome.baseSpeed) * localT;
   if (boostActive) speed *= 1.32;
   if (stumbledTimer > 0) speed *= 0.68;
   return Number(speed.toFixed(2));
 }
 
-function hashSeed(n: number): number {
-  let x = (n + 0x6d2b79f5) | 0;
-  x = Math.imul(x ^ (x >>> 15), x | 1);
-  x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
-  return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+// One entry per 20 m. A clear approach and exit let the camera reveal the
+// next landscape before another input is needed. Turns have two clear sides.
+type Beat = ChaseObstacleKind | ChasePowerupKind | ChaseTurnDir | "passLeft" | "passRight";
+const COURSE: readonly (readonly Beat[])[] = [
+  ["none","none","jump_log","magnet","slide_arch","none","passRight","none"],
+  ["none","jump_log","none","left","none","passLeft","shield","gap_pit","none"],
+  ["none","crystal_gate","none","right","none","slide_arch","magnet","crystal_gate","none","none"],
+  ["none","boost","slide_arch","none","left","none","passRight","jump_log","none","none"],
+  ["none","passLeft","slide_arch","none","right","none","gap_pit","shield","crystal_gate","none","none"],
+];
+const starts=[0];
+for(const section of COURSE) starts.push(starts[starts.length-1]+section.length);
+export const CHASE_SEGMENTS=starts[BIOME_COUNT];
+export const CRYSTAL_GATE_COUNT=COURSE.flat().filter(b=>b==="crystal_gate").length;
+
+function smooth(x:number) {
+  const u=Math.min(1,Math.max(0,x));
+  return u*u*(3-2*u);
 }
 
-/**
- * Generates a deterministic, guaranteed-fair Temple Run: Oz segment for `index`.
- * Segment 0..1 are always clear launch lanes so the player starts smoothly right after the Cave Heist!
- */
-export function getChaseSegment(index: number): ChaseSegmentBlueprint {
-  const safeIdx = Math.max(0, Math.floor(index));
-  // Map segment index (~15.5m/s * 60s / 20m ≈ 46 segments/biome)
-  const biomeIdx = Math.min(BIOME_COUNT - 1, Math.floor(safeIdx / 46)) as 0 | 1 | 2 | 3 | 4;
-  const localIdx = safeIdx % 46;
-  const r1 = hashSeed(safeIdx * 13 + 7);
-  const r2 = hashSeed(safeIdx * 29 + 31);
-  const r3 = hashSeed(safeIdx * 47 + 97);
+export function biomeAtSegment(index:number) {
+  let zone=0;
+  while(zone<BIOME_COUNT-1 && index>=starts[zone+1]) zone++;
+  return OZ_BIOMES[zone].index;
+}
 
-  // Opening runway and biome gate breathing room
-  const isBiomeGate = localIdx === 0 && safeIdx > 0;
-  if (safeIdx <= 2 || isBiomeGate || localIdx % 8 === 7 ||
-      (localIdx % 8 === 5 && localIdx <= 37) || localIdx === 45) {
-    return {
-      index: safeIdx,
-      biomeIndex: biomeIdx,
-      length: SEGMENT_LENGTH,
-      turnDir: null,
-      obstacleKind: "none",
-      blockedLanes: [],
-      shardLane: 0,
-      shardArc: "flat",
-      shardCount: 5,
-      powerup: isBiomeGate ? { kind: "shield", lane: 0, zFrac: 0.62 } : null,
-      propSeed: safeIdx * 17,
-      isBiomeGate,
-    };
+// The same interpolation drives the lighting, the distant sky, and the road.
+// The end of one transition is exactly the start of the next steady section.
+export function sceneryAt(distance:number) {
+  const span=26;
+  const next=Math.min(BIOME_COUNT-1,biomeAtSegment((distance+span)/SEGMENT_LENGTH));
+  const from=Math.max(0,next-1);
+  const mix=next===0 ? 0 : smooth((distance-starts[next]*SEGMENT_LENGTH+span)/(2*span));
+  return {from, next, mix};
+}
+
+export function gliderAt(distance:number) {
+  const start=starts[3]*SEGMENT_LENGTH,end=starts[4]*SEGMENT_LENGTH;
+  return smooth((distance-start+14)/14)*smooth((end-distance+14)/14);
+}
+
+// A cubic between checkpoint distances matches both endpoint speeds. Temporary
+// pace changes ease out before a boundary, with no teleport on a boost or retry.
+export function chaseDistanceAt(seconds:number,offsetM=0) {
+  const t=Math.max(0,Math.min(seconds,OZ_CHASE_DURATION_SEC));
+  const zone=getBiomeForTime(t);
+  const local=t-zone.index*BIOME_DURATION_SEC;
+  const u=local/BIOME_DURATION_SEC;
+  const length=COURSE[zone.index].length*SEGMENT_LENGTH;
+  const tangent=BIOME_DURATION_SEC*(zone.baseSpeed*(1-u)-zone.maxSpeed*u);
+  const easeInOut=smooth(local/2)*smooth((BIOME_DURATION_SEC-local)/2);
+  return starts[zone.index]*SEGMENT_LENGTH+length*smooth(u)+u*(1-u)*tangent+offsetM*easeInOut;
+}
+
+export function advanceChase(time:number,offsetM:number,dt:number,boost:boolean,stumble:number) {
+  let seconds=Math.min(OZ_CHASE_DURATION_SEC,time+dt);
+  const boundary=Math.round(seconds/BIOME_DURATION_SEC)*BIOME_DURATION_SEC;
+  if(Math.abs(seconds-boundary)<1e-8)seconds=boundary;
+  const target=stumble>0 ? -3 : boost ? 3 : 0;
+  const offset=target+(offsetM-target)*Math.exp(-1.55*dt);
+  return {seconds,offset,distance:chaseDistanceAt(seconds,offset)};
+}
+
+export function getChaseSegment(index:number): ChaseSegmentBlueprint {
+  const i=Math.max(0,Math.floor(index));
+  const biomeIndex=biomeAtSegment(i);
+  const local=i-starts[biomeIndex];
+  const beat=COURSE[biomeIndex][local]??"none";
+  let obstacleKind:ChaseObstacleKind="none";
+  let turnDir:ChaseTurnDir|null=null;
+  let powerup:ChaseSegmentBlueprint["powerup"]=null;
+  let shardLane=0;
+  switch(beat) {
+    case "left": case "right": turnDir=beat;break;
+    case "shield": case "boost": case "magnet":
+      // A shield is a visible optional detour, never an invisible free miss.
+      shardLane=beat==="shield" ? (biomeIndex===1 ? -1 : 1) : 0;
+      powerup={kind:beat,lane:shardLane,zFrac:.54};break;
+    case "passLeft": case "passRight":
+      obstacleKind="lane_block";shardLane=beat==="passLeft"?-1:1;break;
+    default: obstacleKind=beat;
   }
-
-  // Sharp 90° junction turns every ~7–9 segments (never right back-to-back!)
-  const wantsTurn = localIdx >= 6 && localIdx <= 38 && localIdx % 8 === 6;
-  if (wantsTurn) {
-    const turnDir: ChaseTurnDir = r1 < 0.5 ? "left" : "right";
-    return {
-      index: safeIdx,
-      biomeIndex: biomeIdx,
-      length: SEGMENT_LENGTH,
-      turnDir,
-      obstacleKind: "none",
-      blockedLanes: [],
-      shardLane: 0,
-      shardArc: "flat",
-      shardCount: 4,
-      powerup: null,
-      propSeed: safeIdx * 19,
-      isBiomeGate: false,
-    };
-  }
-
-  // Crystal Barrier Gates appear prominently in Jungle Ruins & every biome climax!
-  const isCrystalGate =
-    (biomeIdx === 2 && localIdx % 9 === 6) ||
-    (biomeIdx !== 2 && localIdx === 20);
-
-  let obstacleKind: ChaseObstacleKind = "none";
-  let blockedLanes: number[] = [];
-  let shardLane = Math.floor(r2 * 3) - 1;
-  let shardArc: "flat" | "jump" | "slide" = "flat";
-
-  if (safeIdx === 3 || safeIdx === 9) {
-    obstacleKind = safeIdx === 3 ? "jump_log" : "slide_arch";
-    shardArc = safeIdx === 3 ? "jump" : "slide";
-    shardLane = 0;
-    blockedLanes = [-1, 0, 1];
-  } else if (isCrystalGate) {
-    obstacleKind = "crystal_gate";
-    blockedLanes = [];
-    shardLane = 0;
-    shardArc = "flat";
-  } else if (localIdx % 2 === 0 && biomeIdx < 2) {
-    shardLane = 0;
-  } else if (r1 < 0.22) {
-    obstacleKind = "jump_log";
-    blockedLanes = [-1, 0, 1];
-    shardArc = "jump";
-  } else if (r1 < 0.44) {
-    obstacleKind = "slide_arch";
-    blockedLanes = [-1, 0, 1];
-    shardArc = "slide";
-  } else if (r1 < 0.64) {
-    obstacleKind = "gap_pit";
-    blockedLanes = [-1, 0, 1];
-    shardLane = 0;
-    shardArc = "jump";
-  } else if (r1 < 0.90) {
-    obstacleKind = "lane_block";
-    // Always leave AT LEAST 1 open lane guaranteed!
-    if (r3 < 0.34) {
-      blockedLanes = [-1, 0];
-      shardLane = 1;
-    } else if (r3 < 0.67) {
-      blockedLanes = [0, 1];
-      shardLane = -1;
-    } else {
-      blockedLanes = [-1, 1];
-      shardLane = 0;
-    }
-    shardArc = "flat";
-  } else {
-    obstacleKind = "none";
-    shardArc = "flat";
-  }
-
-  let powerup: { kind: ChasePowerupKind; lane: number; zFrac: number } | null = null;
-  if (localIdx % 13 === 8 && obstacleKind !== "gap_pit") {
-    const pRoll = hashSeed(safeIdx * 61 + 5);
-    const kind: ChasePowerupKind = pRoll < 0.36 ? "magnet" : pRoll < 0.72 ? "shield" : "boost";
-    powerup = { kind, lane: shardLane, zFrac: 0.25 };
-  }
-
+  const blockedLanes=obstacleKind==="lane_block"?[-1,0,1].filter(x=>x!==shardLane)
+    : obstacleKind==="jump_log"||obstacleKind==="slide_arch"?[-1,0,1]:[];
+  const jump=obstacleKind==="jump_log"||obstacleKind==="gap_pit"||obstacleKind==="crystal_gate";
   return {
-    index: safeIdx,
-    biomeIndex: biomeIdx,
-    length: SEGMENT_LENGTH,
-    turnDir: null,
-    obstacleKind,
-    blockedLanes,
-    shardLane,
-    shardArc,
-    shardCount: 5,
-    powerup,
-    propSeed: safeIdx * 23,
-    isBiomeGate: false,
+    index:i,biomeIndex,length:SEGMENT_LENGTH,turnDir,obstacleKind,blockedLanes,shardLane,
+    shardArc:jump?"jump":obstacleKind==="slide_arch"?"slide":"flat",
+    shardCount:i>=CHASE_SEGMENTS?0:turnDir?4:5,powerup,propSeed:i*23,
+    isBiomeGate:local===0&&i>0,
   };
 }
 
@@ -477,7 +432,7 @@ export function laneToX(lane: number): number {
 /** Maps a biome index (0..4) to the starting segment index for instant biome jumps & checkpoints. */
 export function getBiomeStartSegment(biomeIndex: number): number {
   const clamped = Math.max(0, Math.min(BIOME_COUNT - 1, Math.floor(biomeIndex)));
-  return clamped * 46;
+  return starts[clamped];
 }
 
 export function getBiomeStartTime(biomeIndex: number): number {

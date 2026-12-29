@@ -2008,7 +2008,10 @@ export const bodyBack = (p: Pen, o: Outfit, opts: FrontOpts) => {
   const H = headBlob(seed, Bd.a, 0), W = 2 * H.a, HH = 2 * H.b, u = W / 100;
   const tall = (1 + Bd.torso + Bd.legs) * HH, sole = 975;
   const walking = running || mode === "walk" || mode === "carry";
-  const bob = walking ? 0.028 * tall * Math.cos(2 * two * phase) : 0.005 * HH * breathe;
+  // Absorb impact on a flexed supporting leg, then extend into toe-off.
+  const transfer = Math.cos(two*(phase-.11));
+  const bob = running ? .094*HH*Math.cos(two*2*(phase-.105))
+    : walking ? 0.028 * tall * Math.cos(2 * two * phase) : 0.005 * HH * breathe;
   const torsoDrop = sliding ? 1.08 * HH : gliding ? (.17+.04*Math.sin(two*phase))*HH : mode === "crouch" ? 0.44 * HH : 0;
   const torsoBot = sole - Bd.legs * HH + bob + torsoDrop + sq * 0.42 * HH;
   const chin = torsoBot - Bd.torso * HH, hc = chin - H.b, hipY = torsoBot - 0.12 * HH;
@@ -2018,14 +2021,33 @@ export const bodyBack = (p: Pen, o: Outfit, opts: FrontOpts) => {
 
   // 1) Back Legs + Heels (pronounced alternating step lift, knee flare & heel tilt for 3rd-person readability)
   p.rot = null;
-  const L = running ? lift * 2.96 : walking ? lift * 1.75 : 0;
+  const L = walking ? lift * 1.75 : 0;
   for (const [side, ph] of [[-1, 0], [1, 0.5]] as const) {
+    if (running) {
+      // A foot bears weight for 30% of the stride, then the heel folds
+      // back under the hips. The knee leads on the return to contact.
+      const t=(phase+ph)%1;
+      const swing=Math.max(0,(t-.30)/.70);
+      const heel=swing<.37 ? Math.sin(swing/.37*Math.PI*.5)**2
+        : Math.cos((swing-.37)/.63*Math.PI*.5)**2;
+      const kneeDrive=Math.sin(Math.PI*Math.max(0,(t-.51)/.49))**2;
+      const plant=t<.30 ? Math.sin(t/.30*Math.PI) : 0;
+      const hipX=300+(side*14-4*transfer)*u;
+      const footX=300+side*(16+11*heel-6*kneeDrive-3*plant)*u;
+      const footY=sole-5*u-HH*(.82*heel+.32*kneeDrive);
+      const kneeX=300+side*(16+7*plant+14*kneeDrive-7*heel)*u;
+      const kneeY=hipY+HH*(.71-.39*kneeDrive-.13*heel);
+      p.stroke([[hipX,hipY],[kneeX,kneeY],[footX,footY]],legW,legCol);
+      const angle=heel*9*u;
+      footStroke(p,[footX-side*5*u,footY-angle],[footX+side*9*u,footY+.22*angle],footW,footCol);
+      continue;
+    }
     const stepWave = Math.sin(two * (phase + ph));
     const liftK = jumping ? arc : Math.max(0, stepWave);
     const up = jumping ? (side === -1 ? .85 : .48)*HH*arc : liftK * L;
     const strideShift = walking ? Math.cos(two * (phase + ph)) * 6 * u : 0;
     const hx = 300 + side * 16 * u;
-    const spread = sliding ? 18 : gliding ? 13 : jumping ? 17*arc : running ? 6*liftK : 0;
+    const spread = sliding ? 18 : gliding ? 13 : jumping ? 17*arc : 0;
     const fx = 300 + side * (21 + spread - liftK * 4) * u;
     const fy = sole - 4 * u - up;
     const k: P2 = [
@@ -2039,7 +2061,7 @@ export const bodyBack = (p: Pen, o: Outfit, opts: FrontOpts) => {
   }
 
   // 2) Upper Torso & Back Cape/Hide + Arms
-  const sway = walking ? 2.8 * Math.sin(two * phase) : 0;
+  const sway = running ? -4.5*transfer : walking ? 2.8 * Math.sin(two * phase) : 0;
   const A = tilt + sway;
   p.rot = A ? [rad(A), 300, hipY] : null;
   const tcx = 300;
@@ -2049,11 +2071,23 @@ export const bodyBack = (p: Pen, o: Outfit, opts: FrontOpts) => {
   const sw = walking ? Math.sin(two * phase) : 0;
   for (const side of [-1, 1]) {
     const sx = tcx + side * T.a * 0.96, sy = chin + 0.14 * HH;
+    if (running) {
+      // The opposite arm drives up as the lead leg strikes. Let the wrist
+      // follow the elbow a fraction later and keep the hand outside the coat.
+      const drive=side*Math.cos(two*phase);
+      const wrist=side*Math.cos(two*(phase-.0625));
+      const shoulder:P2=[sx,sy+drive*.07*HH];
+      const elbow:P2=[sx+side*(23-9*drive)*u,sy+(.52-.12*drive)*HH];
+      const hand:P2=[sx+side*(12+6*wrist)*u,sy+(.32-.47*wrist)*HH];
+      p.stroke([shoulder,elbow,hand],5.2*u,armCol);
+      drawHandDot(p,hand[0],hand[1],u,false);
+      continue;
+    }
     const extension = jumping ? 66*arc : gliding ? 61 : sliding ? 20 : 0;
-    const reach = jumping ? (side===1 ? 1.4 : .86)*arc : gliding ? .69+side*.12*Math.cos(two*phase) : running ? .18 : 0;
-    const armY = torsoBot - (.06+reach)*HH + side*sw*(running ? 33 : 24)*u;
-    const elbowX = sx + side*(14+extension*.56+Math.abs(sw)*(running ? 14 : 4))*u;
-    const handX = sx + side*(9+extension-side*sw*(running ? 11 : 5))*u;
+    const reach = jumping ? (side===1 ? 1.4 : .86)*arc : gliding ? .69+side*.12*Math.cos(two*phase) : 0;
+    const armY = torsoBot - (.06+reach)*HH + side*sw*24*u;
+    const elbowX = sx + side*(14+extension*.56+Math.abs(sw)*4)*u;
+    const handX = sx + side*(9+extension-side*sw*5)*u;
     const pts: P2[] = [[sx, sy], [elbowX, (sy + armY) * 0.5], [handX, armY]];
     p.stroke(curve(pts[0], pts[1], pts[2]), 5.2 * u, armCol);
     drawHandDot(p, pts[2][0], pts[2][1], u, false);
