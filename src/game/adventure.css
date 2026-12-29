@@ -8,6 +8,19 @@
   color: var(--cream);
 }
 .adventure button { font: inherit; font-weight: 900; cursor: pointer; color: inherit; }
+.gate-title {
+  position:absolute;left:5%;bottom:19%;color:#fff3cb;font-family:Georgia,serif;
+  text-shadow:0 2px 4px #130e29,0 2px 18px #0c1437;font-size:clamp(25px,7vh,62px);
+}
+.gate-title small,.gate-results small {
+  color:#ffe9a8;font:800 clamp(10px,2.5vh,14px) "Trebuchet MS",sans-serif;letter-spacing:.22em;display:block;margin-bottom:5px;
+}
+.gate-results {max-width:490px}
+.gate-results h2 {font-size:clamp(25px,7vh,52px);margin:8px}
+.gate-results p {line-height:1.42;margin:7px auto;color:#dcedff}
+.gate-stats {display:flex;justify-content:center;gap:6vw;margin:4vh auto;font-size:clamp(20px,5vh,34px);font-variant-numeric:tabular-nums}
+.gate-stats small {margin:6px 0 0;color:#98ddf5;font-size:10px}
+.gate-results button {border:1px solid #fff1ce;background:#24475e;margin:5px;padding:11px 22px;color:#fff8ed}
 .adventure button:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
 .adventure button:not(:disabled):active { scale: .94; }
 .world-map { position: absolute; inset: 0; pointer-events: auto; background: #23365a url(/art/map.webp) center/cover; }
@@ -16,6 +29,10 @@
   transform: translate(-50%,-50%); box-shadow: 0 0 32px #20162b88;
 }
 .map-land img { width: 100%; height: 100%; user-select: none; pointer-events: none; }
+.gate-route {
+  position:absolute;inset:0;width:100%;height:100%;pointer-events:none;
+  filter:drop-shadow(0 1px 1px #955b27) drop-shadow(0 0 4px #ffca5e);
+}
 .map-pin {
   position: absolute; transform: translate(-50%,-50%); width: max(48px, 10vh); height: max(48px, 10vh);
   display: grid; place-items: center; border: none; padding: 0; background: transparent;

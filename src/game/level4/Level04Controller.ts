@@ -40,7 +40,7 @@ import {
   stepPulseShield,
   type PulseShieldState,
 } from "../level2/obstacles";
-import { stepPlayerPhysics } from "../physics";
+import { ALTAR_Z, TERRACE, FINALE_TIME, SOCKET_TIME, moveInSanctuary, restorationAt } from "./altarMotion";
 import {
   MAX_CHANCE_HEARTS,
   claimRewardedAdHearts,
@@ -241,6 +241,13 @@ export class Level04Controller {
   private altarSealBroken = false;
   private altarDiamondPlaced = false;
   private rebornTimer = 0;
+  private sanctuaryTime = 0;
+  private sealAge = 0;
+  private readonly sanctuaryEye = new THREE.Vector3();
+  private readonly sanctuaryAim = new THREE.Vector3();
+  private readonly desiredEye = new THREE.Vector3();
+  private readonly releasePos = new THREE.Vector3();
+  private readonly celebrationPos = new THREE.Vector3();
   private dialogueSpeaker: string | null = null;
   private dialogueText: string | null = null;
   private alertPrompt: string | null = null;
@@ -340,6 +347,8 @@ export class Level04Controller {
     opts?: { outOfHearts?: boolean; biome?: number },
   ): void {
     const next = normalizeLevel4State(nextRaw);
+    const previous = this.state;
+    this.carriedDiamond.scale.setScalar(.38);
     this.state = next;
     this.outOfHearts = Boolean(opts?.outOfHearts);
     this.outReason = null;
@@ -446,6 +455,10 @@ export class Level04Controller {
       this.altarSealBroken = false;
       this.altarDiamondPlaced = false;
       this.rebornTimer = 0;
+      this.sanctuaryTime = 0;
+      this.sealAge = 0;
+      this.player.walkPhase = this.player.speedRatio = this.player.squash = 0;
+      this.player.coyoteTimer = this.player.jumpBufferTimer = 0;
       this.player.pos.set(0, world.getFloorY(0, 9.2), 9.2);
       this.player.vel.set(0, 0, 0);
       this.player.yaw = Math.PI;
@@ -484,13 +497,20 @@ export class Level04Controller {
     if (next === "WORLD_REBORN") {
       this.ensureZone("altar");
       this.altarSealBroken = true;
-      this.altarDiamondPlaced = true;
+      this.altarDiamondPlaced = false;
       this.rebornTimer = 0;
-      this.carriedDiamond.visible = false;
+      this.carriedDiamond.visible = true;
       this.hero.group.visible = true;
-      this.player.pos.set(0, 2.1, -9.0);
-      this.player.yaw = Math.PI;
-      sound.playVictory();
+      // A direct cinematic preview has no previous playable camera to inherit.
+      if (previous !== "ALTAR_FINALE") {
+        this.player.pos.set(0, TERRACE, -9);
+        this.player.yaw = Math.PI;
+        this.carriedDiamond.position.set(.62, TERRACE + 1.4, -8.88);
+        this.sanctuaryEye.set(0, 5.66, -.75);
+        this.sanctuaryAim.set(0, 3.58, -12.5);
+      }
+      this.player.vel.set(0, 0, 0);
+      this.releasePos.copy(this.carriedDiamond.position);
       return;
     }
 
@@ -498,7 +518,7 @@ export class Level04Controller {
       this.ensureZone("altar");
       this.altarSealBroken = true;
       this.altarDiamondPlaced = true;
-      this.rebornTimer = 1;
+      this.rebornTimer = FINALE_TIME;
       this.carriedDiamond.visible = false;
       this.save.sagaCompleted = true;
       if (this.save.bestTimeSec === null || this.elapsedSec < this.save.bestTimeSec) {
@@ -636,6 +656,7 @@ export class Level04Controller {
     let hudMode: Level4HudMode = "explore";
     let objective = "Steal the Sacred Diamond";
     let hint: string | null = null;
+    let sealInRange = false;
     let nearbyInteractable: HudSnapshot["nearbyInteractable"] = null;
     let focusDist = 14;
     let dofScale = 0.08;
@@ -1126,7 +1147,7 @@ export class Level04Controller {
           world.ogre.root.rotation.y = Math.PI + dropT * .58;
           world.ogre.setPose("fall", dropT, 1);
           this.dialogueSpeaker = "Hero";
-          this.dialogueText = "Ha! Gotcha! Now let's return this Diamond to the Ancient Altar!";
+          this.dialogueText = "Time to bring the diamond home!";
         }
 
         // Keep the falling giant centered as the camera cranes over the edge.
@@ -1148,163 +1169,149 @@ export class Level04Controller {
       dofScale = 0.12;
     }
 
-    // ---- ACT 4: SUNLIT GROUND ALTAR FINALE (Free-Roam!) ----
+    // ---- ACT 4: The sanctuary ----
     else if (this.state === "ALTAR_FINALE") {
       const world = this.ensureZone("altar") as AltarWorldBuild;
       preset = PRESET_ALTAR;
-      hudMode = "explore";
-      phase = "playing";
-      objective = this.altarSealBroken
-        ? "Place the Diamond into the Ancient Altar"
-        : "Shatter the 2-color Crystal Seal!";
-
-      const moveLen = Math.hypot(input.moveX, input.moveY);
-      stepPlayerPhysics(this.player, input, 0, world.colliders, dt, () => sound.playLand(), () => sound.playJump());
-      this.player.pos.x = Math.max(-18, Math.min(18, this.player.pos.x));
-      this.player.pos.z = Math.max(-22, Math.min(16, this.player.pos.z));
-      if (!this.altarSealBroken && this.player.pos.z < -4.2) {
-        this.player.pos.z = -4.2;
-      }
-      const floorY = world.getFloorY(this.player.pos.x, this.player.pos.z);
-      if (this.player.pos.y < floorY) {
-        this.player.pos.y = floorY;
-        this.player.vel.y = 0;
-        this.player.grounded = true;
-      }
-
+      const p = this.player;
+      const { pos } = p;
+      this.sanctuaryTime += dt;
+      if (this.altarSealBroken) this.sealAge += dt;
+      moveInSanctuary(p, input, world.colliders, this.altarSealBroken, dt,
+        () => sound.playJump(), () => sound.playLand(), () => sound.playRunnerStep(false));
+      const floor = world.getFloorY(pos.x, pos.z);
+      const distance = Math.hypot(pos.x, pos.z - world.sealPos.z);
       if (!this.altarSealBroken) {
         stepChainOrbs(this.chainOrbs, dt, 18, world.sealPos.z);
-        this.vfx.syncChainOrbs(this.chainOrbs, totalTime);
-        const distSeal = Math.hypot(
-          this.player.pos.x - world.sealPos.x,
-          this.player.pos.z - world.sealPos.z,
-        );
-        if (distSeal < 5.0) {
-          hint = "Press Q / Attack to shatter the Crystal Seal!";
-          if (input.attackPressed || input.gravityPulsePressed || input.interactPressed) {
-            this.triggerPulseOrAttack(this.player.pos.x, this.player.pos.y, this.player.pos.z);
-            const det = triggerChainDetonation(this.chainOrbs, world.sealPos.x, world.sealPos.z, 6.0, 4.5);
-            this.activeChainCount = det.triggeredCount;
+        sealInRange = distance < 4.9;
+        if (sealInRange) {
+          hint = "Pulse to break the seal";
+          if (dt > 0 && (input.attackPressed || input.gravityPulsePressed || input.interactPressed)) {
+            this.triggerPulseOrAttack(pos.x, pos.y, pos.z);
+            this.activeChainCount = triggerChainDetonation(this.chainOrbs, 0, world.sealPos.z, 6, 4.5).triggeredCount;
             this.altarSealBroken = true;
+            this.sealAge = 0;
             sound.playChainPop(6);
-            this.vfx.spawnHitBurst(world.sealPos.x, world.sealPos.y + 1.4, world.sealPos.z, "#facc15", {
-              count: 26,
-              speed: 8.5,
-            });
+            for (const [i, stone] of world.sealOrbs.entries()) {
+              const { x, y } = stone.position;
+              this.vfx.spawnHitBurst(x, world.sealPos.y + y, world.sealPos.z, i % 2 === 0 ? "#ff708e" : "#66eeff",
+                { count: 7, speed: 4.6 });
+            }
             this.chainOrbs = [];
-            this.vfx.syncChainOrbs([], totalTime);
-            this.pushPopup("SEAL SHATTERED!", "#22d3ee", 50, 32);
-          }
-        }
-      } else {
-        const distAltar = Math.hypot(
-          this.player.pos.x - world.altarPos.x,
-          this.player.pos.z - world.altarPos.z,
-        );
-        if (distAltar < 4.4) {
-          nearbyInteractable = {
-            id: "altar_socket",
-            label: "Place Sacred Diamond",
-            kind: "level4_action",
-          };
-          hint = "Press E / Interact to restore the Broken World!";
-          if (input.interactPressed || input.attackPressed || distAltar < 2.2) {
-            this.altarDiamondPlaced = true;
-            this.vfx.spawnHitBurst(world.altarPos.x, world.altarPos.y + 3.0, world.altarPos.z, "#facc15", {
-              count: 32,
-              speed: 9.5,
-            });
-            this.enterState("WORLD_REBORN");
+            hint = null;
           }
         }
       }
+      objective = this.altarSealBroken ? "Return the diamond" : "Break the crystal seal";
+      const toAltar = Math.hypot(pos.x, pos.z - ALTAR_Z);
+      const canPlace = this.altarSealBroken && p.grounded && toAltar < 5;
+      if (this.altarSealBroken && !canPlace && this.sealAge > .7) hint = "Step onto the gold ring";
+      if (canPlace) {
+        nearbyInteractable = { id: "altar_socket", label: "Place", kind: "level4_action" };
+      }
 
-      world.update(totalTime, this.altarSealBroken, this.altarDiamondPlaced, 0);
+      // Start in the new landscape shot even on the zero-dt orientation frame.
+      // Follow the ground with only a small amount of the character's jump.
+      const arrival = 1 - THREE.MathUtils.smoothstep(this.sanctuaryTime, 0, 1.35);
+      const sightY = floor + .18 * (pos.y - floor);
+      const eye = this.sanctuaryEye;
+      const aim = this.sanctuaryAim;
+      this.desiredEye.set(pos.x * .83 + arrival * 1.6, sightY + 3.56 + arrival * 1.74, pos.z + 8.25 + arrival * 2.15);
+      eye.lerp(this.desiredEye, this.sanctuaryTime <= dt ? 1 : 1 - Math.exp(-10 * dt));
+      aim.set(pos.x * .56, sightY + 1.48 + .58 * arrival, pos.z - 3.5);
+      camera.position.copy(eye);
+      camera.lookAt(aim);
 
+      const pulse = this.altarSealBroken && this.sealAge < .46;
+      const moving = p.speedRatio > .068;
+      const running = p.speedRatio > .57 && Math.cos(p.yaw) < -.52;
+      const leap = THREE.MathUtils.clamp(.4 - p.vel.y * .052, 0, .8);
+      const wave = Math.sin(p.walkPhase * Math.PI * 2);
       this.hero.update({
-        pos: this.player.pos,
-        yaw: this.player.yaw,
-        visualRoll: 0,
-        gravDir: -1,
-        camPos: camera.position,
-        mode: moveLen > 0.08 ? "walk" : "stand",
-        phase: this.player.walkPhase,
-        expr: "happy",
-        squash: this.player.squash,
-        timeSec: totalTime,
-        grounded: this.player.grounded,
-        surfaceY: floorY,
-        hitFlash: 0,
+        pos, yaw: pulse ? Math.PI : p.yaw, gravDir: -1, camPos: camera.position,
+        visualRoll: p.grounded && moving ? .018 * wave : 0,
+        mode: !p.grounded ? "trailLeap" : moving ? running ? "trailRun" : "walk" : pulse ? "sealCast" : "stand",
+        phase: !p.grounded ? leap : moving ? p.walkPhase : pulse ? .8 * this.sealAge / .46 : 0,
+        expr: pulse ? "focus" : "happy", squash: p.squash, timeSec: this.elapsedSec,
+        grounded: p.grounded, surfaceY: floor, hitFlash: 0,
       });
-
-      this.carriedDiamond.visible = true;
-      this.carriedDiamond.position.set(
-        this.player.pos.x + 0.65,
-        this.player.pos.y + 1.9 + Math.sin(totalTime * 4) * 0.14,
-        this.player.pos.z,
-      );
-      this.carriedDiamond.rotation.y = totalTime * 3.0;
-
-      camera.position.lerp(
-        new THREE.Vector3(this.player.pos.x * 0.65, this.player.pos.y + 5.1, this.player.pos.z + 9.2),
-        Math.min(1, dt * 6 + 0.08),
-      );
-      camera.lookAt(this.player.pos.x * 0.4, this.player.pos.y + 2.0, this.player.pos.z - 6.0);
-      focusDist = 16;
-      dofScale = 0.06;
+      this.carriedDiamond.position.set(pos.x + .62, pos.y + 1.4 +
+        (moving ? .066 * wave : .09 * Math.sin(this.elapsedSec * 3)), pos.z + .12);
+      this.carriedDiamond.rotation.y = this.elapsedSec * 3;
+      world.update(this.elapsedSec, this.altarSealBroken, false, 0, this.sealAge);
+      if (dt > 0 && canPlace && (input.interactPressed || input.attackPressed || toAltar < 3.45)) {
+        this.enterState("WORLD_REBORN");
+        return this.step(0, totalTime, input, camera, paused, measuredFps);
+      }
+      focusDist = camera.position.distanceTo(pos);
+      dofScale = .035;
     }
 
-    // ---- FINALE: WORLD REBORN (Golden Sky Beam) ----
+    // ---- The handoff, restoration wave and victory ----
     else if (this.state === "WORLD_REBORN") {
       const world = this.ensureZone("altar") as AltarWorldBuild;
       phase = "cutscene";
       hudMode = "cinematic";
-      preset = PRESET_REBORN;
-      this.rebornTimer += dt;
-      const p = Math.min(1, this.rebornTimer / 3.8);
-      world.update(totalTime, true, true, p);
-
-      this.hero.update({
-        pos: new THREE.Vector3(0, 2.1, -9.0),
-        yaw: Math.PI,
-        visualRoll: 0,
-        gravDir: -1,
-        camPos: camera.position,
-        mode: "stand",
-        phase: 0,
-        expr: "happy",
-        squash: 0,
-        timeSec: totalTime,
-        grounded: true,
-        surfaceY: 2.1,
-        hitFlash: 0,
-      });
-
-      this.dialogueSpeaker = "The Ancient Altar";
-      this.dialogueText = "The Sacred Diamond shines once more. The Broken World is healed!";
-      objective = "The Broken World is Restored!";
-
-      const orbit = p * 1.1;
-      camera.position.set(Math.sin(orbit) * 14, 7.2 + p * 3.2, -13.2 + Math.cos(orbit) * 14);
-      camera.lookAt(0, 5.2, -13.2);
-
-      if (this.rebornTimer >= 5.2) {
-        this.enterState("LEVEL4_COMPLETE");
+      this.rebornTimer = Math.min(FINALE_TIME, this.rebornTimer + dt);
+      const t = this.rebornTimer;
+      const { flight, lift, bloom, hop, turn, cheer } = restorationAt(t);
+      const { smoothstep, lerp } = THREE.MathUtils;
+      const { pos } = this.player;
+      const rise = smoothstep(t, SOCKET_TIME, SOCKET_TIME + .58);
+      preset = blendStylePresets(PRESET_ALTAR, PRESET_REBORN, rise);
+      if (t >= SOCKET_TIME && !this.altarDiamondPlaced) {
+        this.altarDiamondPlaced = true;
+        this.carriedDiamond.visible = false;
+        sound.playDiamond(0, true);
+        sound.playVictory();
+        this.vfx.spawnHitBurst(0, TERRACE + 3.35, ALTAR_Z, "#ffe384", { count: 32, speed: 6.5 });
       }
-      focusDist = 18;
-      dofScale = 0.09;
+      if (!this.altarDiamondPlaced) {
+        this.carriedDiamond.position.set(lerp(this.releasePos.x, 0, flight),
+          lerp(this.releasePos.y, TERRACE + 3.35, flight) + lift, lerp(this.releasePos.z, ALTAR_Z, flight));
+        this.carriedDiamond.scale.setScalar(lerp(.38, 1.18, flight));
+        this.carriedDiamond.rotation.y = this.elapsedSec * 3;
+      }
+      world.update(this.elapsedSec, true, this.altarDiamondPlaced, bloom, 2);
+      const aimIn = smoothstep(t, 0, 1.52);
+      const side = pos.x > .25 ? -1 : 1;
+      this.desiredEye.set(side * (1.6 + 3.3 * bloom), 5.35 + 2.1 * bloom, -.85 + 2.7 * bloom);
+      camera.position.lerpVectors(this.sanctuaryEye, this.desiredEye, aimIn);
+      this.desiredEye.set(pos.x * .27, 4.28 + .64 * bloom, ALTAR_Z + 1.08);
+      this.desiredEye.lerp(this.sanctuaryAim, 1 - aimIn);
+      camera.lookAt(this.desiredEye);
+      const toward = Math.atan2(-pos.x, ALTAR_Z - pos.z);
+      const toCamera = Math.atan2(camera.position.x - pos.x, camera.position.z - pos.z);
+      const turnTo = (from: number, to: number, a: number) =>
+        from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * a;
+      const facing = turnTo(this.player.yaw, toward, smoothstep(t, 0, .24));
+      this.celebrationPos.copy(pos);
+      this.celebrationPos.y += hop;
+      this.hero.update({
+        pos: this.celebrationPos, yaw: turnTo(facing, toCamera, turn),
+        visualRoll: .07 * Math.sin(cheer * Math.PI), gravDir: -1, camPos: camera.position,
+        mode: t < 1.5 ? "sealCast" : cheer > .02 ? "cheer" : "stand",
+        phase: t < 1.5 ? .8 * smoothstep(t, 0, 1.45) : 0,
+        expr: "happy", squash: .16 * Math.max(0, 1 - Math.abs(t - 2.69) / .15),
+        timeSec: this.elapsedSec, grounded: hop <= 0, surfaceY: TERRACE, hitFlash: 0,
+      });
+      this.dialogueSpeaker = null;
+      this.dialogueText = t < SOCKET_TIME ? "Almost home…" : "The light is back!";
+      objective = "Restore the sanctuary";
+      focusDist = camera.position.distanceTo(pos);
+      dofScale = .045;
+      if (t >= FINALE_TIME) this.enterState("LEVEL4_COMPLETE");
     }
 
-    // ---- COMPLETE ----
     else {
       const world = this.ensureZone("altar") as AltarWorldBuild;
       phase = "complete";
       hudMode = "complete";
       preset = PRESET_REBORN;
-      world.update(totalTime, true, true, 1);
+      world.update(this.elapsedSec, true, true, 1, 2);
       objective = "Level 4 Complete — The Stolen Diamond";
-      camera.position.set(11, 8.5, 2);
-      camera.lookAt(0, 4.8, -13.2);
+      camera.position.set(this.player.pos.x > .25 ? -4.9 : 4.9, 7.45, 1.85);
+      camera.lookAt(this.player.pos.x * .27, 4.92, ALTAR_Z + 1.08);
     }
 
     // Update slash arc & pooled combat VFX
@@ -1412,7 +1419,9 @@ export class Level04Controller {
       comboStreak: this.combo.streak,
       comboStep: this.combo.step,
       perfectDodgeActive: false,
-      readyChainOrbs: countReadyChainOrbs(this.chainOrbs, this.player.pos.x, this.player.pos.z, 6.0),
+      readyChainOrbs: this.state === "ALTAR_FINALE"
+        ? (sealInRange ? this.chainOrbs.length : 0)
+        : countReadyChainOrbs(this.chainOrbs, this.player.pos.x, this.player.pos.z, 6.0),
       activeChainCount: this.activeChainCount,
       popups: popupDtos,
     };
@@ -1438,8 +1447,10 @@ export class Level04Controller {
           this.state === "CAVE_HEIST"
             ? Math.min(1, this.heistTime / HEIST_DURATION)
             : this.state === "WORLD_REBORN"
-              ? Math.min(1, this.rebornTimer / 5.2)
-              : 0,
+              ? Math.min(1, this.rebornTimer / FINALE_TIME)
+              : this.state === "TRAP_ESCAPE" && this.trapRopeCut
+                ? THREE.MathUtils.smoothstep(this.trapTimer, 2.27, 2.66)
+                : this.state === "ALTAR_FINALE" ? THREE.MathUtils.smoothstep(this.sanctuaryTime, 0, .54) : 0,
         elapsedSec: this.elapsedSec,
         gravityFlips: 0,
         fps: Math.round(measuredFps),

@@ -42,6 +42,7 @@ export interface Level1SceneRefs {
   root: THREE.Group;
   camBlockers: THREE.Object3D[];
   colliders: BoxCollider[];
+  cameraColliders: BoxCollider[];
   interactables: Interactable[];
   orbs: MemoryOrb[];
   checkpoints: Checkpoint[];
@@ -388,8 +389,16 @@ export function buildLevel1(): Level1SceneRefs {
   // Bright ashlar stone path & warm lanterns
   pbrBox(root, 2.6, 0.07, 9.5, cobbleMat, 0, 0.01, 8.2, { radius: 0.02, cast: false });
   pbrBox(root, 3.6, 0.07, 2.0, cobbleMat, -1.7, 0.01, 4.2, { radius: 0.02, cast: false });
-  addLanternPost(root, -1.65, 0, 10.6, plankMat, lanternIronMat, lanternBulbMat);
-  addLanternPost(root, 1.65, 0, 2.9, plankMat, lanternIronMat, lanternBulbMat);
+  // Keep hanging bulbs clear of the gravity-flower sightline, including at
+  // the lowest orbit. Their camera volumes don't block player movement.
+  const lanternVolumes: BoxCollider[] = [];
+  const lantern = (x: number, z: number) => {
+    addLanternPost(root, x, 0, z, plankMat, lanternIronMat, lanternBulbMat);
+    lanternVolumes.push({ id: "lantern_" + x, minX: x - .2, maxX: x + .58,
+      minY: 0, maxY: 1.87, minZ: z - .24, maxZ: z + .24, kind: "wall" });
+  };
+  lantern(-2.68, 10.6);
+  lantern(1.65, 2.9);
 
   // Hand-painted wooden signpost at clearing
   pbrCyl(root, 0.07, 0.095, 1.42, plankMat, 2.36, 0.71, 10.43);
@@ -652,8 +661,8 @@ export function buildLevel1(): Level1SceneRefs {
   );
 
   pbrBox(root, 3.0, 0.07, 9.8, cobbleMat, 0, 0.01, -11.4, { radius: 0.02, cast: false });
-  addLanternPost(root, -1.75, 0, -8.5, plankMat, lanternIronMat, lanternBulbMat);
-  addLanternPost(root, 1.75, 0, -8.5, plankMat, lanternIronMat, lanternBulbMat);
+  lantern(-1.75, -8.5);
+  lantern(1.75, -8.5);
   addIronChest(root, -4.2, 0, -11.8, 0.4, 1.0, pool);
 
   addStylizedTree(root, -6.9, -9.8, { height: 4.8, crownScale: 1.12, seed: 31, leafTop: "#64b338", leafBot: "#3d7a2b", pool });
@@ -1002,6 +1011,8 @@ export function buildLevel1(): Level1SceneRefs {
     root,
     camBlockers,
     colliders,
+    // Invisible player boundaries shouldn't pull the camera into the hero.
+    cameraColliders: colliders.filter(c => !c.id.startsWith("bound_")).concat(lanternVolumes),
     interactables,
     orbs,
     checkpoints,

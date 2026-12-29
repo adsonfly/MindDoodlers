@@ -1997,7 +1997,7 @@ export const bodySide = (p: Pen, o: Outfit, opts: SideOpts) => {
  */
 export const bodyBack = (p: Pen, o: Outfit, opts: FrontOpts) => {
   const { phase = 0, mode: rawMode = "walk", lift = 52, tilt = 0, headTilt = 0, squash = 0, light = DEF_LIGHT, seed = 1, breathe = 0 } = opts;
-  // Only the mountain chase asks for these silhouettes. Keep the original
+  // Level 4 action silhouettes. Keep the original
   // drawing, clothes and proportions, changing the limb targets per action.
   const running = rawMode === "trailRun", jumping = rawMode === "trailLeap";
   const sliding = rawMode === "trailSlide", gliding = rawMode === "trailGlide";
@@ -2081,6 +2081,13 @@ export const bodyBack = (p: Pen, o: Outfit, opts: FrontOpts) => {
       const hand:P2=[sx+side*(12+6*wrist)*u,sy+(.32-.47*wrist)*HH];
       p.stroke([shoulder,elbow,hand],5.2*u,armCol);
       drawHandDot(p,hand[0],hand[1],u,false);
+      continue;
+    }
+    if (rawMode === "sealCast") {
+      const cast = Math.sin(Math.PI * Math.min(1, phase * 1.25));
+      const hand: P2 = [sx + side * (12 + 41 * cast) * u, sy + (.75 - 1.25 * cast) * HH];
+      p.stroke([[sx, sy], [sx + side * (23 + 28 * cast) * u, sy + (.44 - .55 * cast) * HH], hand], 5.2 * u, armCol);
+      drawHandDot(p, hand[0], hand[1], u, false);
       continue;
     }
     const extension = jumping ? 66*arc : gliding ? 61 : sliding ? 20 : 0;

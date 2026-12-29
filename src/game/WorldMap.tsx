@@ -7,6 +7,7 @@ const regions = [
   { id: 2, name: "Underground Pursuit", x: 52, y: 43 },
   { id: 3, name: "The Sleeping Giant", x: 77, y: 39 },
   { id: 4, name: "The Stolen Diamond", x: 88, y: 20 },
+  { id: 5, name: "The Forbidden Gate", x: 64, y: 16 },
 ] as const;
 
 interface MapProps {
@@ -24,6 +25,10 @@ export function WorldMap({ savedLevel, play, story, muted, toggleMute }: MapProp
     <section className="world-map" aria-label="MindDoodlers – The Broken World">
       <div className="map-land">
         <img src="/art/map.webp" alt="MindDoodlers – The Broken World" draggable={false} />
+        <svg className="gate-route" viewBox="0 0 880 412" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M774 82 C710 88 643 9 563 66" fill="none" stroke="#fff6bb"
+            strokeWidth="3.4" strokeDasharray="3 8" strokeLinecap="round" />
+        </svg>
         {regions.map(({id, name, x, y}) => (
           <button className="map-pin" key={id} data-testid={`play-level${id}-btn`}
             style={{left:x+"%",top:y+"%"}} aria-pressed={id===selected}

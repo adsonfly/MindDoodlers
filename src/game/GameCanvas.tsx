@@ -17,7 +17,6 @@ import {
   applyStylePresetToUniforms,
   blendStylePresets,
   markNoInk,
-  raycastCameraColliders,
   resolveGraphicsProfile,
   type GraphicsProfile,
   type GraphicsQuality,
@@ -27,11 +26,13 @@ import type { BodyMode } from "../engine/toon";
 import { sound } from "./audio";
 import { GameDoodleActor, HERO_OUTFIT, SHADOW_OUTFIT, applyGraphicsProfileToActors, setCharacterAtlasHooks } from "./character";
 import { buildLevel1, type Level1SceneRefs } from "./level1";
+import { Level1Camera } from "./level1Camera";
 import { Level02Controller } from "./level2/Level02Controller";
 import type { Level2State } from "./level2/types";
 import { Level03Controller } from "./level3/Level03Controller";
 import type { Level3State } from "./level3/types";
 import { Level04Controller } from "./level4/Level04Controller";
+import { Level05Controller } from "./level5/Level05Controller";
 import type { Level4State } from "./level4/types";
 import { buildOpeningStoryWorld, type OpeningStoryRefs } from "./openingStoryWorld";
 import { PHYS, reverseGravity, respawnAtCheckpoint, stepPlayerPhysics } from "./physics";
@@ -53,6 +54,7 @@ interface GameCanvasProps {
   startLevel3Signal: number;
   level3JumpRequest: { state: Level3State; seq: number } | null;
   startLevel4Signal: number;
+  level5Request: {restart:boolean} | null;
   level4JumpRequest: { state: Level4State; biome?: number; seq: number } | null;
   skipCutsceneSignal: number;
   respawnSignal: number;
@@ -85,6 +87,8 @@ function hasHudChanged(prev: HudSnapshot | null, next: HudSnapshot): boolean {
   if (!prev) return true;
   if (
     prev.activeLevel !== next.activeLevel ||
+    prev.level5?.movie !== next.level5?.movie ||
+    prev.level5?.fade !== next.level5?.fade ||
     prev.phase !== next.phase ||
     prev.objective !== next.objective ||
     prev.hint !== next.hint ||
@@ -237,6 +241,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   startLevel3Signal,
   level3JumpRequest,
   startLevel4Signal,
+  level5Request,
   level4JumpRequest,
   skipCutsceneSignal,
   respawnSignal,
@@ -275,6 +280,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     startLevel3: () => void;
     jumpLevel3: (st: Level3State) => void;
     startLevel4: () => void;
+    startLevel5: (restart:boolean) => void;
     jumpLevel4: (st: Level4State, biome?: number) => void;
     skipCutscene: () => void;
     respawn: () => void;
@@ -318,6 +324,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   useEffect(() => {
     if (startLevel4Signal > 0) actionsRef.current?.startLevel4();
   }, [startLevel4Signal]);
+
+  useEffect(() => {
+    if (level5Request) actionsRef.current?.startLevel5(level5Request.restart);
+  }, [level5Request]);
 
   useEffect(() => {
     if (level4JumpRequest && level4JumpRequest.seq > 0) {
@@ -595,6 +605,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     };
 
+    let level5Ctrl: Level05Controller | null = null;
+    const releaseLevel5 = () => {
+      if (!level5Ctrl) return;
+      scene.remove(level5Ctrl.root);
+      level5Ctrl.dispose();
+      level5Ctrl = null;
+    };
+    const ensureLevel5 = (restart=false) => {
+      if (!level5Ctrl) {
+        level5Ctrl = new Level05Controller(restart);
+        scene.add(level5Ctrl.root);
+      }
+      return level5Ctrl;
+    };
+
     let level4Ctrl: Level04Controller | null = null;
     const ensureLevel4 = (): Level04Controller => {
       if (!level4Ctrl) {
@@ -637,7 +662,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const bootLevel4 = qs.get("level") === "4" || Boolean(level4AtParam);
     const bootLevel3 = !bootLevel4 && (qs.get("level") === "3" || Boolean(level3AtParam));
     const bootLevel2 = !bootLevel4 && !bootLevel3 && (qs.get("level") === "2" || Boolean(level2AtParam));
-    if (bootLevel4) {
+    if (qs.get("level")==="5") {
+      ensureLevel5();
+      hero.group.visible=false;
+    } else if (bootLevel4) {
       const l4 = ensureLevel4();
       l4.root.visible = true;
       hero.group.visible = false;
@@ -928,6 +956,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       );
     };
 
+    const startLevel5 = (restart:boolean) => {
+      stopVo();
+      releaseStoryWorld();
+      releaseLevel1();
+      releaseLevel2();
+      releaseLevel3();
+      releaseLevel4();
+      releaseLevel5();
+      hero.group.visible=false;
+      shadowWatcher.group.visible=false;
+      restoreGameplayAtmosphere();
+      const l5=ensureLevel5(restart);
+      activeLevelRef.current=5;
+      onActiveLevelChangeRef.current(5);
+      onPhaseChangeRef.current(l5.run.movie ? "cutscene" : "playing");
+    };
+
     const startLevel4 = () => {
       stopVo();
       releaseStoryWorld();
@@ -971,6 +1016,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const triggerRespawn = () => {
+      if (activeLevelRef.current===5 && level5Ctrl) {
+        level5Ctrl.respawnAtCheckpoint();
+        return;
+      }
       if (activeLevelRef.current === 4 && level4Ctrl) {
         level4Ctrl.respawnAtCheckpoint();
         sound.playCheckpoint();
@@ -994,6 +1043,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const skipCutscene = () => {
+      if (activeLevelRef.current===5 && level5Ctrl) {
+        level5Ctrl.skipCinematic();
+        return;
+      }
       if (activeLevelRef.current === 4 && level4Ctrl) {
         level4Ctrl.skipCinematic();
         return;
@@ -1089,6 +1142,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       startLevel3,
       jumpLevel3,
       startLevel4,
+      startLevel5,
       jumpLevel4,
       skipCutscene,
       respawn: triggerRespawn,
@@ -1194,9 +1248,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let measuredFps = 60;
     let totalTime = 0;
 
-    const rayDir = new THREE.Vector3();
-    const desiredCamPos = new THREE.Vector3();
-    const desiredCamLook = new THREE.Vector3();
+    const level1Camera = new Level1Camera();
     const shadowWatcherPos = new THREE.Vector3(3.4, 0, -17.6);
     const mergedInput: InputState = {
       moveX: 0,
@@ -1377,10 +1429,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       ti.gravityPulsePressed = false;
       STYLE_UNIFORMS.uWindTime.value = totalTime;
 
-      // ---- LEVEL 4 ACTIVE BRANCH ----
-      if (activeLevelRef.current === 4 && curPhase !== "title") {
-        const l4 = ensureLevel4();
-        l4.root.visible = true;
+      const gateActive = activeLevelRef.current === 5 && curPhase !== "title";
+      if (!gateActive) releaseLevel5();
+      if (gateActive || (activeLevelRef.current === 4 && curPhase !== "title")) {
+        if (gateActive) releaseLevel4();
+        const l4 = gateActive ? null : ensureLevel4();
+        if (l4) l4.root.visible = true;
         releaseLevel1();
         releaseLevel2();
         releaseLevel3();
@@ -1393,8 +1447,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         scene.fog = fog;
         scene.background = null;
 
-        const out = l4.step(dt, totalTime, mergedInput, camera, pausedRef.current, measuredFps);
-        sky.visible = out.hud.level4?.state !== "OZ_CHASE" && out.hud.level4?.state !== "TRAP_ESCAPE";
+        const out = l4 ? l4.step(dt, totalTime, mergedInput, camera, pausedRef.current, measuredFps)
+          : ensureLevel5().step(pausedRef.current ? 0 : dt, mergedInput, camera, measuredFps);
+        sky.visible = !gateActive && out.hud.level4?.state !== "OZ_CHASE" && out.hud.level4?.state !== "TRAP_ESCAPE";
         applyPresetToScene(out.preset);
         sun.target.position.copy(camera.position);
         sun.position.set(
@@ -1419,14 +1474,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           });
           frozenRendered = isFrozen;
         }
-        const l4Perf = l4.getPerfMetrics();
-        perfAudit.recordLocation("level4", l4Perf.activeZone);
+        if (l4) perfAudit.recordLocation("level4", l4.getPerfMetrics().activeZone);
+        else perfAudit.recordLocation("level5", out.hud.level5!.stage);
         if (!isFrozen) {
           perfAudit.recordFrame(rawDtMs);
         }
 
         hudTimer += dt;
         const urgentL4Flip =
+          lastHudSent?.level5?.movie !== out.hud.level5?.movie ||
+          lastHudSent?.level5?.fade !== out.hud.level5?.fade ||
+          lastHudSent?.level5?.stage !== out.hud.level5?.stage ||
           lastHudSent?.level4?.gravityPulseActive !== out.hud.level4?.gravityPulseActive ||
           lastHudSent?.level4?.outOfHearts !== out.hud.level4?.outOfHearts ||
           lastHudSent?.level4?.playerHp !== out.hud.level4?.playerHp ||
@@ -1816,33 +1874,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        // Smooth Third-Person Camera (fixes gravity-flip framing & eliminates foliage/flower clipping!)
-        // Frame the overhead route before takeoff. Ease back to manual pitch on exit.
-        const reveal = player.gravDir < 0 && launchGuideTimer <= 0
-          ? 1 - THREE.MathUtils.smoothstep(Math.hypot(player.pos.x + 1.4, player.pos.z - 3.6), 1.8, 7.8)
-          : 0;
-        const dist = player.gravDir > 0 ? 5.6 : 6.25 + reveal * 2.85;
-        const focusY = player.pos.y + (player.gravDir < 0 ? 1.55 + 1.55 * reveal : -0.95);
-        desiredCamLook.set(player.pos.x, focusY, player.pos.z);
-        const effPitch = player.gravDir < 0 ? camPitch - .12 - .26 * reveal : -Math.max(0.06, Math.min(0.32, camPitch * 0.55));
-        const horiz = Math.cos(effPitch) * dist;
-        desiredCamPos.set(
-          desiredCamLook.x + Math.sin(camYaw) * horiz,
-          desiredCamLook.y + Math.sin(effPitch) * dist + (player.gravDir < 0 ? 0.55 : -0.35),
-          desiredCamLook.z + Math.cos(camYaw) * horiz,
-        );
-
-        // O(N) Ray-AABB collision against solid terrain colliders (zero triangle raycast overhead!)
-        rayDir.copy(desiredCamPos).sub(desiredCamLook);
-        const fullDist = rayDir.length() || 1;
-        rayDir.divideScalar(fullDist);
-        const hitDist = raycastCameraColliders(desiredCamLook, rayDir, fullDist, lv.colliders);
-        if (hitDist !== null && hitDist < fullDist - 0.35 && hitDist > 1.5) {
-          desiredCamPos.copy(desiredCamLook).addScaledVector(rayDir, hitDist - 0.35);
-        }
-
-        camPos.lerp(desiredCamPos, Math.min(1, 9.5 * dt));
-        camLook.lerp(desiredCamLook, Math.min(1, 12 * dt));
+        level1Camera.follow(camPos, camLook, player, camYaw, camPitch, launchGuideTimer > 0, lv.cameraColliders, dt);
         camera.position.copy(camPos);
         camera.lookAt(camLook);
 
@@ -2046,6 +2078,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       releaseLevel2();
       releaseLevel3();
       releaseLevel4();
+      releaseLevel5();
       clearStylizedTextureCache();
       clearPbrNoiseCache();
       sky.geometry.dispose();

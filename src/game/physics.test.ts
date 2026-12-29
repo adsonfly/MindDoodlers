@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
+import { Level1Camera } from "./level1Camera";
+import { altarFloor, FINALE_TIME, moveInSanctuary, restorationAt, SOCKET_TIME } from "./level4/altarMotion";
 import {
   PHYS,
   reverseGravity,
@@ -66,6 +68,86 @@ const ceilingSlab: BoxCollider = {
   maxZ: 10,
   kind: "overhead",
 };
+
+test("the Level 1 camera stays clear of both surfaces at low pitch, in flight and on respawn", () => {
+  for (const fps of [30, 60, 120]) {
+    const rig = new Level1Camera();
+    const p = makePlayer({ pos: new THREE.Vector3(-1.4, -.15, 3.6) });
+    const eye = new THREE.Vector3(0, -.5, 9);
+    const look = new THREE.Vector3(0, 1.5, 3);
+    for (let i = 0; i < 5 * fps; i++) {
+      const t = i / fps;
+      p.gravDir = t >= 1 && t < 3 ? 1 : -1;
+      p.pos.y = t < 1 ? -.15 : t < 2 ? 1.43 + 4.77 * (t - 1) :
+        t < 3 ? 6.2 : t < 4 ? 4.62 - (t - 3) * 10.5 : -.15;
+      rig.follow(eye, look, p, t * Math.PI, t > 2 && t < 4 ? 1 : -.22,
+        t > 1 && t < 2, [groundFloor, ceilingSlab], 1 / fps);
+      assert.ok(eye.y >= 1 && eye.y <= 5.7);
+    }
+  }
+});
+
+test("a sudden turn resolves the interpolated camera against a wall in the same frame", () => {
+  const rig = new Level1Camera();
+  const eye = new THREE.Vector3(0, 2, 6);
+  const look = new THREE.Vector3(0, 1.4, 0);
+  const wall: BoxCollider = { ...groundFloor, id: "pillar", kind: "wall", maxY: 8, minZ: 3, maxZ: 3.7 };
+  rig.follow(eye, look, makePlayer(), .15, .3, false, [wall], 1/60);
+  assert.ok(eye.z < 2.7 && eye.z > 2);
+  rig.follow(eye, look, makePlayer(), .15, .3, false, [], 1/60);
+  assert.ok(eye.z > 2.7 && eye.z < 4);
+  wall.minZ = .58;
+  rig.follow(eye, look, makePlayer(), 0, .3, false, [wall], 1/60);
+  assert.ok(eye.distanceTo(look) >= 2.45);
+  assert.ok(eye.y > look.y && eye.z < wall.minZ);
+});
+
+test("altar strides follow real travel on the climb and descent, stopping at the closed seal", () => {
+  for (const fps of [30, 60, 120]) {
+    const p = makePlayer({ pos: new THREE.Vector3(0, .08, 9.2) });
+    let contacts = 0;
+    const noJump = () => assert.fail("a slope should not trigger a jump or landing");
+    const step = (moveY: number, dt = 1 / fps) => moveInSanctuary(p, makeInput({moveY}), [], false, dt,
+      noJump, noJump, () => contacts++);
+    for (let i = 0; i < 3 * fps; i++) {
+      step(1);
+      assert.equal(p.grounded, true);
+      assert.equal(p.pos.y, altarFloor(0, p.pos.z));
+    }
+    assert.equal(p.pos.z, -4.18);
+    assert.ok(contacts >= 9 && contacts <= 10);
+    const phase = p.walkPhase;
+    step(1);
+    assert.equal(p.walkPhase, phase);
+    assert.equal(p.speedRatio, 0);
+    step(-1, 0);
+    assert.equal(p.pos.z, -4.18);
+    for (let i = 0; i < 2 * fps; i++) {
+      step(-1);
+      assert.equal(p.grounded, true);
+      assert.equal(p.pos.y, altarFloor(0, p.pos.z));
+    }
+    assert.ok(contacts >= 16);
+  }
+});
+
+test("an altar jump lands exactly once and the diamond settles before the victory hop", () => {
+  const p = makePlayer({pos: new THREE.Vector3(0, .08, 9.2)});
+  let jumps = 0, lands = 0;
+  for (let i = 0; i < 90; i++) {
+    moveInSanctuary(p, makeInput({jumpPressed: i === 0, moveY: 1}), [], true, 1 / 60,
+      () => jumps++, () => lands++, () => {});
+    if (!p.grounded) assert.equal(p.walkPhase, 0);
+  }
+  assert.deepEqual([jumps, lands], [1, 1]);
+  assert.equal(restorationAt(0).flight, 0);
+  assert.ok(restorationAt(.8).lift > 1.5);
+  assert.equal(restorationAt(SOCKET_TIME).flight, 1);
+  assert.equal(restorationAt(SOCKET_TIME).hop, 0);
+  assert.ok(restorationAt(2.36).hop > .6);
+  assert.equal(restorationAt(FINALE_TIME).hop, 0);
+  assert.equal(restorationAt(FINALE_TIME).bloom, 1);
+});
 
 test("flower launch and return keep the body clear of both takeoff surfaces", () => {
   for (const fps of [30, 60]) {
