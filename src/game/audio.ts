@@ -6,6 +6,27 @@ class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
   private lastStepTime = 0;
+  private skyMusic = 72;
+
+  constructor() {
+    try {
+      const saved = localStorage.getItem("minddoodlers_sky_music");
+      if (saved !== null && saved.trim() && Number.isFinite(+saved))
+        this.skyMusic = Math.max(0, Math.min(100, +saved));
+    } catch { /* Storage may be unavailable. */ }
+  }
+
+  get skyVolume() { return this.skyMusic; }
+  set skyVolume(value: number) {
+    if (!Number.isFinite(value)) return;
+    this.skyMusic = Math.max(0, Math.min(100, Math.round(value)));
+    try { localStorage.setItem("minddoodlers_sky_music", String(this.skyMusic)); }
+    catch { /* Keep the setting for this session. */ }
+  }
+
+  musicContext() {
+    return this.skyMusic > 0 ? this.ensureCtx() : null;
+  }
 
   unlock(): void {
     if (this.muted) return;
@@ -58,7 +79,7 @@ class SoundEngine {
   // Wind, feather downbeats and electrical cracks share one short noise
   // buffer. Each gust expires on its own when the simulation is paused.
   private skyNoise?: AudioBuffer;
-  playSkyEffect(effect:"air"|"storm"|"wing"|"thunder"|"charge"|"gust"): void {
+  playSkyEffect(effect:"shot"|"wing"|"thunder"|"charge"|"gust"|"spark"|"shield"|"impact"|"gem"|"ready"|"hurt"): void {
     const ctx=this.ensureCtx();
     if(!ctx)return;
     if(!this.skyNoise){
@@ -82,27 +103,30 @@ class SoundEngine {
       source.connect(filter).connect(gain).connect(ctx.destination);
       source.start(t,Math.random()*.19,duration);
     };
+    const tone=(hz:number,end:number,volume:number,duration:number,delay=0)=>{
+      const t=now+delay,osc=ctx.createOscillator(),gain=ctx.createGain();
+      osc.frequency.setValueAtTime(hz,t);
+      osc.frequency.exponentialRampToValueAtTime(end,t+duration*.72);
+      gain.gain.setValueAtTime(.0001,t);
+      gain.gain.linearRampToValueAtTime(volume,t+.018);
+      gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);osc.stop(t+duration);
+    };
     switch(effect){
-      case "air":burst(410,890,.059,.72,.19);break;
-      case "storm":burst(320,1260,.114,.72,.2);burst(4400,2900,.024,.64,.24);break;
-      case "wing":burst(540,77,.65,.63,.12);burst(2100,760,.113,.32,.04,.07);break;
-      case "thunder":burst(4700,670,.28,.19,.008);burst(640,94,.74,1.17,.04);burst(283,51,.58,.94,.14,.22);break;
-      case "charge":burst(720,4700,.116,.83,.56);break;
-      case "gust":burst(224,2100,.29,.75,.13);burst(940,140,.45,.88,.07,.17);break;
+      // A soft air displacement for sustained fire, with no repeated pitched beep.
+      case "shot":burst(510+Math.random()*140,180,.059,.145,.013);break;
+      case "wing":burst(430,77,.21,.72,.16);burst(1120,440,.033,.41,.07,.08);break;
+      case "thunder":burst(1550,510,.052,.25,.013);burst(415,72,.21,1.17,.06);burst(210,51,.24,.94,.14,.22);tone(113,47,.075,.84);break;
+      case "charge":burst(420,1450,.066,.81,.51);tone(235,350,.039,.73);break;
+      case "gust":burst(224,1250,.094,.75,.16);burst(750,140,.155,.88,.11,.17);break;
+      case "spark":burst(1420,350,.09,.32,.016);tone(174,68,.062,.47);break;
+      case "shield":burst(330,1100,.089,.45,.19);tone(164,330,.042,.52);break;
+      case "impact":burst(1350,185,.24,.21,.009);tone(145,51,.088,.42);break;
+      case "gem":tone(784,784,.028,.36);tone(1175,1175,.014,.42,.065);break;
+      case "ready":tone(392,392,.048,.63);tone(587,587,.038,.63,.11);break;
+      case "hurt":tone(208,75,.105,.52);burst(770,180,.25,.41,.015);break;
     }
-  }
-
-  playSunBolt(charged:boolean):void {
-    const ctx=this.ensureCtx();if(!ctx)return;
-    const t=ctx.currentTime,duration=charged?.41:.125;
-    const osc=ctx.createOscillator(),gain=ctx.createGain();
-    osc.type=charged?"triangle":"sine";
-    osc.frequency.setValueAtTime(charged?162:910,t);
-    osc.frequency.exponentialRampToValueAtTime(charged?1150:326,t+duration);
-    gain.gain.setValueAtTime(.0001,t);
-    gain.gain.linearRampToValueAtTime(charged?.16:.047,t+.01);
-    gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
-    osc.connect(gain).connect(ctx.destination);osc.start(t);osc.stop(t+duration);
   }
 
   playJump(): void {

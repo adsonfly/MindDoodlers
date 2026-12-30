@@ -180,6 +180,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   onReturnTitle,
 }) => {
   const [muted, setMuted] = useState(sound.isMuted());
+  const [skyVolume, setSkyVolume] = useState(sound.skyVolume);
 
   const joyPadRef = useRef<HTMLDivElement | null>(null);
   const joyKnobRef = useRef<HTMLDivElement | null>(null);
@@ -301,6 +302,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   const toggleMute = () => {
     const next = !muted;
     sound.setMuted(next);
+    if (!next) sound.unlock();
     setMuted(next);
   };
 
@@ -1266,6 +1268,18 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             <button onClick={onToggleFps} style={menuBtnStyle}>
               Frame Cap: {fpsCap} FPS
             </button>
+            {hud.activeLevel === 6 && (
+              <label style={{ display: "flex", alignItems: "center", gap: 10, padding: "4px 8px", fontSize: 14 }}>
+                Music
+                <input type="range" min="0" max="100" step="1" aria-label="Level 6 music volume"
+                  style={{ flex: 1, minWidth: 0, height: 30, accentColor: "#faca64" }}
+                  value={skyVolume} onChange={event => {
+                    sound.skyVolume = event.currentTarget.valueAsNumber;
+                    setSkyVolume(sound.skyVolume);
+                  }} />
+                <span style={{ minWidth: 40, textAlign: "right" }}>{skyVolume ? skyVolume + "%" : "Off"}</span>
+              </label>
+            )}
             <button onClick={toggleMute} style={menuBtnStyle}>
               {muted ? "Audio: Muted" : "Audio: On"}
             </button>

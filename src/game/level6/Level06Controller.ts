@@ -13,6 +13,7 @@ import { redKite, stormRaven } from "./fliers";
 import { kingdom } from "./kingdom";
 import { stormEffects } from "./storm";
 import { currents } from "./currents";
+import { SkyScore } from "./score";
 
 const day={...blendStylePresets(STYLE_PRESETS.day,STYLE_PRESETS.golden,.21),
   fogNear:13,fogFar:90,fogCol:"#c1e5ff",hemiGround:"#e4c7b9",hemiIntensity:1.62,
@@ -20,32 +21,25 @@ const day={...blendStylePresets(STYLE_PRESETS.day,STYLE_PRESETS.golden,.21),
 const dark={...day,fogNear:8,fogFar:63,fogCol:"#8986b5",hemiGround:"#ac98bb",sunIntensity:1.13,gradeVignette:.29};
 function cue(c:Cue){
   switch(c){
-    case "shot":sound.playSunBolt(false);break;
-    case "block":sound.playClash();sound.playSunBolt(true);break;
-    case "crack":case "shatter":sound.playSkyEffect("thunder");sound.playClash();break;
-    case "roll":sound.playSkyEffect("wing");sound.playDodge();break;
-    case "ward":sound.playGravityPulse();break;
-    case "burst":sound.playSkyEffect("gust");sound.playSunBolt(true);break;
-    case "prime":sound.playCheckpoint();break;
-    case "wing":sound.playSkyEffect("wing");break;
-    case "snap":sound.playClash();break;
-    case "thunder":sound.playSkyEffect("thunder");sound.playBossSlam();break;
-    case "wind":sound.playSkyEffect("gust");sound.playGravityPulse();break;
-    case "light":sound.playCheckpoint();break;
-    case "lock":sound.playSkyEffect("charge");sound.playDodge();break;
+    case "shot":case "thunder":case "hurt":case "gem":sound.playSkyEffect(c);break;
+    case "block":case "burst":sound.playSkyEffect("spark");break;
+    case "crack":case "shatter":sound.playSkyEffect("thunder");break;
+    case "roll":case "wing":sound.playSkyEffect("wing");break;
+    case "ward":case "up":case "down":sound.playSkyEffect("shield");break;
+    case "prime":case "light":sound.playSkyEffect("ready");break;
+    case "snap":sound.playSkyEffect("impact");break;
+    case "wind":case "jump":sound.playSkyEffect("gust");break;
+    case "lock":sound.playSkyEffect("charge");break;
     case "step":sound.playRunnerStep(false);break;
-    case "jump":sound.playJump();break;
-    case "hurt":sound.playHurt();break;
     case "land":sound.playLand();break;
-    case "up":case "down":sound.playGravityFlip(c==="up");break;
-    case "gem":sound.playDiamond(0,true);break;
-    case "finish":sound.playVictory();break;
+    case "finish":break; // The cello resolves at the end of the film.
   }
 }
 
 export class Level06Controller {
   readonly root=new T.Group();
   readonly flight:Flight;
+  private readonly score=new SkyScore();
   private readonly art=new GateArt();
   private readonly guide:Wayfinder;
   private readonly sky=weather(this.root,this.art);
@@ -94,8 +88,7 @@ export class Level06Controller {
       grounded:film?!shot.glide:p.grounded,squash:p.squash,hitFlash:r.hurt*.55,
       visualRoll:shot.glide?shot.actorRoll:p.visualRoll,surfaceY:shot.glide?undefined:p.gravDir===1?height:0});
     const storm=shot.storm;
-    if(dt>0&&!done && Math.floor(t*3.5)!==Math.floor((t-dt)*3.5))
-      sound.playSkyEffect(storm>.35?"storm":"air");
+    this.score.update(r,dt<=0);
     this.effects(r,cam,shot);
     this.sky(cam,t,storm,shot.flash,r.shield);this.islands.update(r,cam);this.air(r,cam);
     const path:[number,number][]=[];
@@ -123,6 +116,7 @@ export class Level06Controller {
     return {hud,preset,focusDist:film?10:cam.position.distanceTo(p.pos),dofScale:film&&old===movie?.036:.008};
   }
   dispose(){
+    this.score.dispose();
     this.guide.dispose();
     for(const actor of [this.hero,this.child]){this.root.remove(actor.group);actor.dispose();}
     this.root.traverse(m=>{if(m instanceof T.InstancedMesh)m.dispose();});
