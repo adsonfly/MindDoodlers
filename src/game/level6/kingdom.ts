@@ -188,6 +188,11 @@ export function kingdom(root:T.Group,a:GateArt){
   const spark=group(root);
   a.mesh(spark,a.leaf,violet,0,0,0,.4);a.mesh(spark,a.sheet,a.ice,0,0,0,3.8);
   const falling=group(root,18,5,-468);crag(falling,0,0,0,6);palace(falling,0,0,0,.6);batch(falling);
+  const fragments=[[-6,4,-473],[-14,10,-490],[23,10,-495]].map(([x,y,z],i)=>{
+    const island=group(root,x,y,z);
+    crag(island,0,0,0,2.6+i*.44);grove(island,0,.05,0,2.4+i*.32,i===1);
+    batch(island);return {island,y};
+  });
   return {cable,update(r:Flight,cam:T.Camera){
     const t=r.time,f=r.filmTime,z=cam.position.z;
     for(const b of ranges)b.g.visible=Math.abs(z-b.z)<107;
@@ -200,9 +205,16 @@ export function kingdom(root:T.Group,a:GateArt){
       g.rotation.set(.54*age,k*.015,Math.sin(k+1)*2*age);g.position.y=-.13-9*age*age;
     });
     spark.visible=last.visible;
-    const u=r.movie==="reckoning"?ease(f,1.72,5.87):t*.16%1;
+    const u=r.movie==="reckoning"?.29+.71*ease(f,9.39,13.24):t*.16%1;
     spark.position.copy(cable.getPointAt(u));spark.quaternion.copy(cam.quaternion);
-    falling.visible=r.movie==="departure"&&f<6;
-    falling.position.y=7-ease(f,2,6.5)*12;falling.rotation.z=ease(f,2,7)*.41;
+    const collapse=r.movie==="reckoning" || r.stage==="complete";
+    const fallTime=collapse?f-11.3:f;
+    falling.visible=r.movie==="departure"&&f<6 || collapse && f>13.23;
+    fragments.forEach(({island,y},i)=>{
+      island.visible=collapse&&f>13.23;
+      const drop=ease(f,13.12+.3*i,17.07+.46*i);
+      island.position.y=y-18*drop;island.rotation.z=(i===1?1:-1)*.66*drop;
+    });
+    falling.position.y=7-ease(fallTime,2,6.5)*14;falling.rotation.z=ease(fallTime,2,7)*.41;
   }};
 }

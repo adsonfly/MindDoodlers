@@ -89,6 +89,7 @@ function hasHudChanged(prev: HudSnapshot | null, next: HudSnapshot): boolean {
   if (!prev) return true;
   if (
     prev.activeLevel !== next.activeLevel ||
+    !!next.level6?.duel ||
     prev.level6?.movie !== next.level6?.movie ||
     prev.level6?.stage !== next.level6?.stage ||
     prev.level6?.ready !== next.level6?.ready ||
@@ -1153,6 +1154,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       ti.interactPressed = false;
       ti.duckPressed = false;
       ti.duckHeld = false;
+      ti.attackHeld = false;
       ti.attackPressed = false;
       ti.dodgePressed = false;
       ti.gravityPulsePressed = false;
@@ -1477,6 +1479,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       mergedInput.duckPressed = Boolean(ti.duckPressed);
       mergedInput.duckHeld = Boolean(ti.duckHeld) || keys.has("KeyS") || keys.has("ArrowDown") || keys.has("KeyC");
       mergedInput.attackPressed = Boolean(ti.attackPressed);
+      mergedInput.attackHeld = Boolean(ti.attackHeld || keys.has("KeyJ") || keys.has("KeyX"));
       mergedInput.dodgePressed = Boolean(ti.dodgePressed);
       mergedInput.gravityPulsePressed = Boolean(ti.gravityPulsePressed);
       mergedInput.camDeltaYaw = ti.camDeltaYaw;
@@ -1548,6 +1551,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         hudTimer += dt;
         const urgentL4Flip =
+          lastHudSent?.level6?.duel?.urgent !== out.hud.level6?.duel?.urgent ||
+          lastHudSent?.level6?.duel?.counter !== out.hud.level6?.duel?.counter ||
           lastHudSent?.level6?.movie !== out.hud.level6?.movie ||
           lastHudSent?.level6?.stage !== out.hud.level6?.stage ||
           lastHudSent?.level6?.ready !== out.hud.level6?.ready ||

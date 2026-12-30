@@ -20,7 +20,7 @@ export function direct(r:Flight,cam:T.PerspectiveCamera,cable:T.CatmullRomCurve3
   const hero=p.pos.clone(),kite=hero.clone(),raven=v(0,0,0);
   const kid=v(-1.46,0,8.3);
   let yaw=p.yaw,mode="stand",phase=0,bird=false,child=false;
-  let turn=0,look=0,fold=0,dive=0,roll=0,talk=false,storm=0,flash=0;
+  let actorRoll=0,scale=1,kiteScale=1,turn=0,look=0,fold=0,dive=0,roll=0,talk=false,storm=0,flash=0;
   let speaker="",subtitle="",sail=flying,glide=false,bank=r.bank,pitch=0;
   const shot=(q:number,from:XYZ,to:XYZ,at:T.Vector3,lens=44,tilt=0)=>frame(cam,v(...from).lerp(v(...to),q),at,lens,tilt);
   const line=(who:string,words:string)=>{speaker=who;subtitle=words;};
@@ -53,7 +53,7 @@ export function direct(r:Flight,cam:T.PerspectiveCamera,cable:T.CatmullRomCurve3
         else if(f>6.82)line("Child","Take my kite. Follow the wind!");
       }else flightCam(u,v(1.78,2.1,13.5));
     }else{
-      storm=.22+.64*ease(f,0,4.2);flash=1-ease(Math.abs(f-2.25),.02,.31);
+      storm=.22+.64*ease(f,0,4.2)-.3*u;flash=1-ease(Math.abs(f-2.25),.02,.31);
       bird=true;
       const q=ease(f,0,4.4);
       raven.set(mix(-6,1,q),mix(14,4.2,q)+2.1*u,mix(-282,-263,q)-u*11);
@@ -64,51 +64,99 @@ export function direct(r:Flight,cam:T.PerspectiveCamera,cable:T.CatmullRomCurve3
         shot(b,[4.8,6,-253],[-.2,4.9,-257.45],raven.clone().add(v(0,.36,0)),42);
         talk=f>2.59&&f<4.97;
         if(f>2.52)line("Storm Raven","Turn back, little spark.");
-      }else flightCam(u,v(-4,1.7,-246));
+      }else {
+        scale=1+.32*u;
+        raven.lerp(v(0,10.14,-267),u);
+        frame(cam,v(-4,1.7,-246).lerp(v(0,10.9,-243),u),hero.clone().add(v(0,2.1,-6)),51);
+      }
+    }
+  }else if(movie==="clash"){
+    // Orbit around the contact point, then track the unarmoured bird to the mill.
+    const blast=ease(f,3.54,4.49),fall=ease(f,5.92,8.32),land=ease(f,8.03,10.76);
+    const z=r.entry.z;
+    bird=true;storm=1-ease(f,4.2,8.98);flash=1-ease(Math.abs(f-4.42),.02,.43);
+    turn=-.17*(1-fall)-.31*fall;scale=1.33-.33*fall;
+    const gather=ease(f,0,1.05);
+    hero.copy(r.entry).lerp(v(-1.72,5,z),gather);
+    const approach=ease(f,6.5,8.82);
+    hero.lerp(v(-1.4,4,-490.6),approach);
+    hero.lerp(v(0,0,-494),land);
+    hero.y+=.16*Math.sin(f*3)*(1-land);
+    yaw=pi;mode=land<1?"trailGlide":"shock";glide=land<1;phase=f*.61;
+    bank=-.18*Math.sin(f*2.35);sail=f<10.76;kiteScale=1-ease(f,10.03,10.76);
+    kite.copy(hero).add(v(-bank*1.7,2.7,-.12));
+    raven.copy(r.duel.bird).lerp(v(1.84,8.66,z-13),gather);
+    raven.y+=blast*1.58;raven.z-=blast*1.36;
+    raven.lerp(v(.49,1.19,-498.86),fall);
+    raven.y-=.37*Math.sin(pi*ease(f,8.32,8.96));
+    fold=ease(f,7.55,8.66);roll=-.14-2*pi*ease(f,4.4,7.91)-.93*Math.sin(pi*fall);dive=.82*Math.sin(pi*fall);
+    if(f<1.53){
+      shot(ease(f,0,1.53),[4,7,z+7.5],[4.67,7.5,z+3.7],hero.clone().add(v(.7,1.74,-1)),44,-.072);
+    }else if(f<4.42){
+      const q=ease(f,1.53,4.42);
+      shot(q,[17,9,z-1.2],[14.6,7.6,z-9.34],v(0,7.6,z-6.65),52,-.072+.13*q);
+    }else if(f<6.35){
+      const q=ease(f,4.42,6.35);
+      shot(q,[1.5,9.1,z-8],[7,11,z-5],raven,49,-.15*q);
+    }else if(f<8.83){
+      const q=ease(f,6.35,8.83);
+      shot(q,[-7,5,-487],[-4.86,1.45,-495.6],raven,52,.09*(1-q));
+    }else{
+      const q=ease(f,8.83,11.4);
+      shot(q,[5.25,4.27,-486.62],[3.32,2.14,-489.3],v(-.26,3.27-1.92*q,-495.4),49);
     }
   }else if(end){
-    const walk=ease(f,0,1.67);
-    hero.copy(r.entry).lerp(v(0,0,-499.05),walk);
-    yaw=pi-pi*.92*ease(f,8.07,9.44);
-    mode=walk<1?"walk":f<5.86?"reach":f<10?"shock":"stand";phase=walk*2;
-    bird=f>=5.85;
-    const drop=ease(f,5.85,8.52);
-    raven.set(1.75+4*(1-drop),1.32+10*(1-drop)-.21*Math.sin(pi*ease(f,8.52,9.08)),-494.1+12*(1-drop));
-    fold=ease(f,8.19,9.72);turn=pi+.22;look=.11;
-    if(f<2.42){
-      shot(ease(f,0,2.42),[-1.98,2.44,-496.6],[2.01,1.08,-497.8],v(0,.81,-499.62),41);
-    }else if(f<5.86){
-      const q=ease(f,2.41,5.86);
-      shot(q,[1,2.32,-496.41],[9.8,12,-505],cable.getPointAt(.15+.85*q).add(v(0,q*5,0)),55,-.05*Math.sin(pi*q));
-      line("Doodle","The cable runs straight to the fortress…");
-    }else if(f<9.76){
-      shot(ease(f,5.85,9.76),[6.61,2.87,-501.97],[4.35,2.46,-501.42],v(.89,1.54+3.21*(1-drop),-496),53);
-    }else if(f<14.86){
-      const q=ease(f,9.76,14.9);
-      shot(q,[.38,1.72,-498.93],[1.18,1.9,-497.8],v(1.52,2,-494.96),41);
-      talk=f<14.5;
-      line("Storm Raven",f<11.81?"You saved one child…":"but how many worlds will you destroy?");
+    const walk=ease(f,0,1.25);
+    hero.copy(r.entry).lerp(v(-.62,0,-496.43),walk);
+    yaw=pi-.34;mode=walk<1?"walk":f<3.78?"shock":f<6.6?"reach":"stand";phase=walk*1.54;
+    bird=true;raven.set(.49,1.19,-498.86);fold=1;turn=-.31;look=-.07;roll=-.14;
+    if(f<3.87){
+      shot(ease(f,0,3.87),[3.2,1.64,-494.51],[2.53,1.73,-495.41],v(.04,1.58,-498.09),46);
+      if(f>.39){talk=true;line("Storm Raven","Do you even know what you’ve done?");}
+    }else if(f<6.63){
+      shot(ease(f,3.87,6.63),[-1.26,1.17,-498.6],[-.54,1.24,-498.32],v(-.62,1.18,-496.41),43);
+      line("Doodle","I was trying to save them.");
+    }else if(f<9.39){
+      shot(ease(f,6.63,9.39),[.5,1.96,-494.97],[.09,2.07,-495.65],v(.31,2.1,-498.55),42);
+      talk=f>7.07 && f<8.66;
+      if(f>7.01)line("Storm Raven","So was I.");
+    }else if(f<13.24){
+      const q=ease(f,9.39,13.24);
+      shot(q,[1.55,7.82,-496.17],[11.85,14,-509],cable.getPointAt(.29+.71*q).add(v(0,1+q*4,0)),55,-.05*Math.sin(pi*q));
+      line("Storm Raven","That mill holds the islands in the sky.");
     }else{
-      shot(ease(f,14.86,17),[2.4,1.12,-496.1],[5.64,3.63,-489.74],v(-1.5,2.5,-500),48);
-      if(f<15.68)line("Storm Raven","but how many worlds will you destroy?");
+      const q=ease(f,13.24,17.6);
+      shot(q,[7,10,-460],[12,15,-442],v(7,5-7*q,-483),50,-.04*q);
+      if(f<16.99)line("Doodle","Then we fix it. Together.");
     }
+  }else if(r.battling){
+    const d=r.duel;
+    glide=true;mode="trailGlide";phase=t*.96;yaw=pi;bird=true;
+    hero.y+=.113*Math.sin(t*3.27);
+    actorRoll=bank*.64+d.spin;
+    hero.x+=.79*Math.sin(actorRoll);
+    bank+=d.spin;pitch=p.vel.y*.024;
+    kite.copy(hero).add(v(-2.72*Math.sin(bank),.79+1.93*Math.cos(bank),-.16));
+    scale=1.32-.29*d.dive;
+    raven.copy(d.bird);
+    turn=.53*Math.atan2(p.pos.x-raven.x,7);
+    dive=d.dive;roll=.135*Math.sin(t*2.25)+d.dive*.59;
+    storm=.56+.23*ease(d.time,5,22)+.1*(d.phase-(d.breakTime?ease(d.breakTime,0,1.54):0));
+    flash=Math.min(.59,Math.max(0,(d.strike-.45)*1.9,d.burst*.55,d.breakTime-1.02));
+    const jolt=Math.max(0,d.hit-.64,d.burst-.31,d.breakTime-1.22);
+    const eye=v(.48*p.pos.x+.33*r.bank,10.9+.72*(p.pos.y-5)+jolt*.57*Math.sin(63*t),p.pos.z+11);
+    const aim=v(.35*p.pos.x+.11*raven.x,7.1+.63*(p.pos.y-5)-.87*Math.sin(pi*d.roll/.62),p.pos.z-6);
+    frame(cam,eye,aim,51+4*Math.sin(pi*d.roll/.62)-d.burst*3,-.043*r.bank+.017*Math.sin(43*t)*jolt);
   }else if(flying){
     glide=true;mode="trailGlide";phase=t*.91;yaw=pi;
     const trim=ease(r.destination-r.s,0,8);
     hero.y+=.11*Math.sin(t*3.16)*trim;pitch=r.p.vel.y*.031*trim;
     kite.copy(hero).add(v(bank*-1.49,2.71+.07*Math.sin(3*t),-.21));
     flightCam(1);
-    if(stage==="hunted"){
-      const clear=ease(r.s,437,491);
-      storm=.86*(1-clear);flash=r.strike*.89;bird=r.s<483;
-      const side=r.target%2?-1:1;
-      const approaching=r.attack?ease(1.65-r.attack,0,1.65):0;
-      const retreat=1-ease(r.strike,0,.46);
-      const swoop=r.strike?1-retreat:approaching;
-      raven.set((r.strike?-side:side)*(6+Math.sin(t)-swoop*3.44)+p.pos.x*.42,9.3+.49*Math.sin(t*2.3)-swoop*2.45,hero.z-16+swoop*10);
-      turn=-.22*Math.sign(raven.x-hero.x);roll=.19*Math.sin(2*t);dive=swoop*.84;
-    }
   }else{
+    if(stage==="wire"){
+      bird=true;raven.set(.49,1.19,-498.86);fold=1;turn=-.31;roll=-.14;
+    }
     const inv=p.gravDir>0,sign=inv?-1:1;
     const center=r.flip?T.MathUtils.clamp(p.pos.y+sign*.76,1.14,height-1.14):
       (inv?height:0)+1.14*sign+.37*(p.pos.y-(inv?height:0));
@@ -133,5 +181,6 @@ export function direct(r:Flight,cam:T.PerspectiveCamera,cable:T.CatmullRomCurve3
     mode=r.flip?"shock":!p.grounded?"trailLeap":moving?p.speedRatio>.68&&Math.cos(p.yaw-r.yaw)<-.53?"trailRun":"walk":"stand";
     phase=!p.grounded?T.MathUtils.clamp(.4+p.vel.y*p.gravDir*.05,0,.8):moving?p.walkPhase:0;
   }
-  return {hero,mode,yaw,phase,glide,storm,flash,raven,bird,look,turn,fold,dive,roll,talk,kid,child,kite,sail,bank,pitch,speaker,subtitle};
+  if(glide&&!r.battling)actorRoll=bank*.64;
+  return {hero,actorRoll,scale,kiteScale,mode,yaw,phase,glide,storm,flash,raven,bird,look,turn,fold,dive,roll,talk,kid,child,kite,sail,bank,pitch,speaker,subtitle};
 }

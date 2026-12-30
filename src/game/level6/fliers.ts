@@ -33,7 +33,7 @@ export function stormRaven(parent:T.Group,a:GateArt){
     const ring=a.ring(breast,i===0?a.gold:blue,0,.35-i*.18,.2-i*.08,.79-i*.045,true);
     ring.rotation.x=1.1;
   }
-  const shield=group(breast,0,-.03,1.02);
+  const shield=group(body,0,-.03,1.02);
   a.mesh(shield,a.gem,a.gold,0,0,0,.32,.44,.14);
   a.mesh(shield,a.gem,violet,0,.01,.08,.23,.34,.12);
   a.mesh(shield,a.gem,core,0,.02,.165,.087,.19,.07);
@@ -100,12 +100,19 @@ export function stormRaven(parent:T.Group,a:GateArt){
     }
     return {shoulder,wrist,leg};
   });
-  batch(face);batch(breast);
-  return {root,update(t:number,fold:number,dive:number,talk:boolean,look:number){
+  batch(face);batch(breast);batch(shield);
+  return {root,update(t:number,fold:number,dive:number,talk:boolean,look:number,hit=0,broken=false,charge=0){
+    shield.visible=!broken;
+    shield.scale.setScalar(1+.16*charge+.15*Math.sin(t*11)*charge);
+    const flash=Math.min(hit*6,1);
+    steel.emissive.setRGB(.63*flash,.27*flash,.12*flash+.07*charge);
+    blue.emissive.setRGB(.24*flash,.09*flash,.22*flash+.05*charge);
+    violet.color.setHex(broken?0x74cedf:0xb961ff).lerp(core.color,flash);
+    aura.opacity=broken?.26:.85+charge*.15;
     const beat=t*(3.62),fly=1-fold;
     body.position.y=.22*Math.sin(beat-.8)*fly+.036*Math.cos(t*3);
     body.rotation.x=fold*-.44+dive*.33+.07*Math.cos(beat)*fly;
-    head.rotation.set(.08*Math.sin(beat+.56)+fold*.56-dive*.24,look,.07*Math.cos(t*2));
+    head.rotation.set(.08*Math.sin(beat+.56)+fold*.56-dive*.24+(broken&&!talk?.24:0),look,.07*Math.cos(t*2)+.12*flash);
     jaw.rotation.x=talk?.09+.33*Math.abs(Math.sin(t*10)*Math.cos(t*2)):.03;
     tail.rotation.x=.26*Math.sin(beat+.67)*fly-.22;
     for(const {shoulder,wrist,leg} of wings){
@@ -144,15 +151,14 @@ export function redKite(parent:T.Group,a:GateArt){
     m.position.copy(start).lerp(end,.5);dir.copy(end).sub(start);
     m.scale.set(w,dir.length(),w);m.quaternion.setFromUnitVectors(up,dir.normalize());
   }
-  return {root,update(t:number,bank:number,pitch:number,hero:T.Vector3,glide:boolean,phase:number){
+  return {root,update(t:number,bank:number,pitch:number,hero:T.Vector3,glide:boolean,phase:number,roll:number){
     root.rotation.z=bank+.038*Math.sin(3*t);
     root.rotation.x=pitch+.035*Math.cos(4*t);
     // Convert the grips into the moving sail's space so the lines follow
     // the existing animated Doodle pose even when the wings roll.
     for(const {s,tip,hub,outer,inner,grip} of lines){
       if(glide){
-        const roll=bank*.64;
-        hand.set(.55*s*Math.cos(roll),.96+.55*s*Math.sin(roll)+.047*s*Math.cos(2*pi*phase),.04);
+        hand.set(.55*s*Math.cos(roll)-.96*Math.sin(roll),.79+.17*Math.cos(roll)+.55*s*Math.sin(roll)+.047*s*Math.cos(2*pi*phase),.04);
         hand.add(hero);root.worldToLocal(hand);
       }else if(hero.distanceToSquared(root.position)<16){
         hand.copy(hero);hand.x+=s*.28;hand.y+=1.04;root.worldToLocal(hand);

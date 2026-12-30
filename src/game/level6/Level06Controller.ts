@@ -11,6 +11,7 @@ import { direct } from "./cinema";
 import { weather } from "./sky";
 import { redKite, stormRaven } from "./fliers";
 import { kingdom } from "./kingdom";
+import { stormEffects } from "./storm";
 import { currents } from "./currents";
 
 const day={...blendStylePresets(STYLE_PRESETS.day,STYLE_PRESETS.golden,.21),
@@ -19,6 +20,13 @@ const day={...blendStylePresets(STYLE_PRESETS.day,STYLE_PRESETS.golden,.21),
 const dark={...day,fogNear:8,fogFar:63,fogCol:"#8986b5",hemiGround:"#ac98bb",sunIntensity:1.13,gradeVignette:.29};
 function cue(c:Cue){
   switch(c){
+    case "shot":sound.playSunBolt(false);break;
+    case "block":sound.playClash();sound.playSunBolt(true);break;
+    case "crack":case "shatter":sound.playSkyEffect("thunder");sound.playClash();break;
+    case "roll":sound.playSkyEffect("wing");sound.playDodge();break;
+    case "ward":sound.playGravityPulse();break;
+    case "burst":sound.playSkyEffect("gust");sound.playSunBolt(true);break;
+    case "prime":sound.playCheckpoint();break;
     case "wing":sound.playSkyEffect("wing");break;
     case "snap":sound.playClash();break;
     case "thunder":sound.playSkyEffect("thunder");sound.playBossSlam();break;
@@ -42,6 +50,7 @@ export class Level06Controller {
   private readonly guide:Wayfinder;
   private readonly sky=weather(this.root,this.art);
   private readonly islands=kingdom(this.root,this.art);
+  private readonly effects=stormEffects(this.root,this.art);
   private readonly air=currents(this.root,this.art);
   private readonly raven=stormRaven(this.root,this.art);
   private readonly kite=redKite(this.root,this.art);
@@ -67,13 +76,15 @@ export class Level06Controller {
     raven.root.visible=shot.bird;
     if(shot.bird){
       raven.root.position.copy(shot.raven);raven.root.rotation.set(0,shot.turn,shot.roll,"YXZ");
-      raven.update(t,shot.fold,shot.dive,shot.talk,shot.look);
+      raven.root.scale.setScalar(shot.scale);
+      const broken=stage==="wire"||done||(movie==="clash"&&f>4.4);
+      raven.update(t,shot.fold,shot.dive,shot.talk,shot.look,r.battling?r.duel.impact:0,broken,r.battling?r.duel.wind:0);
     }
     kite.root.visible=shot.sail;
     if(shot.sail){
       kite.root.position.copy(shot.kite);
-      kite.root.scale.setScalar(r.landing?Math.max(.01,ease(r.landing,0,.84)):1);
-      kite.update(t,shot.bank,shot.pitch,shot.hero,shot.glide,shot.phase);
+      kite.root.scale.setScalar(shot.kiteScale*(r.landing?Math.max(.01,ease(r.landing,0,.84)):1));
+      kite.update(t,shot.bank,shot.pitch,shot.hero,shot.glide,shot.phase,shot.actorRoll);
     }
     const shared={camPos:cam.position,timeSec:t,phase:0,grounded:true,squash:0,gravDir:-1 as const,visualRoll:0,hitFlash:0};
     child.group.visible=shot.child;
@@ -81,11 +92,11 @@ export class Level06Controller {
     hero.update({...shared,pos:shot.hero,mode:shot.mode,yaw:shot.yaw,phase:shot.phase,
       expr:r.hurt||shot.mode==="shock"?"shock":shot.child?"happy":"focus",gravDir:p.gravDir,
       grounded:film?!shot.glide:p.grounded,squash:p.squash,hitFlash:r.hurt*.55,
-      visualRoll:shot.glide?shot.bank*.64:p.visualRoll,surfaceY:shot.glide?undefined:p.gravDir===1?height:0});
+      visualRoll:shot.glide?shot.actorRoll:p.visualRoll,surfaceY:shot.glide?undefined:p.gravDir===1?height:0});
     const storm=shot.storm;
     if(dt>0&&!done && Math.floor(t*3.5)!==Math.floor((t-dt)*3.5))
       sound.playSkyEffect(storm>.35?"storm":"air");
-    if(dt>0&&stage==="hunted" && r.attack && r.attack<.57 && r.attack+dt>=.57)cue("wing");
+    this.effects(r,cam,shot);
     this.sky(cam,t,storm,shot.flash,r.shield);this.islands.update(r,cam);this.air(r,cam);
     const path:[number,number][]=[];
     if(stage==="bloom" && p.pos.x< -6)path.push([-7,-213]);
@@ -104,7 +115,7 @@ export class Level06Controller {
       checkpointToast:r.toastLife?r.toast:null,cutsceneSubtitle:shot.subtitle||null,
       cutsceneProgress:movie?f/lengths[movie]:0,gravityFlips:index>=3?2:index===2?1:0,
       elapsedSec:state.seconds,fps:Math.round(fps),level2:null,level3:null,level4:null,
-      level6:{stage,movie,speaker:shot.speaker||null,hearts:r.hearts,ready:!!action,
+      level6:{stage,movie,duel:r.battling?r.duel.hud:null,speaker:shot.speaker||null,hearts:r.hearts,ready:!!action,
         flying:r.flying,falls:state.falls,secret:state.secret,fade:r.fade,flash:Math.max(0,r.hurt*2-1.24),
         gust:Math.ceil(r.gust*10)/10,danger:r.danger},
     };

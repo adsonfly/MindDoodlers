@@ -42,12 +42,27 @@ export function weather(root:T.Group,a:GateArt){
       vec3 sea=mix(vec3(.45,.78,1.),vec3(.06,.19,.48),smoothstep(0.,.72,-d.y));
       vec3 day=mix(sea,vec3(.013,.17,.55),smoothstep(-.24,.54,d.y));
       day+=vec3(1.,.67,.25)*(pow(sun,12.)*.28+pow(sun,280.)*.82+smoothstep(.997,.998,sun));
-      vec3 dusk=mix(vec3(.57,.41,.69),vec3(.045,.062,.19),smoothstep(-.16,.36,d.y));
+      vec3 dusk=mix(vec3(.34,.19,.47),vec3(.019,.021,.084),smoothstep(-.36,.18,d.y));
       gl_FragColor=vec4(mix(day,dusk,storm)+vec3(.4,.38,.7)*flash,1.);
       #include <colorspace_fragment>
     }`
   }));
   dome.renderOrder=-100;root.add(dome);
+  const forks=group(root);
+  const silver=new T.MeshBasicMaterial({color:0xcddaff,fog:false,transparent:true,depthWrite:false});
+  const purple= a.ice.clone();purple.color.setHex(0xb36aff);
+  // Distant fork lightning stays outside the playable corridor.
+  for(let j=0;j<2;j++){
+    let p=new T.Vector3(0,20,0);
+    for(let k=0;k<17;k++){
+      const q=new T.Vector3(Math.sin(k*3.51+j*17)*Math.sin(3.781*k)*1.84+k*.4,19-1.74*k,0);
+      a.stem(forks,silver,p,q,.066);
+      if(k%4===1)a.stem(forks,silver,q,q.clone().add(new T.Vector3(-3-j,-3,0)),.036);
+      a.mesh(forks,a.sheet,purple,q.x,q.y,0,7);
+      p=q;
+    }
+  }
+  batch(forks);
   const vapor=new T.MeshBasicMaterial({map:cloud(),depthWrite:false,transparent:true,side:T.DoubleSide,fog:false});
   const clouds=new T.InstancedMesh(a.sheet,vapor,150);
   clouds.renderOrder=-20;clouds.frustumCulled=false;root.add(clouds);
@@ -67,12 +82,19 @@ export function weather(root:T.Group,a:GateArt){
   pollen.frustumCulled=false;root.add(pollen);
   const rainMat=new T.MeshBasicMaterial({transparent:true,depthWrite:false,color:0xa3ceff,opacity:.44});
   const rain=new T.InstancedMesh(a.sheet,rainMat,300);rain.frustumCulled=false;root.add(rain);
-  const warm=new T.Color(0xfffbf7),cold=new T.Color(0x686499);
+  const warm=new T.Color(0xfffbf7),cold=new T.Color(0x474376);
   return (cam:T.Camera,t:number,storm:number,flash:number,fast:boolean)=>{
     const {x,y,z}=cam.position;
     dome.position.copy(cam.position);uniforms.storm.value=storm;uniforms.flash.value=flash;
     vapor.color.copy(warm).lerp(cold,storm).addScalar(flash*.42);
-    joy.visible=storm<.8;
+    joy.visible=storm<.48;rainbow.opacity=.43*(1-T.MathUtils.smoothstep(storm,.12,.48));
+    const period=t%5.6,side=Math.floor(t/5.6)%2?1:-1;
+    forks.visible=storm>.68 && period<.49;
+    if(forks.visible){
+      forks.position.set(x+side*27,7,z-41);
+      forks.scale.x=-side;silver.opacity=.93*(1-T.MathUtils.smoothstep(period,.08,.49));
+      purple.opacity=silver.opacity*.55;
+    }
     const start=Math.floor((-z-96)/10);
     const angle=Math.atan2(cam.matrixWorld.elements[8],cam.matrixWorld.elements[10]);
     for(let k=0;k<clouds.count;k++){

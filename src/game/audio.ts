@@ -92,6 +92,19 @@ class SoundEngine {
     }
   }
 
+  playSunBolt(charged:boolean):void {
+    const ctx=this.ensureCtx();if(!ctx)return;
+    const t=ctx.currentTime,duration=charged?.41:.125;
+    const osc=ctx.createOscillator(),gain=ctx.createGain();
+    osc.type=charged?"triangle":"sine";
+    osc.frequency.setValueAtTime(charged?162:910,t);
+    osc.frequency.exponentialRampToValueAtTime(charged?1150:326,t+duration);
+    gain.gain.setValueAtTime(.0001,t);
+    gain.gain.linearRampToValueAtTime(charged?.16:.047,t+.01);
+    gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
+    osc.connect(gain).connect(ctx.destination);osc.start(t);osc.stop(t+duration);
+  }
+
   playJump(): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;

@@ -1,0 +1,49 @@
+.kite-vitals,.raven-armour,.duel-message {
+  color:#fff9eb;background:linear-gradient(165deg,#262245fa,#17152af5);
+  border:1px solid #f6d6a5;border-radius:1.15em;
+  box-shadow:0 3px 0 #191123aa,inset 0 2px 1px #f0e1ff35,0 3px 16px #19112355;
+  font:bold clamp(11px,3.2vh,21px)/1.16 "Trebuchet MS",sans-serif;
+  text-shadow:0 1px 2px #0009;pointer-events:none;
+}
+.kite-vitals {padding:.36em 1em;display:grid;text-align:center;gap:.12em}
+.kite-vitals span {font-size:.72em;letter-spacing:.17em;color:#ffd484}
+.kite-vitals b {color:#ff6985;font-size:1.23em;letter-spacing:.08em;line-height:1}
+.kite-vitals i {font-style:normal;color:#d3c4e4}
+.raven-armour {position:absolute;left:50%;transform:translateX(-50%);width:min(36vw,514px);padding:.46em 1em .6em}
+.raven-armour>div:first-child {display:flex;justify-content:space-between;align-items:center;gap:.7em}
+.raven-armour small {font-size:.79em;color:#ffda93}
+.raven-armour [role=meter] {position:relative;overflow:hidden;height:.6em;border-radius:9px;background:#0d0b22;margin-top:.3em;box-shadow:0 1px #ffffff49}
+.raven-armour [role=meter] i {display:block;height:100%;border-radius:8px;background:linear-gradient(#ffd8ff,#ef65ed 36%,#9e31dc 90%);transition:width .11s linear}
+.raven-armour [role=meter]::after {content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 32.8%,#331b42 33%,#331b42 33.7%,transparent 34%,transparent 66%,#331b42 66.3%,#331b42 67%,transparent 67.2%)}
+.raven-armour[data-final=true] {border-color:#fa9688}
+.duel-message {position:absolute;left:50%;transform:translateX(-50%);text-align:center;overflow:hidden;max-width:40vw;
+  width:max-content;padding:.67em 1.1em;bottom:max(4vh,env(safe-area-inset-bottom));font-size:clamp(11px,3.23vh,22px)}
+.duel-message[data-warn=true] {background:linear-gradient(#981f64,#501534);border-color:#ffc6df}
+.duel-message[data-clash=true] {color:#391636;background:#ffdd81;text-shadow:none;border-color:white}
+.duel-message i {height:3px;position:absolute;bottom:0;left:0;background:#ffe290}
+.duel-powers {--u:min(15.7vh,8.2vw,91px);position:absolute;right:max(3vw,env(safe-area-inset-right));bottom:max(4vh,env(safe-area-inset-bottom));width:calc(2.48 * var(--u));height:calc(2.45 * var(--u))}
+.adventure .duel-powers button {--face:#28335a;position:absolute;padding:3px;pointer-events:auto;touch-action:none;cursor:pointer;
+  border:1.7px solid #ffe8ba;color:white;border-radius:50%;background:#835836;width:var(--u);height:var(--u);
+  box-shadow:0 3px 0 #2c1b35,0 5px 14px #26163280;text-shadow:0 1px 2px #311e47;user-select:none;
+  font-size:calc(.168 * var(--u));line-height:1}
+.duel-powers button span {border-radius:50%;height:100%;display:flex;align-items:center;justify-content:center;gap:.32em;flex-direction:column;
+  background:radial-gradient(ellipse at 50% 5%,#ffffff52,transparent 65%),var(--face);
+  box-shadow:inset 0 -5px 6px #0e0f3c73,inset 0 2px 2px #fff7}
+.duel-powers svg {height:39%;width:46%;fill:none;stroke:currentColor;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+.duel-powers b {font-size:1.32em}
+.duel-powers kbd {position:absolute;right:-4%;bottom:-4%;padding:.26em .42em;border:1px solid #edddbd;color:white;border-radius:.42em;background:#292038}
+@media (pointer:coarse){.duel-powers kbd{display:none}}
+.adventure .duel-powers [data-skill=fire] {right:0;bottom:0;--face:#c54213;width:calc(var(--u)*1.33);height:calc(var(--u)*1.33);font-size:calc(.24*var(--u))}
+.duel-powers [data-skill=fire] svg,.duel-powers [data-skill=ultimate] svg {fill:#fff1a2;stroke:#fff6cd}
+.adventure .duel-powers [data-skill=roll] {bottom:3%;left:0;--face:#245ca5}
+.adventure .duel-powers [data-skill=ward] {top:0;right:3%;--face:#007e8e}
+.adventure .duel-powers [data-skill=ultimate] {top:11%;left:4%;--face:#792889}
+.adventure .duel-powers button[aria-disabled=true]:not([data-skill=ultimate]) {opacity:.72;--face:#26213e}
+.adventure .duel-powers button[data-highlight=true] {box-shadow:0 0 0 2px #fff4ba,0 0 0 5px #ffaf2299,0 0 20px #ffd35a}
+.adventure .duel-powers button[data-active=true] span {box-shadow:inset 0 0 11px #fffacd}
+@media(max-aspect-ratio: 3/2){
+  .raven-armour {width:39vw;font-size:clamp(10px,2.3vw,16px)}
+  .raven-armour small {display:none}
+  .duel-powers {--u:9.4vw}
+  .duel-message {max-width:30vw}
+}

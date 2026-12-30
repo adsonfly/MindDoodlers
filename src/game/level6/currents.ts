@@ -42,13 +42,6 @@ export function currents(root:T.Group,a:GateArt){
     fragmentShader:`varying float rim;
       void main(){gl_FragColor=vec4(.17,.76,1.,.08+.89*pow(rim,2.));}`
   }),0,0,0,2.62,2.19,2.1);
-  const lock=group(root),inner=a.ring(lock,rose,0,0,0,2.25);
-  const focus=group(lock);
-  for(let i=0;i<8;i++){
-    const g=group(focus);g.rotation.z=i*pi/4;
-    a.mesh(g,a.gem,lavender,0,2.36,0,.12,.42,.11);
-  }
-  batch(focus);
   const strike=group(root);
   let from=new V(0,-2,0);
   for(let j=0;j<15;j++){
@@ -69,15 +62,14 @@ export function currents(root:T.Group,a:GateArt){
   const up=new V(0,1,0),along=new V();
   return (r:Flight,cam:T.Camera)=>{
     const t=r.time,z=-cam.position.z;
-    wind.visible=r.flying && !r.movie;
+    wind.visible=r.stage==="soar" && !r.movie;
     if(wind.visible){
-      const leg=r.stage==="soar"?0:8;
-      const next=rings.findIndex(([s],k)=>s>r.s && (leg===0?k<8:k>=8));
+      const next=rings.findIndex(([s])=>s>r.s);
       wind.count=0;
       for(let i=0;i<wind.instanceMatrix.count&&next>=0;i++){
         const j=next+Math.floor(i/22);
-        if(j>=(leg===0?8:rings.length))break;
-        const [s,x,y]=rings[j],[prev,px,py]=j===leg?[leg?254:0,0,5]:rings[j-1];
+        if(j>=rings.length)break;
+        const [s,x,y]=rings[j],[prev,px,py]=j===0?[0,0,5]:rings[j-1];
         const k=(i*.618+t*.45)%1,d=prev+(s-prev)*k;
         if(d<r.s+1)continue;
         const w=i%2===0?1:-1;
@@ -90,7 +82,7 @@ export function currents(root:T.Group,a:GateArt){
     }
     hoops.forEach(({halo,frame,diamond},i)=>{
       const dist=rings[i][0]-z;
-      halo.visible=rings[i][0]>r.s && dist<76 && (r.flying || !!r.movie) && (r.index<2?i<8:i>=8);
+      halo.visible=rings[i][0]>r.s && dist<76 && r.stage==="soar";
       if(!halo.visible)return;
       frame.rotation.z=t*.33+i;
       diamond.rotation.y=t*2.13;
@@ -99,23 +91,12 @@ export function currents(root:T.Group,a:GateArt){
     });
     stones.forEach((m,k)=>{
       const dist=debris[k][0]-z;
-      m.visible=debris[k][0]>r.s && dist<73 && r.flying;
+      m.visible=debris[k][0]>r.s && dist<73 && r.stage==="soar";
       m.rotation.y=t*.83;m.rotation.x=t*.49;
     });
     shield.visible=r.shield;shield.position.copy(r.p.pos);shield.position.y+=1.26;
-    lock.visible=!!r.attack;
-    if(r.attack){
-      lock.position.set(r.bolt.x,r.bolt.y+1.18,r.p.pos.z-2.2);
-      inner.material=r.danger?rose:a.cyan;
-      focus.rotation.z=2.4*t;
-      focus.scale.setScalar(.95+r.attack*.46);
-    }
-    strike.visible=r.strike>0 || r.movie==="ambush" && Math.abs(r.filmTime-2.25)<.18;
-    if(strike.visible){
-      if(r.movie)strike.position.set(5,3,-269);
-      else strike.position.copy(r.bolt);
-      strike.scale.x=.78+Math.sin(72*t)*.29;
-    }
+    strike.visible=r.movie==="ambush" && Math.abs(r.filmTime-2.25)<.18;
+    if(strike.visible){strike.position.set(5,3,-269);strike.scale.x=.78+Math.sin(72*t)*.29;}
     sparks.visible=r.flare>0;
     if(r.flare>0){
       const k=1-r.flare/.55;

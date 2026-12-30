@@ -81,6 +81,7 @@ export interface InputState {
   duckPressed?: boolean;
   duckHeld?: boolean;
   attackPressed?: boolean;
+  attackHeld?: boolean;
   dodgePressed?: boolean;
   gravityPulsePressed?: boolean;
   camDeltaYaw: number;

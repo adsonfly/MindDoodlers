@@ -11,6 +11,7 @@ import type { ActiveLevel, HudSnapshot, InputState } from "./types";
 import { WorldMap } from "./WorldMap";
 import { steps } from "./level5/guide";
 import "./adventure.css";
+import { ArmourBar, DuelControls } from "./level6/DuelHud";
 import { RunnerHud } from "./level4/RunnerHud";
 
 interface TouchHudProps {
@@ -95,8 +96,9 @@ function missionHint(hud: HudSnapshot) {
 
 function Mission({ hud }: {hud: HudSnapshot}) {
   if (hud.activeLevel===6 && hud.level6) {
+    if(hud.level6.duel)return <ArmourBar fight={hud.level6.duel} hearts={hud.level6.hearts}/>;
     const {stage,ready,hearts,danger,flying,secret}=hud.level6;
-    const area=stage==="soar"?"Sky passage":stage==="hunted"?"Thunderhead":stage==="wire"?"Silent mill":"Hanging garden";
+    const area=stage==="soar"?"Sky passage":stage==="wire"?"Silent mill":"Hanging garden";
     return <div className="gate-mission sky-mission" data-testid="sky-objective" data-storm={danger}>
       <div>
         <small>{danger?"Lightning":ready?"In reach":area}</small>
@@ -228,6 +230,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   const resetAllTouchControls = useCallback(() => {
     resetJoy();
     camPointerId.current = null;
+    touchInputRef.current.attackHeld = false;
     touchInputRef.current.duckHeld = false;
   }, [resetJoy, touchInputRef]);
 
@@ -478,7 +481,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
       {hud.phase === "playing" && !runner && !isOutOfHearts && (
         <>
           {/* Right-side Touch Camera Drag Pad (Explore, Ascent & Combat modes) */}
-          {(!l2 || l2.hudMode !== "chase") && (
+          {!hud.level6?.flying && (!l2 || l2.hudMode !== "chase") && (
             <div
               onPointerDown={onCamDown}
               onPointerMove={onCamMove}
@@ -688,7 +691,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 {hud.checkpointToast}
               </div>
           )}
-          {hint && !combat && <div className="tip">{hint}</div>}
+          {hint && !combat && !hud.level6?.duel && <div className="tip">{hint}</div>}
 
           {/* LEFT VIRTUAL JOYSTICK (360° Free-Move in Explore, Hole Chase & Combat) */}
           <div
@@ -738,7 +741,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
           </div>
 
           {/* RIGHT ACTION BUTTONS (Mode-Adaptive: Explore / Chase / Combat) */}
-          <div
+          {hud.level6?.duel ? <DuelControls fight={hud.level6.duel} danger={hud.level6.danger}
+            input={touchInputRef.current} hint={hint}/> : <div
             className={"actions" + (combat || l4?.hudMode === "smash" ? " crowded" : "")}
             style={{
               position: "absolute",
@@ -998,7 +1002,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             >
               {hud.level6?.flying ? (hud.level6.gust ? hud.level6.gust.toFixed(1)+"s" : "GUST") : "JUMP"}
             </button>
-          </div>
+          </div>}
         </>
       )}
 
@@ -1043,7 +1047,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                     : "Level 1 · Paused"}
             </div>
             <div className="key-guide">
-              {hud.level6?.flying ? "A / D to steer · W / S to climb or dive · Space for Gust" : "WASD to move · Space to jump · E to interact"}
+              {hud.level6?.duel ? "WASD to fly · Hold J to fire · K to roll · Q to shield · E for Ultimate" : hud.level6?.flying ? "A / D to steer · W / S to climb or dive · Space for Gust" : "WASD to move · Space to jump · E to interact"}
               {hud.activeLevel > 1 && hud.activeLevel < 5 && <><br/>Q for Pulse · J to attack · K to dodge · C to duck</>}
             </div>
             <button onClick={onTogglePause} style={{ ...menuBtnStyle, background: "#0284c7", borderColor: "#38bdf8" }}>
@@ -1314,7 +1318,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             <section className="gate-results">
               <small>CHAPTER SIX COMPLETE</small>
               <h2>Above the Clouds</h2>
-              <p>The cable leads to the fortress. Who sent the Storm Raven?</p>
+              <p>Raven was protecting the islands. Now you need each other to save them.</p>
               <div className="gate-stats">
                 <b>{formatTime(hud.elapsedSec)}<small>TIME</small></b>
                 <b>{hud.orbsCollected} / {hud.orbsTotal}<small>WIND RINGS</small></b>
