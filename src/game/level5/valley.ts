@@ -9,6 +9,53 @@ export function valley(root:T.Group,a:GateArt){
   const sky=trailSky();
   root.add(sky.mesh);
   const landscape=group(root),clock={value:0},water=cascade(clock);
+  const detail=randomStream(506);
+  // A ledge has a broad upper lip and narrows into a suspended crag. Its
+  // cliff UVs run from the grass line all the way down to the cloud layer.
+  const cliff=new T.CylinderGeometry(1,.37,1,17,4);
+  const pos=cliff.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i),angle=Math.atan2(x,z);
+    const k=(1+.1*Math.sin(angle*5)+.065*Math.sin(angle*9+y*2))*(1+.21*(.25-y*y));
+    pos.setXYZ(i,x*k,y+(.5-y)*.088*Math.cos(4*angle),z*k);
+  }
+  cliff.computeVertexNormals();
+  const lip=new T.CylinderGeometry(.96,1,.42,22);
+  const cap=new T.CircleGeometry(1,22);
+  const spill=new T.PlaneGeometry(1,1,10,12);
+  for(let i=0;i<spill.attributes.position.count;i++){
+    const attr=spill.attributes.position,x=attr.getX(i),f=.5-attr.getY(i);
+    const edge=1.35*(1-Math.exp(-f*14))+.18*Math.cos(9*x);
+    attr.setXYZ(i,x*(.73+.56*f),.5-f+.13*f*f*Math.sin(18*x),edge);
+  }
+  const waterfall=(x:number,y:number,z:number,yaw:number,w:number)=>{
+    const fall=group(landscape,x,y,z);
+    fall.rotation.y=yaw;
+    a.mesh(fall,spill,water,0,-10,0,w,20,1);
+    a.mesh(fall,a.sheet,a.mist,0,-6,2.4,w*2.4,5,1);
+    a.mesh(fall,a.sheet,a.ice,0,-.12,.4,w*1.6,1.4,1);
+    for(let j=0;j<14;j++){
+      a.mesh(fall,a.leaf,a.ice,(detail()-.5)*w*.81,-detail()*.24,.14,.4,.16,.28);
+    }
+  };
+  const ledge=(p:T.Group,x:number,y:number,z:number,r:number,h:number)=>{
+    a.mesh(p,cliff,a.rockMat,x,y-h/2-.2,z,r,h,r);
+    a.mesh(p,lip,a.turf,x,y-.21,z,r,1,r);
+    a.mesh(p,cap,a.grass,x,y+.013,z,r*.956,r*.956,1).rotation.x=-pi/2;
+    for(let n=0;n<8;n++){
+      const ang=n*.785,rad=r*(.34+.38*detail());
+      a.mesh(p,a.sheet,n%3?a.bush:a.flowers,x+rad*Math.sin(ang),y+.44,z+rad*Math.cos(ang),2,1.14,1).rotation.y=ang;
+    }
+    for(let j=0;j<13;j++){
+      const ang=j*2*pi/13,c=Math.cos(ang),s=Math.sin(ang);
+      const px=x+r*.89*s,pz=z+r*.89*c;
+      const size=r*(.12+.12*detail());
+      a.mesh(p,a.rock,a.rockMat,px,y-size*.72,pz,size,size*(.91+detail()),size*.88);
+      a.mesh(p,a.sheet,j%3?a.bush:a.flowers,px,y+size*.34,pz,size*2.25,size*1.24,1).rotation.y=ang;
+      const drop=r*(.46+detail()*.92);
+      a.mesh(p,a.sheet,a.ivy,x+s*(r+.15),y+.19-drop*.5,z+c*(r+.15),r*.68,drop,1).rotation.y=ang;
+    }
+  };
   const grove=(p:T.Group,x:number,y:number,z:number,size:number,tint:T.Material)=>{
     const branch=group(p,x,y,z);
     branch.scale.setScalar(size);
@@ -26,12 +73,11 @@ export function valley(root:T.Group,a:GateArt){
     a.pool(p,x,y,z,3.6*size);
   };
   function island(p:T.Group,x:number,y:number,z:number,r:number){
-    a.mesh(p,a.rock,a.rockMat,x,y-r*1.18,z,r,r*1.52,r).rotation.z=.17;
-    a.mesh(p,a.base,a.grass,x,y-.47,z,r*.97,1,r*.95);
+    ledge(p,x,y,z,r,r*2.34);
     for(let j=0;j<5;j++){
       const ang=j*pi*.4;
-      a.mesh(p,a.rock,a.rockMat,x+r*.67*Math.sin(ang),y-r*.91,z+r*.67*Math.cos(ang),
-        r*.41,r*(.67+rand()*.54),r*.35).rotation.x=.15;
+      a.mesh(p,a.rock,a.rockMat,x+r*.65*Math.sin(ang),y-r*1.33,z+r*.65*Math.cos(ang),
+        r*.36,r*(.74+rand()*.54),r*.34).rotation.x=.15;
     }
   }
   for(const side of [-1,1]){
@@ -40,8 +86,7 @@ export function valley(root:T.Group,a:GateArt){
       island(landscape,x,y,z,r);
       grove(landscape,x,y,z,.8+rand()*1.3,[a.pink,a.emerald,a.yellow][i%3]);
       if(i%2===0){
-        const falls=a.mesh(landscape,a.sheet,water,x-side*r*.68,y-12,z+r*.64,3.5,24,1);
-        falls.rotation.y=-side*.58;
+        waterfall(x-side*r*.73,y,z+r*.7,-side*.82,3.5);
       }
     }
     for(let j=0;j<11;j++){
@@ -62,6 +107,20 @@ export function valley(root:T.Group,a:GateArt){
     a.block(p,a.gold,0,-.46,z,width+.17,.085,depth+.11);
     a.block(p,a.stone,0,-.21,z,width,.42,depth);
     a.mesh(p,a.sheet,a.path,0,.013,z,width-.23,depth-.15,1).rotation.x=-pi/2;
+    a.mesh(p,a.sheet,a.mosaic,0,.021,z,5,depth-.12,1).rotation.x=-pi/2;
+    a.mesh(p,a.sheet,a.shadows,0,.039,z,width-.12,depth-.2,1).rotation.x=-pi/2;
+    const front=z+(z>0?-1:1)*(depth/2+.1);
+    for(const side of [-1,1]){
+      for(let j=1;j<=4;j++){
+        const h=1.82+detail()*2.76;
+        a.mesh(p,a.sheet,a.ivy,side*j*width*.109,-h/2-.11,front,3.48,h,1);
+      }
+      for(let j=0;j<7;j++){
+        const nz=z+(j-3)*depth*.14;
+        if(side<0&&Math.abs(nz+38.8)<2.45)continue;
+        a.mesh(p,a.sheet,a.ivy,side*(width/2+.12),-1.62,nz,3.6,3.36,1).rotation.y=pi/2;
+      }
+    }
     for(const side of [-1,1])for(let i=0;i<5;i++)
       a.pool(p,side*(width*.42-1.35),0,z+depth*(i-2)*.192,4.6);
     for(const side of [-1,1]){
@@ -92,17 +151,20 @@ export function valley(root:T.Group,a:GateArt){
   const near=group(root),far=group(root);
   garden(near,12,16,17);
   garden(far,-40,26,21);
-  // A tall, distant viaduct and ribbons of falling water give the ravine depth.
+  // Shorter cliffs frame the near side of the ravine.
   for(const side of [-1,1]){
     for(let i=0;i<6;i++){
       const x=side*(10+rand()*3+(side<0&&i>3?10:0)),z=2-6*i,y=rand()*5-4;
-      a.mesh(landscape,a.rock,a.rockMat,x,y-8,z,4.65,10,4.9);
-      a.mesh(landscape,a.base,a.grass,x,y,z,3.53,.66,3.55);
+      ledge(landscape,x,y,z,3.55,17);
       if(i%2===0)grove(landscape,x,y,z,1.24,i===2?a.pink:a.emerald);
       if(i%2===1){
-        a.mesh(landscape,a.sheet,water,x-side*3.05,y-9.2,z+1,3.3,19.4,1).rotation.y=-side*1.2;
+        waterfall(x-side*3.45,y,z+1.06,-side*1.22,3.35);
       }
     }
+  }
+  for(let j=0;j<8;j++){
+    const ray=a.mesh(landscape,a.sheet,a.rays,j%2?-5.8:5.8,5,11-j*7.4,3+detail()*3,19,1);
+    ray.rotation.z=-.45;
   }
   batch(landscape);batch(near);batch(far);
   const wind=group(root,-12,16,-78);
@@ -142,9 +204,13 @@ export function valley(root:T.Group,a:GateArt){
   batch(cloud);
   const sparkle=new T.InstancedMesh(a.sheet,a.glint,92);
   sparkle.frustumCulled=false;root.add(sparkle);
+  const petals=new T.InstancedMesh(new T.CircleGeometry(1,6),a.petal,60);
+  petals.frustumCulled=false;root.add(petals);
   const pose=new T.Object3D();
   return {wind,blades,fortress,update(t:number,cam:T.Camera,dusk:number,ascent:number){
     clock.value=t;
+    a.shadows.alphaMap!.offset.x=.012*Math.sin(t*.31);
+    a.rays.opacity=.135+.031*Math.sin(t*.64);
     sky.mesh.position.copy(cam.position);
     sky.select(0,4,.12+.84*dusk);
     near.visible=cam.position.z>-38;
@@ -159,5 +225,15 @@ export function valley(root:T.Group,a:GateArt){
       pose.updateMatrix(); sparkle.setMatrixAt(i,pose.matrix);
     }
     sparkle.instanceMatrix.needsUpdate=true;
+    // Wind carries petals in from the gardens, away from the guidance trail.
+    for(let j=0;j<petals.count;j++){
+      const side=j%2?1:-1,phase=j*1.33+t*1.7;
+      const fall=(j*.618+t*(.104+.021*Math.cos(j)))%1;
+      pose.position.set(side*(7.9-4.67*fall+Math.sin(phase)*.52),6*(1-fall),16-j*1.47+Math.cos(phase));
+      pose.rotation.set(phase,phase*.53,j+phase*.31);
+      const size=.085*Math.sin(pi*fall);
+      pose.scale.set(size,size*.55,1);pose.updateMatrix();petals.setMatrixAt(j,pose.matrix);
+    }
+    petals.instanceMatrix.needsUpdate=true;
   }};
 }

@@ -8,7 +8,8 @@ import { GateArt, ease, pi, V } from "./art";
 import { valley } from "./valley";
 import { archway } from "./bridge";
 import { skyGate } from "./skyGate";
-import { actions, goalFor, HEIGHT as H, lengths, objective, targets } from "./gateLogic";
+import { actions, HEIGHT as H, lengths } from "./gateLogic";
+import { Wayfinder } from "./wayfinder";
 import { GateRun, type Cue } from "./gateRun";
 import { direct } from "./cinema";
 
@@ -27,8 +28,11 @@ function cue(name:Cue){
     case "finish":sound.playVictory();break;
   }
 }
-const day=blendStylePresets(STYLE_PRESETS.day,STYLE_PRESETS.golden,.3);
-const sunset=blendStylePresets(STYLE_PRESETS.day,STYLE_PRESETS.golden,.82);
+const day={...blendStylePresets(STYLE_PRESETS.day,STYLE_PRESETS.golden,.32),
+  fogNear:10,fogFar:102,fogCol:"#bcd8ec",hemiGround:"#e2b5a5",hemiIntensity:1.43,
+  sunIntensity:2.21,gradeVignette:.18};
+const sunset={...blendStylePresets(STYLE_PRESETS.day,STYLE_PRESETS.golden,.85),
+  fogNear:12,fogFar:116,fogCol:"#f9caa8",gradeVignette:.18};
 export class Level05Controller {
   readonly root=new T.Group();
   readonly run: GateRun;
@@ -39,8 +43,7 @@ export class Level05Controller {
   private readonly hero=new GameDoodleActor(HERO_OUTFIT);
   private readonly child=new GameDoodleActor(SIDE_OUTFITS.youngBoy,{scale:.85,seed:23});
   private readonly watcher=new GameDoodleActor(SHADOW_OUTFIT,{scale:1.05,seed:19,isNpc:true});
-  private readonly marker=this.art.mesh(this.root,this.art.gem,this.art.skyGold,0,0,0,.17,.32,.17);
-  private readonly glint=this.art.mesh(this.root,this.art.sheet,this.art.glint,0,0,0,1.31,1.31,1);
+  private readonly guide:Wayfinder;
   private readonly rescueGlow=this.art.mesh(this.root,this.art.sheet,this.art.ice,0,0,0,1);
   private readonly tether=this.art.mesh(this.root,this.art.drum,this.art.cyan,0,0,0,.034,1,.034);
   private readonly eye=new V();
@@ -50,7 +53,8 @@ export class Level05Controller {
   private pin=true;
   private windAngle=0;
 
-  constructor(restart=false){
+  constructor(restart:boolean,container:HTMLElement){
+    this.guide=new Wayfinder(this.root,container);
     this.run=new GateRun(restart,cue);
     this.root.add(this.hero.group,this.child.group,this.watcher.group);
   }
@@ -158,38 +162,27 @@ export class Level05Controller {
     }
     watcher.group.visible=shot.showShadow;
     if(shot.showShadow)watcher.update({...shared,pos:shot.shadow,yaw:shot.shadowYaw,mode:shot.shadowMode,expr:"focus"});
-    const goal=goalFor(state),[gx,gz]=targets[goal];
     const action=r.action;
-    this.marker.visible=this.glint.visible=!film && !action && !r.flip;
-    const y=goal==="prism"||goal==="gold"?H-2.98:goal==="ride"?4.67:goal==="blue"?2.29:3.19;
-    this.marker.position.set(gx,y+.17*Math.sin(t*3),gz);
-    this.marker.rotation.y=t*2;
-    this.glint.position.copy(this.marker.position);this.glint.quaternion.copy(cam.quaternion);
-    cam.updateMatrixWorld();
-    this.point.copy(this.marker.position).project(cam);
-    const outOfSight=Math.abs(this.point.x)>.91 || this.point.z>1;
-    const side=(gx-p.pos.x)*Math.cos(r.yaw)-(gz-p.pos.z)*Math.sin(r.yaw);
-    let hint=outOfSight?(side<0?"‹  Look left":"Look right  ›"):null;
-    if(!hint&&stage==="lookout")hint="Follow the gold diamond";
-    if(!hint&&stage==="cross")hint="Follow the stitched edges";
-    if(!hint&&stage==="bend")hint=p.pos.z> -19?"Keep right on the bend":p.pos.z> -21?"Jump at the gold line":null;
-    if(!hint&&stage==="winch")hint="Turn both brass wheels";
-    if(r.flip || r.turnTime || film || action)hint=null;
+    const nav=this.guide.update(r,cam);
+    const hint=r.flip || r.turnTime || action || !p.grounded ? null:nav?.hint??null;
     STYLE_UNIFORMS.uSunDir.value.set(.58,.8,.33).normalize();
     const hud:HudSnapshot={
       openingTitleAlpha:movie==="opening"?ease(f,.04,.61)*(1-ease(f,3.16,3.8)):0,
       activeLevel:5,phase:done?"complete":movie?"cutscene":"playing",
-      objective:objective(state),hint,nearbyInteractable:!film && action?{id:action,label:actions[action],kind:"level5_action"}:null,
+      objective:nav?.title??"The Forbidden Gate",hint,nearbyInteractable:!film && action?{id:action,label:actions[action],kind:"level5_action"}:null,
       gravDir:p.gravDir,orbsCollected:state.clue?1:0,orbsTotal:1,
       checkpointToast:r.toastLife?r.toast:null,cutsceneSubtitle:shot.subtitle||null,
       cutsceneProgress:movie?f/lengths[movie]:0,gravityFlips:index>=6?2:index>=2?1:0,
       elapsedSec:state.seconds,fps:Math.round(fps),level2:null,level3:null,level4:null,
-      level5:{movie,speaker:shot.speaker,falls:state.falls,fade:r.fade,stage},
+      level5:{movie,speaker:shot.speaker,falls:state.falls,fade:r.fade,stage,
+        step:nav?.step??0, distance:nav?.distance??0, ready:nav?.ready??false,
+        jump:!!nav?.jump && p.grounded},
     };
     const preset=dusk===0?day:dusk===1?sunset:blendStylePresets(day,sunset,dusk);
     return {hud,preset,focusDist:film?12:cam.position.distanceTo(p.pos),dofScale:film?.046:.012};
   }
   dispose(){
+    this.guide.dispose();
     for(const actor of [this.hero,this.child,this.watcher]){
       this.root.remove(actor.group);actor.dispose();
     }

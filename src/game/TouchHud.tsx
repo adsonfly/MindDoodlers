@@ -9,6 +9,7 @@ import { formatChaseClock } from "./level4/level4Logic";
 import type { Level4State } from "./level4/types";
 import type { ActiveLevel, HudSnapshot, InputState } from "./types";
 import { WorldMap } from "./WorldMap";
+import { steps } from "./level5/guide";
 import "./adventure.css";
 import { RunnerHud } from "./level4/RunnerHud";
 
@@ -28,6 +29,7 @@ interface TouchHudProps {
   onStartLevel3: () => void;
   onJumpLevel3: (st: Level3State) => void;
   onStartLevel4: () => void;
+  onStartLevel6: (restart?:boolean) => void;
   onStartLevel5: (restart?:boolean) => void;
   onJumpLevel4: (st: Level4State, biome?: number) => void;
   onReplay: () => void;
@@ -76,7 +78,7 @@ function missionText(hud: HudSnapshot): string {
 
 function missionHint(hud: HudSnapshot) {
   if (hud.nearbyInteractable || !hud.hint) return null;
-  if (hud.activeLevel===5) return hud.hint;
+  if (hud.activeLevel>=5) return hud.hint;
   if (hud.activeLevel === 1) return hud.gravDir > 0 ? "Jump toward the gold flower" :
     hud.objective.includes("Tower") ? "Stand on the glowing rune" : "Find the blue flower";
   if (hud.level4?.state === "OZ_CHASE") {
@@ -92,6 +94,30 @@ function missionHint(hud: HudSnapshot) {
 }
 
 function Mission({ hud }: {hud: HudSnapshot}) {
+  if (hud.activeLevel===6 && hud.level6) {
+    const {stage,ready,hearts,danger,flying,secret}=hud.level6;
+    const area=stage==="soar"?"Sky passage":stage==="hunted"?"Thunderhead":stage==="wire"?"Silent mill":"Hanging garden";
+    return <div className="gate-mission sky-mission" data-testid="sky-objective" data-storm={danger}>
+      <div>
+        <small>{danger?"Lightning":ready?"In reach":area}</small>
+        <strong>{hud.objective}</strong>
+      </div>
+      <div className="sky-score">
+        {flying && <span aria-label={hearts+" kite hearts"}>{"♥".repeat(hearts)}{"♡".repeat(3-hearts)}</span>}
+        <b>♦ {hud.orbsCollected}{secret?" ★":""}</b>
+      </div>
+    </div>;
+  }
+  if (hud.activeLevel===5 && hud.level5) {
+    const {step,distance,ready,jump}=hud.level5;
+    return <div className="gate-mission" data-testid="gate-objective">
+      <span className="gate-number" key={step}>{step}</span>
+      <div>
+        <small>STEP {step} / {steps}<b>{ready?"In reach":jump?"Jump now":distance+" m"}</b></small>
+        <strong>{hud.objective}</strong>
+      </div>
+    </div>;
+  }
   const {level2: l2, level3: l3, level4: l4} = hud;
   const stats = l2 ?? l3 ?? l4;
   const progress = l2?.hudMode === "chase" ?
@@ -141,6 +167,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   onJumpLevel3,
   onStartLevel4,
   onStartLevel5,
+  onStartLevel6,
   onJumpLevel4,
   onReplay,
   onSkipCutscene,
@@ -349,7 +376,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   return (
     <div className="adventure" style={{position:"absolute",inset:0,pointerEvents:"none",overflow:"hidden"}}>
       {hud.phase === "title" && (
-        <WorldMap savedLevel={savedLevel} play={[onStartDirect, onStartLevel2, onStartLevel3, onStartLevel4, () => onStartLevel5()]}
+        <WorldMap savedLevel={savedLevel} play={[onStartDirect, onStartLevel2, onStartLevel3, onStartLevel4, () => onStartLevel5(), () => onStartLevel6()]}
           story={onStartStory} muted={muted} toggleMute={toggleMute} />
       )}
       {/* ================= CINEMATIC OVERLAY (LEVEL 1 & LEVEL 2) ================= */}
@@ -359,6 +386,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
         aria-hidden="true" style={{position: "absolute", inset: 0, pointerEvents: "none", zIndex: 8,
           background: "#fff1ce", opacity: l4.state === "TRAP_ESCAPE" ? hud.cutsceneProgress : 1 - hud.cutsceneProgress,
           transition: "opacity 80ms linear"}} />}
+      {hud.level6 && !!(hud.level6.fade || hud.level6.flash) && <div className="sky-flash"
+        style={{opacity:hud.level6.fade||hud.level6.flash,background:hud.level6.fade?"#ecfaff":undefined}}/>}
       {!!hud.level5?.fade && <div style={{position:"absolute",inset:0,zIndex:8,background:"#e6f6ff",opacity:hud.level5.fade}}/>}
       {isCinematic && !runner && (
         <>
@@ -375,6 +404,10 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             <div onPointerDown={onCamDown} onPointerMove={onCamMove} onPointerUp={onCamUp}
               onPointerCancel={onCamUp} onLostPointerCapture={()=>{camPointerId.current=null;}}
               style={{position:"absolute",inset:"10% 0 14% 44%",pointerEvents:"auto",touchAction:"none"}} />}
+          {hud.level6?.movie==="departure" && !!hud.openingTitleAlpha && <div className="gate-title"
+            style={{opacity:hud.openingTitleAlpha,transform:"translateY("+((1-hud.openingTitleAlpha)*9)+"px)"}}>
+            <small>CHAPTER SIX · THE SHATTERED SKY</small>Above the Clouds
+          </div>}
           {hud.level5?.movie==="opening" && !!hud.openingTitleAlpha && <div className="gate-title"
             style={{opacity:hud.openingTitleAlpha,transform:"translateY("+((1-hud.openingTitleAlpha)*9)+"px)"}}>
             <small>CHAPTER FIVE</small>The Forbidden Gate
@@ -430,9 +463,9 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 maxWidth: "84%",
               }}
             >
-              {(l2?.dialogueSpeaker || l3?.dialogueSpeaker || l4?.dialogueSpeaker || hud.level5?.speaker) && (
+              {(l2?.dialogueSpeaker || l3?.dialogueSpeaker || l4?.dialogueSpeaker || hud.level5?.speaker || hud.level6?.speaker) && (
                 <div style={{ fontSize: 12, fontWeight: 800, color: "#38bdf8", letterSpacing: 1.4, marginBottom: 2 }}>
-                  {(l2?.dialogueSpeaker ?? l3?.dialogueSpeaker ?? l4?.dialogueSpeaker ?? hud.level5?.speaker ?? "").toUpperCase()}
+                  {(l2?.dialogueSpeaker ?? l3?.dialogueSpeaker ?? l4?.dialogueSpeaker ?? hud.level5?.speaker ?? hud.level6?.speaker ?? "").toUpperCase()}
                 </div>
               )}
               <div>{l2?.dialogueText ?? l3?.dialogueText ?? l4?.dialogueText ?? hud.cutsceneSubtitle}</div>
@@ -722,7 +755,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               <button
                 type="button"
                 aria-label={hud.nearbyInteractable.label}
-                className={isFlip ? "interact" : "interact long"}
+                className={isFlip ? "interact" : "interact long"} data-guide={hud.level5?.ready || hud.level6?.ready}
                 onPointerDown={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -948,7 +981,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
 
             {/* Primary Jump Button */}
             <button
-              type="button" className="jump"
+              type="button" className="jump" data-guide={hud.level5?.jump || (hud.level6?.danger && !hud.level6.gust)} data-gust={hud.level6?.flying}
               onPointerDown={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -963,7 +996,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 userSelect: "none",
               }}
             >
-              JUMP
+              {hud.level6?.flying ? (hud.level6.gust ? hud.level6.gust.toFixed(1)+"s" : "GUST") : "JUMP"}
             </button>
           </div>
         </>
@@ -1001,7 +1034,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             }}
           >
             <div style={{ fontSize: 17, fontWeight: 900, textAlign: "center", marginBottom: 4 }}>
-              {hud.activeLevel === 5 ? "The Forbidden Gate · Paused" : hud.activeLevel === 4
+              {hud.activeLevel === 6 ? "Above the Clouds · Paused" : hud.activeLevel === 5 ? "The Forbidden Gate · Paused" : hud.activeLevel === 4
                 ? "Level 4 · Paused"
                 : hud.activeLevel === 3
                   ? "Level 3 · Paused"
@@ -1010,8 +1043,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                     : "Level 1 · Paused"}
             </div>
             <div className="key-guide">
-              WASD to move · Space to jump · E to interact
-              {hud.activeLevel > 1 && <><br/>Q for Pulse · J to attack · K to dodge · C to duck</>}
+              {hud.level6?.flying ? "A / D to steer · W / S to climb or dive · Space for Gust" : "WASD to move · Space to jump · E to interact"}
+              {hud.activeLevel > 1 && hud.activeLevel < 5 && <><br/>Q for Pulse · J to attack · K to dodge · C to duck</>}
             </div>
             <button onClick={onTogglePause} style={{ ...menuBtnStyle, background: "#0284c7", borderColor: "#38bdf8" }}>
               Resume
@@ -1035,7 +1068,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             >
               Respawn at Checkpoint
             </button>
-            {hud.activeLevel === 5 ? null : hud.activeLevel === 4 ? (
+            {hud.activeLevel >= 5 ? null : hud.activeLevel === 4 ? (
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
                 {runner && <label style={{color: "white", display:"flex", gap:12, alignItems:"center",gridColumn:"1 / -1",padding:8}}>Tilt sensitivity
                   <input aria-label="Tilt sensitivity" type="range" min={0.55} max={1.8} step={0.05}
@@ -1235,7 +1268,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             <button
               onClick={() => {
                 onTogglePause();
-                if (hud.activeLevel === 5) onStartLevel5(true);
+                if (hud.activeLevel === 6) onStartLevel6(true);
+                else if (hud.activeLevel === 5) onStartLevel5(true);
                 else if (hud.activeLevel === 4) onStartLevel4();
                 else if (hud.activeLevel === 3) onStartLevel3();
                 else if (hud.activeLevel === 2) onStartLevel2();
@@ -1276,7 +1310,21 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             padding: 24,
           }}
         >
-          {hud.activeLevel === 5 && hud.level5 ? (
+          {hud.activeLevel === 6 && hud.level6 ? (
+            <section className="gate-results">
+              <small>CHAPTER SIX COMPLETE</small>
+              <h2>Above the Clouds</h2>
+              <p>The cable leads to the fortress. Who sent the Storm Raven?</p>
+              <div className="gate-stats">
+                <b>{formatTime(hud.elapsedSec)}<small>TIME</small></b>
+                <b>{hud.orbsCollected} / {hud.orbsTotal}<small>WIND RINGS</small></b>
+                <b>{hud.level6.secret?1:0} / 1<small>SECRET</small></b>
+              </div>
+              <p>Next in the story · The Broken Windmill</p>
+              <div><button data-testid="replay-level6" onClick={()=>onStartLevel6(true)}>Replay Level 6</button>
+                <button onClick={onReturnTitle}>World map</button></div>
+            </section>
+          ) : hud.activeLevel === 5 && hud.level5 ? (
             <section className="gate-results">
               <small>CHAPTER FIVE COMPLETE</small>
               <h2>The child is safe.</h2>
@@ -1286,7 +1334,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 <b>{hud.level5.falls}<small>FALLS</small></b>
                 <b>{hud.orbsCollected} / 1<small>SECRET</small></b>
               </div>
-              <div><button data-testid="replay-level5" onClick={()=>onStartLevel5(true)}>Replay Level 5</button>
+              <div><button data-testid="continue-level6-btn" onClick={()=>onStartLevel6()}>Above the Clouds →</button>
+                <button data-testid="replay-level5" onClick={()=>onStartLevel5(true)}>Replay Level 5</button>
                 <button onClick={onReturnTitle}>World map</button></div>
             </section>
           ) : hud.activeLevel === 4 && l4 ? (

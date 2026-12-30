@@ -69,7 +69,7 @@ export const targets = {
   ladder:[-5.8,-38.8], clue:[7.4,-35.7], west:[-6.6,-45.7], east:[6.6,-45.7], ride:[0,-50],
 } as const;
 export type Goal = keyof typeof targets;
-export function goalFor(s:Progress):Goal {
+export function goalFor(s:Progress):Exclude<Goal,"clue"> {
   switch (s.stage) {
     case "lookout":return "mirror";
     case "flower":return "blue";
@@ -98,17 +98,3 @@ export const actions: Record<Goal,string> = {
   mirror:"Turn", blue:"Flip", prism:"Turn", gold:"Flip", ladder:"Lower",
   west:"Turn",east:"Turn",clue:"Inspect",ride:"Ride",
 };
-export function objective(s: Progress):string {
-  switch(s.stage){
-    case "lookout":return "Turn the sun mirror";
-    case "flower":return "Reach the blue flower";
-    case "cross":return "Cross the shadow bridge";
-    case "refuge":return "Align the mirror  ·  "+s.turns+"/2";
-    case "bend":return "Jump the break in the path";
-    case "gold":return "Use the gold flower";
-    case "ladder":return "Lower the rescue ladder";
-    case "winch":return "Align the lift rails  ·  "+(s.rails?1:0)+"/2";
-    case "lift":return "Board the cable lift";
-    case "complete":return "The Forbidden Gate";
-  }
-}

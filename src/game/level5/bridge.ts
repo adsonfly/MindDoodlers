@@ -20,6 +20,7 @@ export function archway(root:T.Group,a:GateArt) {
     const z=(s.back+s.front)/2,depth=s.front-s.back;
     a.block(scenery,a.jade,0,H+.43,z,s.width,.8,depth,true);
     a.block(scenery,a.ceiling,0,H-.007,z,s.width-.53,.03,depth-.14);
+    a.mesh(scenery,a.sheet,a.chart,0,H-.025,z,s.width-.55,depth-.17,1).rotation.x=pi/2;
     for(const sx of [-1,1])for(const sz of [-1,1]){
       const q=group(scenery,sx*(s.width*.5-.75),H-.038,z+sz*(depth*.5-.67));
       a.block(q,a.gold,0,0,0,1.16,.027,.073).rotation.y=-sx*sz*.79;
@@ -30,7 +31,9 @@ export function archway(root:T.Group,a:GateArt) {
       const x=side*(s.width/2-.19);
       a.block(scenery,a.gold,x,H+.1,z,.25,.42,depth);
       a.block(scenery,a.dark,x,H-1.1,z,.5,2.55,.63,true);
-      a.mesh(scenery,a.gem,a.skyGold,x,H-2.55,z,.35,.63,.35);
+      for(const lift of [.36,1.79,2.24])a.block(scenery,a.gold,x,H-lift,z,.61,.1,.7,true);
+      a.block(scenery,a.jade,x,H-1.1,z,.31,1.23,.69);
+      a.mesh(scenery,a.gem,a.skyGold,x,H-2.55,z,.29,.59,.29);
       a.mesh(scenery,a.sheet,a.glow,x,H-2.55,z,1.65,1.65,1);
       a.stem(scenery,a.gold,new V(x,H+.5,z),new V(side*11,H+4,z),.075);
     }
@@ -48,13 +51,21 @@ export function archway(root:T.Group,a:GateArt) {
     a.mesh(g,a.drum,a.gold,0,.57,0,.68,.12,.68);
     const disc=group(g,0,1.55,0);
     a.mesh(disc,a.drum,a.jade,0,0,0,.83,.21,.83).rotation.x=pi/2;
-    a.mesh(disc,a.drum,a.cyan,0,0,.11,.69,.05,.69).rotation.x=pi/2;
+    a.mesh(disc,a.drum,a.lookingGlass,0,0,.11,.73,.05,.73).rotation.x=pi/2;
+    a.ring(disc,a.gold,0,0,.145,.735);
+    a.mesh(disc,a.sheet,a.glint,-.34,.37,.19,.51,.51,1);
+    a.mesh(g,a.drum,a.gold,0,.14,0,.77,.098,.77);
+    for(let n=0;n<12;n++){
+      const a0=n*pi/6;
+      a.mesh(g,a.gem,a.gold,.607*Math.sin(a0),.348,.607*Math.cos(a0),.055,.147,.055);
+    }
     a.ring(disc,a.gold,0,0,.1,.87);
     for(let k=0;k<12;k++){
       const q=k*pi/6;
       a.mesh(disc,a.gem,a.gold,Math.cos(q)*.98,Math.sin(q)*.98,.05,.12,.23,.09).rotation.z=q-pi/2;
     }
-    a.mesh(disc,a.gem,a.gold,0,0,.18,.26,.52,.08);
+    a.mesh(disc,a.gem,a.gold,0,0,.18,.215,.45,.108);
+    a.mesh(disc,a.gem,a.skyGold,0,0,.25,.102,.224,.051);
     a.ring(g,a.gold,0,.055,0,1.14,true);
     if(!i)a.pool(g,0,0,0,1.26);
     return batch(disc);
@@ -88,7 +99,7 @@ export function archway(root:T.Group,a:GateArt) {
           a.block(g,a.skyGold,x-side*.16,H-.036,s.front-j-.12,.088,.04,.21);
       }
       for(let j=.9;j<d;j+=1.72)for(const side of [-1,1]){
-        a.block(g,a.cyan,s.x+side*.18,H-.035,s.front-j,.46,.025,.075).rotation.y=-side*.53;
+        a.mesh(g,a.gem,a.cyan,s.x+side*(s.width/2-.44),H-.035,s.front-j,.066,.025,.17);
       }
       if(s.id==="east"||s.id==="jump") {
         a.block(g,a.skyGold,s.x,H-.035,s.id==="east"?s.back+.11:s.front-.11,s.width,.055,.2);
@@ -119,7 +130,7 @@ export function archway(root:T.Group,a:GateArt) {
   const sundial=group(root,0,.049,19);
   a.mesh(sundial,a.sheet,a.shade,0,0,-4.48,2.6,10,1).rotation.x=-pi/2;
   a.mesh(sundial,a.sheet,a.glow,0,2.91,-.41,6.9,6.9,1);
-  const beam=a.mesh(root,a.drum,a.skyGold,0,3,19,.051,1,.051);
+  const beam=a.mesh(root,a.drum,a.skyGold,0,3,19,.023,1,.023);
   const reflected=beam.clone();root.add(reflected);
   const ray=(obj:T.Mesh,start:T.Vector3,finish:T.Vector3,k:number)=>{
     const v=finish.clone().sub(start);
@@ -128,7 +139,6 @@ export function archway(root:T.Group,a:GateArt) {
     obj.scale.y=v.length()*k;
     obj.quaternion.setFromUnitVectors(new V(0,1,0),v.normalize());
   };
-  const trail=Array.from({length:9},(_,i)=>a.mesh(root,a.leaf,a.skyGold,i%2?.13:-.13,H-.06,2-i*1.32,.095,.034,.17));
   const leaf=a.mesh(root,a.leaf,a.gold,0,0,0,.18,.036,.08);
   batch(scenery);
   return {update(t:number,intro:number,first:number,second:number,turns:number,hideAltar:boolean){
@@ -155,7 +165,6 @@ export function archway(root:T.Group,a:GateArt) {
       g.position.y=H*(1-value);g.scale.y=value;
       g.scale.x=.025+value*.975;
     });
-    trail.forEach((m,i)=>{m.visible=first===1;m.scale.setScalar(.14*(.6+.4*Math.cos(4*t-i*.7)));m.scale.z*=1.74;m.scale.y*=.2;});
     leaf.visible=first===1;
     leaf.position.set(.3*Math.sin(t*2),H-.11-1.2*(1-t%2/2)**2,1.5-t%2);
     leaf.rotation.y=t*3;

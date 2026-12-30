@@ -55,6 +55,43 @@ class SoundEngine {
     if (!sky && danger > .38) note(167, 58, danger * .076, .16, "triangle");
   }
 
+  // Wind, feather downbeats and electrical cracks share one short noise
+  // buffer. Each gust expires on its own when the simulation is paused.
+  private skyNoise?: AudioBuffer;
+  playSkyEffect(effect:"air"|"storm"|"wing"|"thunder"|"charge"|"gust"): void {
+    const ctx=this.ensureCtx();
+    if(!ctx)return;
+    if(!this.skyNoise){
+      const b=ctx.createBuffer(1,Math.floor(ctx.sampleRate*1.4),ctx.sampleRate);
+      const data=b.getChannelData(0);
+      for(let i=0;i<data.length;i++)data[i]=2*Math.random()-1;
+      this.skyNoise=b;
+    }
+    const now=ctx.currentTime;
+    const burst=(start:number,finish:number,volume:number,duration:number,attack:number,delay=0)=>{
+      const source=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),gain=ctx.createGain();
+      const t=now+delay;
+      source.buffer=this.skyNoise!;
+      filter.type="bandpass";
+      filter.Q.value=.86;
+      filter.frequency.setValueAtTime(start,t);
+      filter.frequency.exponentialRampToValueAtTime(finish,t+duration);
+      gain.gain.setValueAtTime(.0001,t);
+      gain.gain.linearRampToValueAtTime(volume,t+attack);
+      gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
+      source.connect(filter).connect(gain).connect(ctx.destination);
+      source.start(t,Math.random()*.19,duration);
+    };
+    switch(effect){
+      case "air":burst(410,890,.059,.72,.19);break;
+      case "storm":burst(320,1260,.114,.72,.2);burst(4400,2900,.024,.64,.24);break;
+      case "wing":burst(540,77,.65,.63,.12);burst(2100,760,.113,.32,.04,.07);break;
+      case "thunder":burst(4700,670,.28,.19,.008);burst(640,94,.74,1.17,.04);burst(283,51,.58,.94,.14,.22);break;
+      case "charge":burst(720,4700,.116,.83,.56);break;
+      case "gust":burst(224,2100,.29,.75,.13);burst(940,140,.45,.88,.07,.17);break;
+    }
+  }
+
   playJump(): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;

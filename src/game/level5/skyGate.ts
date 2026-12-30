@@ -9,6 +9,19 @@ export function skyGate(parent:T.Group,a:GateArt) {
     const tower=group(court,side*5.5,0,-54);
     a.block(tower,a.stone,0,6.5,0,3.4,13,4,true);
     a.block(tower,a.jade,0,6,2.06,2.1,12,.26);
+    for(const edge of [-1,1]){
+      a.block(tower,a.gold,edge*.98,6,2.21,.068,11,.072);
+      a.block(tower,a.dark,edge*1.23,6,2.01,.14,10,.34);
+      for(const level of [2.36,9.92]){
+        a.block(tower,a.gold,edge*.51,level,2.27,1.44,.12,.16).rotation.z=level<5?edge*.75:-edge*.75;
+      }
+    }
+    for(const h of [4.4,6.5,8.6]){
+      a.ring(tower,a.gold,0,h,2.29,.63);
+      a.mesh(tower,a.sheet,a.glow,0,h,2.46,2.86,2.86,1);
+    }
+    a.mesh(tower,a.sheet,a.ivy,side*1.42,10,2.35,1.9,4.9,1);
+    a.mesh(tower,a.sheet,a.ivy,side*2.19,9.5,0,4.5,5.6,1).rotation.y=pi/2;
     for (const [y,r,h,m] of [[.86,4,1.7,a.dark],[1.74,4.2,.26,a.gold],[10.7,3.84,.41,a.gold],[12,4.34,1.9,a.dark],[13,4.52,.28,a.gold]] as const)
       a.block(tower,m,0,y,0,r,h,r,true);
     a.mesh(tower,a.spire,a.jade,0,15.1,0,2.57,4.3,2.57);
@@ -31,13 +44,28 @@ export function skyGate(parent:T.Group,a:GateArt) {
       a.mesh(door,a.gem,a.skyGold,side*(Math.sin(angle)*2.15-1.9),5+Math.cos(angle)*2.15,1.11,
          .14,.27,.135).rotation.z=-angle*side;
     }
+    for(const s of [-1,1]){
+      a.block(door,a.gold,s*1.39,5.3,.88,.066,9,.09);
+      for(const h of [2.05,8.04]){
+        const g=group(door,s*1.18,h,.97);g.rotation.z=pi/4;
+        a.block(g,a.gold,0,0,0,.47,.47,.096);
+        a.block(g,a.dark,0,0,.06,.31,.31,.07);
+        a.mesh(g,a.gem,a.skyGold,0,0,.13,.11);
+      }
+    }
     doors.push(batch(door));
     const [x,z]=side<0?targets.west:targets.east;
     a.block(court,a.jade,x,.72,z,1.4,1.44,1.26,true);
+    for(const h of [.17,1.28])a.block(court,a.gold,x,h,z,1.48,.12,1.35,true);
+    a.block(court,a.dark,x,.093,z,1.75,.18,1.62,true);
+    for(const off of [-.53,.53])a.block(court,a.bronze,x+off,.72,z,.16,1.11,1.35);
     a.ring(court,a.gold,x,.05,z,1.42,true);
     a.pool(court,x,0,z,1.82);
     const wheel=group(parent,x,1.34,z+.68);
     a.ring(wheel,a.gold,0,0,0,.99);
+    a.ring(wheel,a.bronze,0,0,.06,.87);
+    a.ring(wheel,a.gold,0,0,.17,.36);
+    a.mesh(wheel,a.drum,a.dark,0,0,.045,.38,.14,.38).rotation.x=pi/2;
     for(let i=0;i<6;i++){
       const g=group(wheel); g.rotation.z=i*pi/3;
       a.block(g,a.wood,0,.62,0,.13,1.22,.15);
@@ -89,13 +117,19 @@ export function skyGate(parent:T.Group,a:GateArt) {
       a.block(car,a.bronze,s*2.19,2.1,z,.16,3.5,.16);
       a.mesh(car,a.gem,a.gold,s*2.19,1.42,z,.24);
     }
-    a.block(car,a.gold,s*2.19,1.34,0,.16,.12,3);
+    a.block(car,a.gold,s*2.19,1.12,0,.16,.12,3);
+    for(const z of [-.9,0,.9])a.block(car,a.bronze,s*2.19,.74,z,.065,.7,.065);
     a.mesh(car,a.drum,a.dark,s*1.7,4.05,0,.38,.27,.38).rotation.z=pi/2;
   }
   a.block(car,a.jade,0,3.78,0,5.12,.33,3.55,true);
+  for(const s of [-1,1]){
+    a.ring(car,a.gold,s*2.565,3.78,0,.268).rotation.y=pi/2;
+    a.mesh(car,a.gem,a.skyGold,s*2.585,3.78,0,.06,.164,.164);
+    a.block(car,a.gold,s*2.57,3.76,0,.053,.048,3);
+  }
   a.pool(court,0,0,-50,3.53);
   for(const s of [-1,1]){
-    a.block(car,a.bronze,s*2.25,2.65,0,.16,.09,2.83);
+    a.block(car,a.bronze,s*2.25,3.42,0,.16,.09,2.83);
     for(const z of [-1.36,1.36]){
       a.mesh(car,a.gem,a.skyGold,s*2.19,3.04,z,.13,.26,.13);
       a.mesh(car,a.sheet,a.glow,s*2.19,3.04,z,1.4,1.4,1);
@@ -107,7 +141,19 @@ export function skyGate(parent:T.Group,a:GateArt) {
   // Winch, suspended ladder and low shelf where the Shadow leaves the child.
   const [x,z]=targets.ladder;
   a.block(court,a.wood,x,.42,z,1.6,.82,.9,true);
-  a.mesh(court,a.drum,a.gold,x,1.06,z,.32,1.18,.32).rotation.x=pi/2;
+  a.pool(court,x,0,z,1.83);
+  a.block(court,a.jade,x,.13,z,1.76,.24,1.07,true);
+  a.mesh(court,a.drum,a.bronze,x,1.06,z,.31,1.15,.31).rotation.x=pi/2;
+  for(const d of [-.56,.56]){
+    a.mesh(court,a.drum,a.gold,x,1.06,z+d,.43,.11,.43).rotation.x=pi/2;
+    a.mesh(court,a.gem,a.cyan,x,1.06,z+d*1.2,.176);
+    a.block(court,a.bronze,x+d,.51,z,.128,.66,1.01,true);
+  }
+  for(let j=0;j<9;j++)a.ring(court,a.gold,x,1.06,z-.42+j*.105,.327);
+  a.block(court,a.dark,x,.49,z+.46,.72,.46,.05,true);
+  for(let j=0;j<2;j++)
+    a.block(court,a.skyGold,x,.51+j*.14,z+.49,.4,.044,.044);
+  for(const s of [-1,1])a.block(court,a.skyGold,x+s*.126,.55,z+.49,.037,.35,.044);
   a.stem(court,a.bronze,new V(x,1.26,z),new V(-10.72,.62,z),.053);
   a.block(court,a.stone,-12.1,-3.65,z,3.69,.83,4.7,true);
   a.block(court,a.grass,-12.1,-3.22,z,3.71,.12,4.7);

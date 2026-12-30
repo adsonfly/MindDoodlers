@@ -48,6 +48,7 @@ function resolveStorage(storage?: StorageLike): StorageLike | undefined {
 }
 
 function normalizeActiveLevel(val: unknown): ActiveLevel {
+  if (val === 6) return 6;
   if (val === 5) return 5;
   if (val === 4) return 4;
   if (val === 3) return 3;

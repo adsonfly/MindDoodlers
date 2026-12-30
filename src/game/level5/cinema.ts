@@ -112,7 +112,7 @@ export function direct(r:GateRun,cam:T.PerspectiveCamera){
       const pan=6*r.yaw*(1-ease(t,3,4.32)),tilt=4*(r.pitch-.31)*(1-ease(t,3,4.32));
       shot(ease(t,0,4.5),[4.32+pan,2.16+tilt,-44.77],[-2.44+pan,4.72+tilt,-47.32],car.clone().add(v(0,1.55,0)),48);
     }else if(t<7.83){
-      shot(ease(t,4.3,8.34),[7.3,8.22,-61.18],[7.93,13.84,-63.43],car.clone().add(v(-1.44,1.44,-.72)),54);
+      shot(ease(t,4.3,8.34),[7.3,7.26,-61.18],[7.93,13.01,-61.46],car.clone().add(v(-1.44,1.44,-.72)),54);
     }else if(t<9.68){
       heroYaw=1.18;kidYaw=-1.03;kidMode="reach";
       const from=car.clone().add(v(1.26,1.57,5.14)).toArray() as Point;
