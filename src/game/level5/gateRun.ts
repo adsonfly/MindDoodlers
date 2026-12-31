@@ -1,7 +1,7 @@
 import { Vector3, MathUtils } from "three";
 import { PHYS, reverseGravity, stepPlayerPhysics } from "../physics";
 import type { BoxCollider, InputState, PlayerState } from "../types";
-import type { StorageLike } from "../progressStorage";
+import { claimRewardedAdHearts, consumeChanceHeart, heartsFor, loadPlayerProgress, type StorageLike } from "../progressStorage";
 import {
   box, canUse, fresh, HEIGHT, landings, lengths, onTop, overhead, pads, readGate, roads, STAGES, writeGate,
   type Goal, type Movie, type Progress, type Stage,
@@ -21,6 +21,7 @@ const platforms = () => [
 
 // Simulation and persistence are independent of WebGL and the quality setting.
 export class GateRun {
+  hearts: number;
   readonly p: PlayerState = {
     pos:new Vector3(),vel:new Vector3(),yaw:Math.PI,gravDir:-1,visualRoll:0,grounded:true,
     coyoteTimer:0,jumpBufferTimer:0,walkPhase:0,speedRatio:0,expr:"neutral",exprTimer:0,squash:0,checkpointId:"lookout",
@@ -43,13 +44,20 @@ export class GateRun {
   private prevJump=false;
   private prevUse=false;
   constructor(restart=false,private readonly cue:(cue:Cue)=>void=()=>{},private readonly storage?:StorageLike){
+    this.hearts=heartsFor(5,loadPlayerProgress(storage));
     const saved=restart?null:readGate(storage);
     this.state=saved && saved.stage!=="complete"?saved:fresh();
+    if(restart)writeGate(this.state,this.storage);
     this.restore();
     if(!saved || saved.stage==="complete")this.startFilm("opening");
     // Keep a completed save until the player actually starts the new crossing.
   }
   get stage(){return this.state.stage;}
+  revive(){
+    if(this.hearts!==0)return;
+    this.hearts=heartsFor(5,claimRewardedAdHearts(this.storage,5));
+    this.cue("bell");
+  }
   get index(){return STAGES.indexOf(this.stage);}
   get action(){
     return this.movie || !this.p.grounded || this.turnTime>0 || this.flip || this.fade>.1
@@ -126,7 +134,7 @@ export class GateRun {
     this.sync();
   }
   advance(dt:number,input:InputState) {
-    if(dt<=0 || this.stage==="complete")return;
+    if(dt<=0 || !this.hearts || this.stage==="complete")return;
     const p=this.p;
     this.time+=dt;this.state.seconds+=dt;
     const use=input.interactPressed && !this.prevUse;
@@ -193,8 +201,9 @@ export class GateRun {
       p.pos.z=MathUtils.clamp(p.pos.z,near?4.35:-51.75,near?18: -27.38);
     }
     if(p.pos.y>HEIGHT+2.9 || p.pos.y< -3.2){
+      this.hearts=consumeChanceHeart(this.hearts,this.storage,5).heartsRemaining;
       this.state.falls++;this.cue("fall");this.restore();
-      this.fade=1;this.tell("Back on safe stone",1.4);
+      if(this.hearts){this.fade=1;this.tell("Back on safe stone",1.4);}
       writeGate(this.state,this.storage);
     }
   }

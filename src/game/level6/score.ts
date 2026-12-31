@@ -1,5 +1,5 @@
 import { sound } from "../audio";
-import type { Flight } from "./skyLogic";
+import { type Flight, ravenArrival } from "./skyLogic";
 
 // Mix trims preserve the dynamic range within each movement. The middle strings
 // and the closing cello are much quieter than the full brass entrance.
@@ -19,7 +19,7 @@ export function scoreCue(r: Flight): Cue | null {
   if (r.stage === "complete") return null;
   if (r.movie === "reckoning") return "ending";
   if (r.movie === "clash") return "clash";
-  if (r.movie === "ambush") return "hunt";
+  if (r.movie === "ambush") return r.filmTime<ravenArrival?"flight":"hunt";
   if (r.stage === "wire") return "landing";
   if (r.battling) return r.duel.phase === 0 ? "hunt" : r.duel.phase === 1 ? "storm" : "last";
   return "flight";

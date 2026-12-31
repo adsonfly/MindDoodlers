@@ -197,7 +197,7 @@ export function kingdom(root:T.Group,a:GateArt){
     const t=r.time,f=r.filmTime,z=cam.position.z;
     for(const b of ranges)b.g.visible=Math.abs(z-b.z)<107;
     water.map!.offset.y=t*.53;a.shadows.alphaMap!.offset.x=.012*Math.sin(t*.73);
-    dock.visible=z> -37;garden.visible=Math.abs(z+231)<100;last.visible=z< -398;
+    dock.visible=z> -37;garden.visible=Math.abs(z+231)<100;last.visible=z< -360;
     petals.forEach((m,k)=>{m.visible=k?r.index===2:r.index<=1;m.rotation.y=t;});
     secret.visible=garden.visible&&!r.state.secret;secret.rotation.y=t*1.86;secret.position.y=1.24+.16*Math.sin(3*t);
     planks.forEach((g,k)=>{

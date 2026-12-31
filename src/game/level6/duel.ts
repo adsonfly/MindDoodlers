@@ -1,7 +1,8 @@
 import {MathUtils as M, Vector3} from "three";
 import type {InputState, PlayerState} from "../types";
+import { MAX_CHANCE_HEARTS } from "../progressStorage";
 
-export const armour=900, segment=300, lives=5, rollTime=.62, shieldTime=1.65;
+export const armour=900, segment=300, lives=MAX_CHANCE_HEARTS, rollTime=.62, shieldTime=1.65;
 export const rollWait=2.8, shieldWait=5.1;
 export const phases=["The Hunt","Thunderstorm","Final Clash"] as const;
 export type Phase=0|1|2;
@@ -9,7 +10,7 @@ export type Threat="bolt"|"dive"|"cyclone"|"rocks"|"fork"|"nova";
 export type DuelCue="shot"|"block"|"roll"|"burst"|"shatter"|"ward"|"wing"|"lock"|"hurt"|"thunder"|"crack"|"prime";
 interface Shot {start:Vector3; age:number; duration:number; side:number; power:boolean}
 export interface DuelHud {
-  hp:number;phase:Phase;charge:number;roll:number;shield:number;rolling:boolean;guarded:boolean;
+  millDistance:number;hp:number;phase:Phase;charge:number;roll:number;shield:number;rolling:boolean;guarded:boolean;
   threat:Threat|null;urgent:boolean;warning:number;counter:boolean;firing:boolean;
 }
 const sequence:ReadonlyArray<ReadonlyArray<Threat>>=[
@@ -48,14 +49,13 @@ export class Duel {
   readonly bird=new Vector3();
   constructor(private readonly cue:(c:DuelCue)=>void=()=>{}){}
   reset(phase:Phase){
-    this.hp=armour-phase*segment;this.hearts=lives;this.phase=phase;
+    this.hp=armour-phase*segment;this.phase=phase;
     this.charge=phase===0?0:32;
     this.shots.length=0;this.shotSide=1;this.volley=0;
     this.wave=this.time=this.phaseTime=this.breakTime=this.shotWait=this.impact=this.burst=this.hit=this.block=0;
     this.guard=this.wardWait=this.roll=this.rollCooldown=this.strike=this.remaining=this.delay=0;
     this.threat=this.last=null;this.counter=false;this.rest=phase===0?3:1.75;
   }
-  get progress(){return 1-this.hp/armour;}
   get spin(){return this.roll?this.side*2*Math.PI*M.smoothstep(rollTime-this.roll,0,rollTime):0;}
   get urgent(){return this.remaining>0 && this.remaining<(canBlock(this.threat)?.98:.53);}
   get wind(){return this.threat?1-this.remaining/this.delay:0;}
@@ -63,8 +63,8 @@ export class Duel {
     if(this.threat==="dive")return M.smoothstep(this.wind,.38,1);
     return this.last==="dive"?M.smoothstep(this.strike,0,.65):0;
   }
-  get hud():DuelHud{
-    return {hp:this.hp,phase:this.phase,charge:this.charge,roll:Math.ceil(this.rollCooldown*10)/10,
+  hud(millDistance:number):DuelHud{
+    return {millDistance,hp:this.hp,phase:this.phase,charge:this.charge,roll:Math.ceil(this.rollCooldown*10)/10,
       shield:Math.ceil(this.wardWait*10)/10,rolling:this.roll>0,guarded:this.guard>0,
       threat:this.threat,urgent:this.urgent,warning:Math.round(this.wind*100),counter:this.counter,firing:this.shotWait>.055};
   }
@@ -119,7 +119,6 @@ export class Duel {
     if(this.phase<2){
       this.hp=boundary;this.phase=this.phase===0?1:2;
       this.phaseTime=0;this.breakTime=1.54;this.rest=1.3;
-      this.hearts=Math.min(lives,this.hearts+1);
       this.cue("shatter");
     }else{
       this.counter=true;this.charge=100;this.rest=0;this.cue("prime");
@@ -138,15 +137,11 @@ export class Duel {
     this.last=type;this.threat=null;this.strike=.65;
     this.rest=type==="nova"?.8:[1.67,1.07,.72][this.phase];
   }
-  private fly(dt:number,p:PlayerState,i:InputState){
+  private steer(dt:number,p:PlayerState,i:InputState){
     const {vel,pos}=p;
     const x=this.roll>0?this.side*10.3:i.moveX*8.2;
     vel.x=M.damp(vel.x,x,11,dt);vel.y=M.damp(vel.y,i.moveY*6.95,10,dt);
     pos.x=M.clamp(pos.x+dt*vel.x,-6.8,6.8);pos.y=M.clamp(pos.y+dt*vel.y,2.2,8.45);
-    // The mill only comes closer as the player breaks Raven's armour.
-    const distance=254+201*this.progress;
-    vel.z=M.damp(vel.z,Math.max(-8,(-distance-pos.z)*1.15),4,dt);
-    pos.z+=vel.z*dt;
   }
   advance(dt:number,p:PlayerState,i:InputState):"fight"|"retry"|"finish"{
     if(dt<=0)return "fight";
@@ -165,7 +160,7 @@ export class Duel {
         this.guard=shieldTime;this.wardWait=shieldWait;this.cue("ward");
       }
     }
-    this.fly(dt,p,i);
+    this.steer(dt,p,i);
     // A tap fires a short volley so one thumb can leave Fire to defend.
     this.volley=(i.attackHeld||i.attackPressed) ? .56 : down(this.volley);
     if(!this.breakTime){

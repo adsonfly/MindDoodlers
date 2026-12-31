@@ -1,6 +1,6 @@
 import * as T from "three";
 import { GateArt, group, batch, pi, lit, V } from "../level5/art";
-import { type Flight, rings, debris } from "./skyLogic";
+import { type Flight, ambushFlash, rings, debris } from "./skyLogic";
 
 export function currents(root:T.Group,a:GateArt){
   const lavender=lit(0xcd70ff),rose=lit(0xff4591);
@@ -62,8 +62,20 @@ export function currents(root:T.Group,a:GateArt){
   const up=new V(0,1,0),along=new V();
   return (r:Flight,cam:T.Camera)=>{
     const t=r.time,z=-cam.position.z;
-    wind.visible=r.stage==="soar" && !r.movie;
-    if(wind.visible){
+    const toMill=r.battling || (r.movie==="ambush" && r.filmTime>1);
+    wind.visible=toMill || (r.stage==="soar" && !r.movie);
+    if(toMill){
+      // Streaks pass either side of the kite, leaving the attack lanes clear.
+      wind.count=wind.instanceMatrix.count;
+      for(let i=0;i<wind.count;i++){
+        const k=(i*.618+t*.78)%1,side=i%2?1:-1;
+        dummy.position.set(r.p.pos.x+side*(3.7+4.7*(i*.47%1)),r.p.pos.y-2+7*(i*.39%1),r.p.pos.z-17+23*k);
+        dummy.quaternion.setFromUnitVectors(up,along.set(.014*side,0,1).normalize());
+        dummy.scale.set(.13,3.1*Math.sin(k*pi),1);
+        dummy.updateMatrix();wind.setMatrixAt(i,dummy.matrix);
+      }
+      wind.instanceMatrix.needsUpdate=true;
+    }else if(wind.visible){
       const next=rings.findIndex(([s])=>s>r.s);
       wind.count=0;
       for(let i=0;i<wind.instanceMatrix.count&&next>=0;i++){
@@ -95,8 +107,8 @@ export function currents(root:T.Group,a:GateArt){
       m.rotation.y=t*.83;m.rotation.x=t*.49;
     });
     shield.visible=r.shield;shield.position.copy(r.p.pos);shield.position.y+=1.26;
-    strike.visible=r.movie==="ambush" && Math.abs(r.filmTime-2.25)<.18;
-    if(strike.visible){strike.position.set(5,3,-269);strike.scale.x=.78+Math.sin(72*t)*.29;}
+    strike.visible=r.movie==="ambush" && Math.abs(r.filmTime-ambushFlash)<.18;
+    if(strike.visible){strike.position.set(5,3,r.p.pos.z-15);strike.scale.x=.78+Math.sin(72*t)*.29;}
     sparks.visible=r.flare>0;
     if(r.flare>0){
       const k=1-r.flare/.55;

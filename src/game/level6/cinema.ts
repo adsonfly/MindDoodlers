@@ -1,7 +1,7 @@
 import * as T from "three";
 import { platformPose } from "../heroMotion";
 import { V, pi, ease } from "../level5/art";
-import { type Flight, height } from "./skyLogic";
+import { type Flight, ambushFlash, height, lengths, ravenArrival } from "./skyLogic";
 import { raycastCameraColliders } from "../../engine/style_core";
 
 type XYZ=[number,number,number];
@@ -32,53 +32,53 @@ export function direct(r:Flight,cam:T.PerspectiveCamera,cable:T.CatmullRomCurve3
     if(start)eye.lerp(start,1-strength);
     frame(cam,eye,aim,51+speed*4.7,bank*-.16);
   }
-  if(movie==="departure"||movie==="ambush"){
-    const opening=movie==="departure";
-    const lift=opening?9.25:5.32,endTime=opening?13:8;
-    const u=ease(f,lift,endTime),leap=ease(f,lift,lift+1.7);
-    const ground=opening?v(.24,0,7.55):r.entry;
-    hero.copy(ground).lerp(v(0,0,opening?0:-254),u);
+  if(movie==="departure"){
+    const lift=9.25;
+    const u=ease(f,lift,lengths.departure),leap=ease(f,lift,lift+1.7);
+    hero.set(.24,0,7.55).lerp(v(0,0,0),u);
     hero.y=leap*(4.84+.16*u)+.54*Math.sin(pi*leap);
-    yaw=pi;child=opening;
+    yaw=pi;child=true;
     glide=f>=lift;mode=glide?"trailGlide":f>lift-2?"reach":"stand";phase=f*.84;
     sail=true;kite.copy(hero).add(v(mix(1.62,0,leap),2.83+.37*Math.sin(3*t)*(1-leap),-.54));
     bank=(1-leap)*(.21+.13*Math.sin(t*4));
-    if(opening){
-      if(f<5.66){
-        const q=ease(f,0,5.7);
-        shot(q,[13,13,-451],[5,8,-460],v(8,7-q*4,-484),48,.032*(1-q));
-        if(f>3.62)line("Child","The mill stopped. Our island is falling!");
-      }else if(f<lift){
-        shot(ease(f,5.63,lift),[-2.11,1.49,2.04],[-.26,1.72,1.88],v(.03,1.66,7.71),46);
-        if(f<6.65)line("Child","The mill stopped. Our island is falling!");
-        else if(f>6.82)line("Child","Take my kite. Follow the wind!");
-      }else flightCam(u,v(1.78,2.1,13.5));
-    }else{
-      storm=.22+.64*ease(f,0,4.2)-.3*u;flash=1-ease(Math.abs(f-2.25),.02,.31);
-      bird=true;
-      const q=ease(f,0,4.4);
-      raven.set(mix(-6,1,q),mix(14,4.2,q)+2.1*u,mix(-282,-263,q)-u*11);
-      turn=-.19;dive=.76*(1-q);
-      if(f<2.25)shot(f/2.25,[-3.8,1,-249.3],[.82,2.46,-250.4],v(0,4,-262),51);
-      else if(f<5.32){
-        const b=ease(f,2.25,5.32);
-        shot(b,[4.8,6,-253],[-.2,4.9,-257.45],raven.clone().add(v(0,.36,0)),42);
-        talk=f>2.59&&f<4.97;
-        if(f>2.52)line("Storm Raven","Turn back, little spark.");
-      }else {
-        scale=1+.32*u;
-        raven.lerp(v(0,10.14,-267),u);
-        frame(cam,v(-4,1.7,-246).lerp(v(0,10.9,-243),u),hero.clone().add(v(0,2.1,-6)),51);
-      }
-    }
+    if(f<5.66){
+      const q=ease(f,0,5.7);
+      shot(q,[13,13,-451],[5,8,-460],v(8,7-q*4,-484),48,.032*(1-q));
+      if(f>3.62)line("Child","The mill stopped. Our island is falling!");
+    }else if(f<lift){
+      shot(ease(f,5.63,lift),[-2.11,1.49,2.04],[-.26,1.72,1.88],v(.03,1.66,7.71),46);
+      if(f<6.65)line("Child","The mill stopped. Our island is falling!");
+      else if(f>6.82)line("Child","Take my kite. Follow the wind!");
+    }else flightCam(u,v(1.78,2.1,13.5));
+  }else if(movie==="ambush"){
+    // Follow one continuous flight from the pier into the battle camera.
+    const lift=ease(f,0,1.65),swoop=ease(f,ravenArrival,5.6),settle=ease(f,6.2,lengths.ambush);
+    yaw=pi;glide=f>.12;mode=glide?"trailGlide":"reach";phase=t*.96;
+    hero.y+=.113*Math.sin(t*3.27)*lift;
+    bank=-.21*(1-lift)+.12*Math.sin(pi*swoop);
+    kite.copy(hero).add(v(-2.72*Math.sin(bank),.79+1.93*Math.cos(bank),-.16));
+    if(f>1.24&&f<ravenArrival)line("Doodle","Next stop, the windmill!");
+    storm=.22+.59*ease(f,3.28,5.2)-.25*settle;
+    flash=1-ease(Math.abs(f-ambushFlash),.02,.31);
+    bird=f>=ravenArrival;
+    raven.set(24*(1-swoop),14-5*swoop+1.14*settle,hero.z-10+3*swoop-6*settle);
+    turn=-.69*(1-swoop);roll=.47*Math.sin(pi*swoop)+.135*Math.sin(t*2.25)*settle;
+    dive=.74*(1-swoop);scale=1.32;
+    talk=f>5.23&&f<7.25;
+    if(talk)line("Storm Raven","Turn back, little spark.");
+    const follow=ease(f,0,2.4);
+    const eye=v(-3*follow*(1-settle),mix(2.9,5.9,follow),mix(6.1,9.5,follow)+1.5*settle).add(p.pos);
+    const aim=v(0,mix(1.14,2.1,follow),-6*follow).add(p.pos);
+    frame(cam,eye,aim,52-follow+4*swoop*(1-settle),-.043*bank);
   }else if(movie==="clash"){
     // Orbit around the contact point, then track the unarmoured bird to the mill.
     const blast=ease(f,3.54,4.49),fall=ease(f,5.92,8.32),land=ease(f,8.03,10.76);
-    const z=r.entry.z;
+    const z=r.entry.z+p.vel.z*f;
     bird=true;storm=1-ease(f,4.2,8.98);flash=1-ease(Math.abs(f-4.42),.02,.43);
     turn=-.17*(1-fall)-.31*fall;scale=1.33-.33*fall;
     const gather=ease(f,0,1.05);
     hero.copy(r.entry).lerp(v(-1.72,5,z),gather);
+    hero.z=z;
     const approach=ease(f,6.5,8.82);
     hero.lerp(v(-1.4,4,-490.6),approach);
     hero.lerp(v(0,0,-494),land);
@@ -86,7 +86,8 @@ export function direct(r:Flight,cam:T.PerspectiveCamera,cable:T.CatmullRomCurve3
     yaw=pi;mode=land<1?"trailGlide":"shock";glide=land<1;phase=f*.61;
     bank=-.18*Math.sin(f*2.35);sail=f<10.76;kiteScale=1-ease(f,10.03,10.76);
     kite.copy(hero).add(v(-bank*1.7,2.7,-.12));
-    raven.copy(r.duel.bird).lerp(v(1.84,8.66,z-13),gather);
+    raven.copy(r.duel.bird);raven.z+=p.vel.z*f;
+    raven.lerp(v(1.84,8.66,z-13),gather);
     raven.y+=blast*1.58;raven.z-=blast*1.36;
     raven.lerp(v(.49,1.19,-498.86),fall);
     raven.y-=.37*Math.sin(pi*ease(f,8.32,8.96));

@@ -1,6 +1,6 @@
 import { MathUtils as M, Vector3 } from "three";
 import type { InputState, PlayerState } from "../types";
-import type { StorageLike } from "../progressStorage";
+import { claimRewardedAdHearts, consumeChanceHeart, heartsFor, loadPlayerProgress, type StorageLike } from "../progressStorage";
 import { PHYS, reverseGravity, stepPlayerPhysics } from "../physics";
 import { Duel, type DuelCue, type DuelHud, type Phase } from "./duel";
 import { box } from "../level5/gateLogic";
@@ -16,9 +16,17 @@ export interface SkyHud {
   fade:number; ready:boolean; secret:boolean; falls:number;
 }
 export const key="minddoodlers_shattered_sky_v1";
-interface Save {stage:Stage; armourPhase:Phase; jewels:number; secret:boolean; seconds:number; falls:number}
+interface Save {stage:Stage; armourPhase:Phase; battleStart?:number; jewels:number; secret:boolean; seconds:number; falls:number}
 export const height=7;
 export const first=212, takeoff=254, mill=494;
+export const interception=takeoff+44, ravenArrival=3.52, ambushFlash=4.38;
+const cruise=(interception-takeoff)/lengths.ambush*.5;
+const finalApproach=mill-28;
+// The headwind strengthens near the island. Even a long fight leaves room
+// for Raven's dive and the final glide to the landing platform.
+function airspeed(s:number){
+  return cruise*Math.min(1,(finalApproach-s)/36)**2;
+}
 export const platforms=[
   box("terrace",0,-214,15,13,-3,0),box("garden",-12,-213,6,6,-3,0),
   box("walkway",-8.25,-213,2,2.6,-.4,0),
@@ -36,9 +44,9 @@ export const goals={
   launch:"Reach the kite",hunted:"Break Raven’s armour",wire:"Check on Raven",complete:"Above the Clouds",
 };
 export const actions={bloom:"Flip up",vault:"Flip down",launch:"Launch",wire:"Talk"};
-// Distances increase into the scene. Checkpoints never store velocities or a position in midair.
-const starts:Record<Stage,number>={soar:0,bloom:first,vault:217,launch:235,hunted:takeoff,wire:mill,complete:500};
-const targets:Record<keyof typeof actions,number>={bloom:217,vault:235,launch:254,wire:498};
+// Checkpoints record distance along the route. Steering and threats reset.
+const starts:Record<Stage,number>={soar:0,bloom:first,vault:217,launch:235,hunted:interception,wire:mill,complete:500};
+const targets:Record<keyof typeof actions,number>={bloom:217,vault:235,launch:takeoff,wire:498};
 function fresh():Save{return {stage:"soar",armourPhase:0,jewels:0,secret:false,seconds:0,falls:0};}
 export function readSky(storage?:StorageLike):Save|null{
   try{
@@ -49,7 +57,11 @@ export function readSky(storage?:StorageLike):Save|null{
     const armourPhase=s.armourPhase===1 || s.armourPhase===2?s.armourPhase:0;
     // Old chase saves at the mill predate the battle and have no armour checkpoint.
     const stage=s.stage==="wire" && s.armourPhase===undefined?"hunted":s.stage;
-    return {stage,armourPhase,jewels:count(s.jewels)&mask,secret:s.secret===true,
+    const saved=count(s.battleStart);
+    // Older saves only recorded the armour plate reached.
+    const battleStart=saved>=interception && saved<finalApproach?saved:
+      [interception,takeoff+67,takeoff+134][armourPhase];
+    return {stage,armourPhase,battleStart,jewels:count(s.jewels)&mask,secret:s.secret===true,
       seconds:count(s.seconds),falls:Math.floor(count(s.falls))};
   }catch{return null;}
 }
@@ -68,27 +80,31 @@ export class Flight {
   time=0;filmTime=0;elapsed=0;landing=0;
   toast="";toastLife=0;
   yaw=0;pitch=.28;flip=0;
-  hearts=3;hurt=0;fade=0;gust=0;boost=0;bank=0;flare=0;
+  hurt=0;fade=0;gust=0;boost=0;bank=0;flare=0;
   lastRing=-1;
   private held=false;
   private used=false;
   constructor(restart=false,private readonly cue:(c:Cue)=>void=()=>{},private readonly storage?:StorageLike){
     this.duel=new Duel(cue);
+    this.duel.hearts=heartsFor(6,loadPlayerProgress(storage));
     const save=restart?null:readSky(storage);
     this.state=save && save.stage!=="complete"?save:fresh();
+    if(restart)this.save();
     this.restore();
     if(!save || save.stage==="complete")this.startFilm("departure");
   }
   get stage(){return this.state.stage;}
+  // Flight, walking and the duel all spend the same three chances.
+  get hearts(){return this.duel.hearts;}
   get index(){return stages.indexOf(this.stage);}
-  get flying(){return this.stage==="soar"||this.stage==="hunted";}
+  get flying(){return this.stage==="soar"||this.stage==="hunted"||this.movie==="ambush";}
   get s(){return -this.p.pos.z;}
   get battling(){return this.stage==="hunted" && !this.movie;}
   get shield(){return this.battling?this.duel.guard>0:this.gust>2.1;}
   get count(){return rings.reduce((n,_,i)=>n+((this.state.jewels>>i)&1),0);}
   get destination(){
     const s=this.stage;
-    return s==="soar"?first:s==="hunted"?mill:s==="complete"?500:targets[s];
+    return s==="soar"?first:s==="hunted"||this.movie==="ambush"?mill:s==="complete"?500:targets[s];
   }
   get distance(){return Math.hypot(this.p.pos.x,this.s-this.destination);}
   get action(){
@@ -119,17 +135,19 @@ export class Flight {
   private tell(t:string){this.toast=t;this.toastLife=1.7;}
   restore(){
     const p=this.p,inv=this.stage==="vault";
+    this.movie=null;
     p.pos.set(0,inv?height:this.flying?5:0,-starts[this.stage]);p.vel.set(0,0,0);
     p.gravDir=inv?1:-1;p.visualRoll=inv?Math.PI:0;p.yaw=Math.PI;
     p.walkPhase=p.speedRatio=p.jumpBufferTimer=p.squash=0;p.grounded=!this.flying;
     p.coyoteTimer=PHYS.coyoteTime;p.checkpointId=this.stage;
-    this.movie=null;this.pitch=.28;this.hearts=3;this.lastRing=-1;
+    this.pitch=.28;this.lastRing=-1;
     this.falling.fill(0);this.slats.forEach(b=>b.active=true);
     this.toastLife=this.elapsed=this.flip=this.yaw=this.hurt=this.gust=this.bank=this.boost=0;
     this.landing=this.fade=this.flare=this.filmTime=0;
     this.duel.reset(this.state.armourPhase);
     if(this.battling){
-      p.pos.z=-takeoff-201*this.duel.progress;this.hearts=this.duel.hearts;
+      p.pos.z=-(this.state.battleStart??interception);
+      p.vel.z=-airspeed(this.s);
       this.duel.pose(p);
     }
   }
@@ -141,17 +159,29 @@ export class Flight {
   }
   finishFilm(){
     const m=this.movie;if(!m)return;
+    if(m==="ambush")this.state.battleStart=interception;
     this.checkpoint(m==="departure"?"soar":m==="ambush"?"hunted":m==="clash"?"wire":"complete");
     if(m==="clash"){this.cue("land");this.tell("The storm has cleared");}
     if(m==="reckoning"){this.filmTime=lengths.reckoning;this.cue("finish");}
   }
-  private retry(){
-    this.state.falls++;this.restore();this.save();this.fade=1;this.tell(this.battling?"Armour checkpoint  ·  Try again":"Back at the checkpoint");
+  revive(){
+    if(this.hearts!==0)return;
+    this.duel.hearts=heartsFor(6,claimRewardedAdHearts(this.storage,6));
+    this.duel.hit=this.hurt=0;
+    if(this.battling)this.duel.guard=2.4;
+    else if(this.flying)this.gust=3.15;
+    this.cue("light");
+  }
+  private loseHeart(before=this.hearts,fall=false){
+    this.duel.hearts=consumeChanceHeart(before,this.storage,6).heartsRemaining;
+    if(fall || !this.hearts){
+      this.state.falls++;
+      this.save();
+    }
   }
   private hit(){
     if(this.hurt || this.shield)return;
-    this.cue("hurt");this.hurt=1.15;this.hearts--;
-    if(!this.hearts)this.retry();
+    this.cue("hurt");this.hurt=1.15;this.loseHeart();
   }
   private glide(dt:number,i:InputState,jump:boolean){
     const {pos,vel}=this.p;
@@ -190,14 +220,30 @@ export class Flight {
       if(old<z && s>=z && Math.hypot(pos.x-x,pos.y-y)<2.04){this.hit();if(this.fade)return;}
     }
   }
+  private launchFlight(){
+    const {p,entry,filmTime:f}=this;
+    const u=Math.min(1,f/lengths.ambush),lift=M.smoothstep(f,0,1.65);
+    // Ease out of the pier and match cruising speed as the controls return.
+    p.pos.x=entry.x*(1-lift);
+    p.pos.y=5*lift+.54*Math.sin(Math.PI*lift);
+    p.pos.z=M.lerp(entry.z,-interception,u*u*(2.5-1.5*u));
+    p.vel.z=(-interception-entry.z)*u*(5-4.5*u)/lengths.ambush;
+    p.grounded=false;
+  }
   private battle(dt:number,i:InputState){
     const boss=this.duel;
+    const before=this.hearts;
+    // Keep flying while steering, blocking or firing. Raven and the warnings
+    // are then posed relative to this frame's moving flight plane.
+    this.p.vel.z=-airspeed(this.s);
+    this.p.pos.z+=this.p.vel.z*dt;
     const result=boss.advance(dt,this.p,i);
-    this.hearts=boss.hearts;this.hurt=boss.hit;
+    if(boss.hearts<before)this.loseHeart(before);
+    this.hurt=boss.hit;
     this.bank=M.damp(this.bank,-this.p.vel.x*.041,7,dt);
-    if(result==="retry"){this.retry();return;}
+    if(!this.hearts || result==="retry")return;
     if(this.state.armourPhase!==boss.phase){
-      this.state.armourPhase=boss.phase;this.save();
+      this.state.armourPhase=boss.phase;this.state.battleStart=this.s;this.save();
     }
     if(result==="finish")this.startFilm("clash");
   }
@@ -226,10 +272,13 @@ export class Flight {
       if(this.s>242+k && !this.falling[k]){this.falling[k]=.01;b.active=false;if(k%3===0)this.cue("snap");}
       if(this.falling[k])this.falling[k]+=dt;
     });
-    if(p.pos.y>height+3 || p.pos.y< -3.4){this.cue("hurt");this.retry();}
+    if(p.pos.y>height+3 || p.pos.y< -3.4){
+      this.cue("hurt");this.loseHeart(this.hearts,true);this.restore();
+      if(this.hearts){this.fade=1;this.tell("Back at the checkpoint");}
+    }
   }
   advance(dt:number,i:InputState){
-    if(dt<=0 || this.stage==="complete")return;
+    if(dt<=0 || !this.hearts || this.stage==="complete")return;
     this.time+=dt;this.state.seconds+=dt;
     const jump=i.jumpPressed&&!this.held,use=i.interactPressed&&!this.used;
     this.held=i.jumpPressed;this.used=i.interactPressed;
@@ -239,7 +288,9 @@ export class Flight {
       if(this.movie==="departure"){
         if(at(3.8))this.cue("snap");if(at(6.8))this.cue("light");if(at(9.4))this.cue("wind");
       }else if(this.movie==="ambush"){
-        if(at(.8)||at(3.5))this.cue("wing");if(at(2.25))this.cue("thunder");if(at(5.45))this.cue("wind");
+        this.launchFlight();
+        if(at(.28))this.cue("wind");
+        if(at(3.88)||at(6.46))this.cue("wing");if(at(ambushFlash))this.cue("thunder");
       }else if(this.movie==="clash"){
         if(at(1.55))this.cue("thunder");if(at(3.56))this.cue("burst");
         if(at(4.42))this.cue("shatter");if(at(6.35))this.cue("wing");

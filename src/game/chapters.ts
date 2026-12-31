@@ -2,19 +2,34 @@ import type { ActiveLevel, HudSnapshot } from "./types";
 
 // The map, pause screen, and results all use the same chapter names.
 export const chapters = [
-  { id: 1, name: "Ancient Forest", x: 29, y: 64, art: "0% 93%",
+  { id: 1, name: "Ancient Forest",
     ending: "The tower wakes. Follow the hidden stairs to the town and find the Gravity Stabilizer Core." },
-  { id: 2, name: "Underground Pursuit", x: 52, y: 43, art: "55% 30%",
+  { id: 2, name: "Underground Pursuit",
     ending: "The Core is safe. Above the lift, the clock tower glows red." },
-  { id: 3, name: "The Sleeping Giant", x: 77, y: 39, art: "81% 30%",
+  { id: 3, name: "The Sleeping Giant",
     ending: "The giant rests. Beyond the clock tower, a portal opens to the Sacred Diamond." },
-  { id: 4, name: "The Stolen Diamond", x: 88, y: 20, art: "100% 0%",
+  { id: 4, name: "The Stolen Diamond",
     ending: "The diamond is home. Its light reveals a path to the Forbidden Gate." },
-  { id: 5, name: "The Forbidden Gate", x: 64, y: 16, art: "62% 0%",
+  { id: 5, name: "The Forbidden Gate",
     ending: "The child is safe. High above the sanctuary, the last windmill falls silent." },
-  { id: 6, name: "Above the Clouds", x: 48, y: 18, art: "62% 18%",
+  { id: 6, name: "Above the Clouds",
     ending: "Storm Raven was protecting the islands. Together, you can repair the mill." },
 ] as const;
+
+// Six independent anchor points per spread. Add a world by adding another
+// illustration and its chapters. Never squeeze new pins onto an old island.
+export const mapWorlds = [
+  { name: "The Broken World", art: "/art/islands.webp" },
+];
+const islands = [[17, 74], [50, 74], [83, 74], [83, 26], [50, 26], [17, 26]] as const;
+export const worldSize = islands.length;
+export function islandFor(index: number) {
+  const [x, y] = islands[index % worldSize];
+  const world = Math.floor(index / worldSize);
+  const art = mapWorlds[world].art;
+  return { x, y, world, art,
+    thumbnail: { backgroundImage: "url(" + art + ")", backgroundPosition: ((x - 16.67) * 1.5) + "% " + (y < 50 ? 0 : 100) + "%" } };
+}
 
 export function chapter(level: ActiveLevel) {
   return chapters[level - 1];

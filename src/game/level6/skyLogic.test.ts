@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { InputState } from "../types";
 import { canBlock, inStrike, lives, armour, segment } from "./duel";
-import { Flight, rings, readSky, key, takeoff, height, first, type Stage } from "./skyLogic";
+import { Flight, rings, readSky, key, takeoff, interception, mill, height, first, type Stage } from "./skyLogic";
 import { setPersistedCurrentLevel,loadPlayerProgress } from "../progressStorage";
 
 function memory(){
@@ -31,8 +31,9 @@ for(const rate of [30,60,120]){
             if(canBlock(d.threat)&&!d.wardWait)input.gravityPulsePressed=true;
             else if(!d.guard||!canBlock(d.threat))input.dodgePressed=true;
           }
-          if(d.threat==="rocks")input.moveY=d.target.y<5?1:-1;
-          if(d.threat==="cyclone")input.moveX=d.target.x<0?1:-1;
+          // Steer out of locked attacks when a roll or shield is on cooldown.
+          if(d.threat==="rocks" || (d.threat==="fork" && d.wardWait))input.moveY=d.target.y<5?1:-1;
+          if(d.threat==="cyclone" || (d.threat==="dive" && d.rollCooldown))input.moveX=d.target.x<0?1:-1;
         }else if(r.flying){
           flightTime+=1/rate;
           const next=rings.find(([s])=>s>r.s && s<r.destination);
@@ -68,11 +69,55 @@ test("Flight remembers every ring only once, clamps drift and auto-lands from th
   for(let k=0;k<1700&&r.flying;k++)r.advance(1/60,{...idle,moveX:-1,moveY:1});
   assert.equal(r.stage,"bloom");assert.deepEqual(r.p.pos.toArray(),[0,0,-first]);
 });
-test("An idle player loses a heart per attack and retries the duel, never coasts to the mill",()=>{
+test("Doodle takes off for the mill before Raven arrives and keeps moving through the transition",()=>{
+  const r=setup("launch");
+  r.p.pos.z=-takeoff;
+  r.advance(1/60,{...idle,interactPressed:true});
+  assert.equal(r.movie,"ambush");assert.equal(r.destination,mill);
+  for(let i=0;i<490;i++){
+    const last=r.s;
+    r.advance(1/60,idle);
+    assert.ok(r.s>last && r.s-last<.2,"unbroken forward flight");
+    if(i===175){
+      assert.ok(!r.p.grounded && r.p.pos.y>=5 && r.s>takeoff+10);
+      assert.equal(r.battling,false);
+    }
+  }
+  assert.ok(r.battling && r.s>interception && r.p.vel.z<0);
+  assert.equal(r.duel.hp,armour);
+});
+test("Firing, steering and rolling do not set forward speed, and pausing freezes flight",()=>{
+  const quiet=setup("hunted"),active=setup("hunted");
+  for(let i=0;i<150;i++){
+    quiet.advance(1/60,idle);
+    active.advance(1/60,{...idle,attackHeld:true,moveX:1,dodgePressed:i===60});
+  }
+  assert.ok(active.duel.hp<armour && active.p.pos.x>0);
+  assert.equal(quiet.duel.hp,armour);assert.equal(quiet.s,active.s);
+  assert.ok(quiet.s>interception+6);
+  const last=quiet.s;quiet.advance(0,idle);assert.equal(quiet.s,last);
+});
+test("A long defensive flight keeps approaching the mill without bypassing Raven",()=>{
+  const r=setup("hunted");
+  for(let i=0;i<120*30;i++){
+    const before=r.s;
+    r.advance(1/30,{...idle,dodgePressed:!!r.duel.threat && r.duel.remaining<.3});
+    assert.ok(r.s>before && r.s<mill-20);
+  }
+  assert.ok(r.battling && r.s>mill-45);
+  assert.equal(r.duel.hp,armour);assert.equal(r.hearts,lives);
+});
+test("A defeated pilot stays frozen at zero until a rewarded continue",()=>{
   const r=setup("hunted");
   for(let k=0;k<1800 && !r.state.falls;k++)r.advance(1/60,idle);
-  assert.equal(r.state.falls,1);assert.equal(r.hearts,lives);assert.equal(r.s,takeoff);
-  assert.equal(r.duel.threat,null);assert.equal(r.duel.hp,armour);
+  assert.equal(r.state.falls,1);assert.equal(r.hearts,0);
+  const before=JSON.stringify(r);
+  for(let k=0;k<120;k++)r.advance(1/60,{...idle,attackHeld:true});
+  assert.equal(JSON.stringify(r),before);
+  const t=r.duel.time;
+  r.revive();
+  assert.equal(r.hearts,3);assert.equal(r.duel.hearts,3);
+  assert.equal(r.duel.time,t);assert.ok(r.shield);
 });
 test("A shield absorbs bolts, roll evades dives and the same locked attack cannot hit twice",()=>{
   for(const [kind,defense,loss] of [
@@ -106,14 +151,26 @@ test("A tap fires a short burst, requires travel and stops firing on release",()
 });
 test("Phase checkpoints survive a reload, a loss and a manual retry with no active hazards",()=>{
   const store=memory(),r=new Flight(true,()=>{},store);
+  r.finishFilm();r.p.pos.set(1,4,-63.95);r.advance(1/30,idle);
+  assert.equal(r.hearts,2);
   r.startFilm("ambush");r.finishFilm();r.duel.hp=armour-segment+2;
-  for(let i=0;i<30;i++)r.advance(1/60,{...idle,attackHeld:true});
+  assert.equal(r.duel.hearts,2);
+  for(let i=0;i<30 && r.duel.phase===0;i++)r.advance(1/60,{...idle,attackHeld:true});
+  const checkpoint=r.s;
+  assert.ok(checkpoint>interception);
   const next=new Flight(false,()=>{},store);assert.equal(next.duel.phase,1);
-  assert.equal(next.duel.hp,armour-segment);assert.equal(next.hearts,lives);
+  assert.equal(next.s,checkpoint);
+  assert.equal(next.duel.hp,armour-segment);assert.equal(next.hearts,2);
   next.duel.hearts=1;next.duel.threat="bolt";next.duel.remaining=.001;next.duel.target.copy(next.p.pos);
   next.advance(1/30,idle);assert.equal(next.state.falls,1);assert.equal(next.duel.phase,1);
   next.restore();assert.equal(next.duel.shots.length,0);assert.equal(next.duel.threat,null);
-  assert.equal(next.s,takeoff+67);
+  assert.equal(next.s,checkpoint);
+  assert.equal(next.hearts,0);assert.equal(next.duel.hearts,0);
+  const resumed=new Flight(false,()=>{},store);
+  assert.equal(resumed.hearts,0);
+  resumed.revive();resumed.revive();
+  assert.equal(loadPlayerProgress(store).totalAdsClaimed,1);
+  assert.equal(new Flight(false,()=>{},store).hearts,3);
 });
 test("Only an Ultimate counters the final beam. Skipping the clash reaches the grounded Raven",()=>{
   const r=setup("hunted"),d=r.duel;
@@ -160,6 +217,7 @@ test("Falling from the ceiling or a collapsing slat restores a stable, playable 
     }
     for(let i=0;i<180&&!r.fade;i++)r.advance(1/60,{...idle,moveX:1});
     assert.equal(r.state.falls,1);assert.ok(r.slats.every(b=>b.active));
+    r.restore();assert.equal(r.hearts,2);
     assert.equal(r.p.pos.y,stage==="vault"?height:0);assert.ok(r.p.grounded);
   }
 });
@@ -168,7 +226,7 @@ test("Skipping all films, broken storage, and a Level 5 replay leave the highest
   const r=new Flight(false,()=>{},store);
   r.finishFilm();assert.equal(r.stage,"soar");
   r.startFilm("ambush");r.finishFilm();assert.equal(r.stage,"hunted");
-  const later=new Flight(false,()=>{},store);assert.equal(later.s,takeoff);
+  const later=new Flight(false,()=>{},store);assert.equal(later.s,interception);
   later.startFilm("reckoning");later.finishFilm();assert.equal(readSky(store)?.stage,"complete");
   setPersistedCurrentLevel(6,{},store);setPersistedCurrentLevel(5,{},store);
   assert.equal(loadPlayerProgress(store).currentLevel,6);

@@ -19,6 +19,7 @@ import {
   detectRealMobile,
   loadGraphicsQuality,
   loadPlayerProgress,
+  outOfHearts,
   saveGraphicsQuality,
   setPersistedCurrentLevel,
 } from "./progressStorage";
@@ -162,10 +163,11 @@ export const App: React.FC = () => {
     camDeltaPitch: 0,
   });
 
+  const depleted = phase !== "title" && outOfHearts(hud);
+  const details = hud.level2 ?? hud.level3 ?? hud.level4;
   // Sync game state to document.body.dataset.state for accessible/testable shell state
   useEffect(() => {
-    const outOfHearts = Boolean(hud.level2?.outOfHearts || hud.level3?.outOfHearts || hud.level4?.outOfHearts);
-    const bodyState = outOfHearts
+    const bodyState = depleted
       ? "out_of_hearts"
       : paused
         ? "paused"
@@ -177,7 +179,7 @@ export const App: React.FC = () => {
     document.body.dataset.state = bodyState;
     document.body.dataset.level = String(activeLevel);
     document.body.dataset.quality = graphicsQuality;
-  }, [phase, paused, activeLevel, hud.level2?.outOfHearts, hud.level3?.outOfHearts, hud.level4?.outOfHearts, graphicsQuality]);
+  }, [phase, paused, activeLevel, depleted, graphicsQuality]);
 
   const handlePhaseChange = useCallback((next: GamePhase) => {
     setPhase(next);
@@ -336,83 +338,19 @@ export const App: React.FC = () => {
         }}
         onReturnTitle={() => {
           setPaused(false);
+          if (phase !== "complete") setSavedLevel(activeLevel);
           setHud({ ...INITIAL_HUD, activeLevel });
           setPhase("title");
         }}
       />
-      {hud.activeLevel === 2 && hud.level2?.outOfHearts && phase !== "title" && (
+      {depleted && (
         <AdMobReviveModal
-          levelNumber={2}
-          outReason={hud.level2.outReason}
-          outLocationLabel={hud.level2.outLocationLabel}
-          onClaimRevive={() => {
-            setPaused(false);
-            setHud((prev) =>
-              prev.level2
-                ? { ...prev, level2: { ...prev.level2, outOfHearts: false, playerHp: 3 } }
-                : prev,
-            );
-            setReviveAdSignal((s) => s + 1);
-          }}
-          onDeclineAndRestart={() => {
-            setPaused(false);
-            setHud((prev) =>
-              prev.level2
-                ? { ...prev, level2: { ...prev.level2, outOfHearts: false, playerHp: 3 } }
-                : prev,
-            );
-            setDeclineAdRestartSignal((s) => s + 1);
-          }}
-        />
-      )}
-      {hud.activeLevel === 3 && hud.level3?.outOfHearts && phase !== "title" && (
-        <AdMobReviveModal
-          levelNumber={3}
-          outReason={hud.level3.outReason}
-          outLocationLabel={hud.level3.outLocationLabel}
-          onClaimRevive={() => {
-            setPaused(false);
-            setHud((prev) =>
-              prev.level3
-                ? { ...prev, level3: { ...prev.level3, outOfHearts: false, playerHp: 3 } }
-                : prev,
-            );
-            setReviveAdSignal((s) => s + 1);
-          }}
-          onDeclineAndRestart={() => {
-            setPaused(false);
-            setHud((prev) =>
-              prev.level3
-                ? { ...prev, level3: { ...prev.level3, outOfHearts: false, playerHp: 3 } }
-                : prev,
-            );
-            setDeclineAdRestartSignal((s) => s + 1);
-          }}
-        />
-      )}
-      {hud.activeLevel === 4 && hud.level4?.outOfHearts && phase !== "title" && (
-        <AdMobReviveModal
-          levelNumber={4}
-          outReason={hud.level4.outReason}
-          outLocationLabel={hud.level4.outLocationLabel}
-          onClaimRevive={() => {
-            setPaused(false);
-            setHud((prev) =>
-              prev.level4
-                ? { ...prev, level4: { ...prev.level4, outOfHearts: false, playerHp: 3 } }
-                : prev,
-            );
-            setReviveAdSignal((s) => s + 1);
-          }}
-          onDeclineAndRestart={() => {
-            setPaused(false);
-            setHud((prev) =>
-              prev.level4
-                ? { ...prev, level4: { ...prev.level4, outOfHearts: false, playerHp: 3 } }
-                : prev,
-            );
-            setDeclineAdRestartSignal((s) => s + 1);
-          }}
+          key={hud.activeLevel}
+          levelNumber={hud.activeLevel}
+          outReason={details?.outReason ?? null}
+          outLocationLabel={details?.outLocationLabel ?? (hud.level6?.duel ? "Storm Raven" : hud.objective)}
+          onClaimRevive={() => { setPaused(false); setReviveAdSignal(s => s + 1); }}
+          onDeclineAndRestart={() => { setPaused(false); setDeclineAdRestartSignal(s => s + 1); }}
         />
       )}
       {otaReady && (paused || phase === "complete") && (

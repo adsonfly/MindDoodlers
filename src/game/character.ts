@@ -8,7 +8,7 @@
  *  - Planted bouncy walk bob + sun-offset soft multiply ground contact shadow
  */
 import * as THREE from "three";
-import { Pen, bodyBack, bodyFront, bodySide, type BodyMode, type Outfit } from "../engine/toon";
+import { Pen, bodyBack, bodyFront, bodySide, type BodyMode, type FrontOpts, type Outfit } from "../engine/toon";
 import { LEAD_MINDDOODLER, SU } from "../engine/pbr_actors";
 import { makeCanvasTex } from "../engine/pbr_kit";
 import {
@@ -616,6 +616,11 @@ export class GameDoodleActor {
     return { view: "front", face };
   }
 
+  /** Shared front view for the game atlas and live menu canvas. */
+  drawFrontPose(pen: Pen, pose: Omit<FrontOpts, "seed">): void {
+    bodyFront(pen, this.outfit, { light: -.85, ...pose, seed: this.seed });
+  }
+
   update(params: {
     pos: THREE.Vector3;
     yaw: number;
@@ -746,7 +751,7 @@ export class GameDoodleActor {
           seed: this.seed,
         });
       } else {
-        bodyFront(pen, this.outfit, {
+        this.drawFrontPose(pen, {
           phase: snapPhase,
           mode,
           expr,
@@ -757,7 +762,6 @@ export class GameDoodleActor {
           squash: snapSq,
           breathe: snapBreathe,
           light: qLight,
-          seed: this.seed,
         });
       }
     };

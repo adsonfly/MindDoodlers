@@ -895,6 +895,8 @@ export type FrontOpts = {
   light?: number; facing?: -1 | 0 | 1; seed?: number;
   blistered?: boolean; sweat?: number; swing?: number; breathe?: number;
   whiteBackHead?: boolean;
+  /** Planted front-view exercise pose. All three controls blend from 0 to 1. */
+  warmup?: { bend: number; reach: number; nod: number };
 };
 
 export type SideOpts = {
@@ -1469,6 +1471,7 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
   const pk = propKey(prop);
   const isSleep = mode === "sleep" || expr === "sleep";
   const isBlistered = blistered || pk === "blistered";
+  const { warmup } = opts;
   const Bd = BUILD[o.build ?? "adult"], skin = o.skin ?? SKIN, two = Math.PI * 2, lid = lidOf(blink);
   const H = headBlob(seed, Bd.a, facing), W = 2 * H.a, HH = 2 * H.b, u = W / 100;
   const tall = (1 + Bd.torso + Bd.legs) * HH, sole = 975;
@@ -1484,7 +1487,7 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
           ? -0.012 * HH * Math.abs(Math.sin(two * phase * 2))
           : 0.006 * HH * breathe;
 
-  let torsoDrop = 0;
+  let torsoDrop = warmup ? .57 * HH * warmup.bend : 0;
   if (mode === "rest" || mode === "bedSit" || mode === "sofaSit" || isSleep) torsoDrop = 0.72 * HH;
   else if (mode === "despair") torsoDrop = 0.68 * HH;
   else if (mode === "crouch") torsoDrop = 0.44 * HH;
@@ -1557,7 +1560,11 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
       const strideOff = walking ? sVal * 15 * u * fDir : 0;
       const hx = 300 + side * 15 * u, fx = 300 + side * stanceW + strideOff, fy = sole - 4 * u - up;
       const k: P2 = [(hx + fx) / 2 + side * (2 * u + up * 0.18), (hipY + fy) / 2 - up * 0.10];
-      p.stroke(curve([hx, hipY], k, [fx, fy]), legW, legCol);
+      if (warmup?.bend) {
+        k[0] += side * 23 * u * warmup.bend;
+        k[1] -= 6 * u * warmup.bend;
+        p.stroke([[hx, hipY], k, [fx, fy]], legW, legCol);
+      } else p.stroke(curve([hx, hipY], k, [fx, fy]), legW, legCol);
       footStroke(p, [fx - side * 3 * u, fy], [fx + side * 13 * u + strideOff * 0.15, fy + 0.5 * u], footW, footCol);
     }
   }
@@ -1601,7 +1608,26 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
   type Arm = { pts: [P2, P2, P2]; front: boolean; withProp?: Prop | boolean };
   const arms: Arm[] = [];
 
-  if (pk === "yokeBuckets") {
+  if (warmup && (warmup.bend || warmup.reach)) {
+    const { bend, reach } = warmup;
+    for (const side of [-1, 1]) {
+      const [shoulder, elbow, hand] = hang(side, 0);
+      if (side === 1) hand[1] += 5 * u * breathe;
+      if (bend) {
+        // Bring both hands together as the knees bend, keeping the boots planted.
+        const e: P2 = [tcx + side * 48 * u, shoulder[1] + .39 * HH];
+        const h: P2 = [tcx + side * 6 * u, shoulder[1] + .30 * HH];
+        arms.push({ pts:[shoulder, lerp2(elbow,e,bend), lerp2(hand,h,bend)], front:true });
+      } else {
+        // Rotate the two existing arm segments about the shoulder and elbow.
+        const lift = (a:P2, b:P2, degrees:number):P2 =>
+          rotAbout(b, -side * rad(degrees * reach), a);
+        const e = lift(shoulder, elbow, 95);
+        const h = lift(elbow, hand, 145);
+        arms.push({ pts:[shoulder, e, [h[0]+e[0]-elbow[0],h[1]+e[1]-elbow[1]]], front:false });
+      }
+    }
+  } else if (pk === "yokeBuckets") {
     // Both hands raised to grip the shoulder yoke beam symmetrically
     for (const side of [-1, 1]) {
       const S = sh(side);
@@ -1810,8 +1836,9 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
   p.inkRing(hp, ow, thick);
   hatOn(p, o, hp, H, 300, hc, light, seed, facing, false);
   const brim = !!o.hat && o.hat !== "hair" && o.hat !== "bonnet" && o.hat !== "cap" && o.hat !== "straw_cap";
-  faceFront(p, 300, hc, W, expr, facing, look, lid, brim, skin, o.moustache, o.build === "stout", sweat, lookY);
-  if (o.glasses) drawGlassesFront(p, 300, hc, W, facing);
+  const faceY = hc + (warmup?.nod ?? 0) * 10 * u;
+  faceFront(p, 300, faceY, W, expr, facing, look, lid, brim, skin, o.moustache, o.build === "stout", sweat, lookY);
+  if (o.glasses) drawGlassesFront(p, 300, faceY, W, facing);
   p.rot = null;
 };
 

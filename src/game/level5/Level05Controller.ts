@@ -165,7 +165,7 @@ export class Level05Controller {
     STYLE_UNIFORMS.uSunDir.value.set(.58,.8,.33).normalize();
     const hud:HudSnapshot={
       openingTitleAlpha:movie==="opening"?ease(f,.04,.61)*(1-ease(f,3.16,3.8)):0,
-      activeLevel:5,phase:done?"complete":movie?"cutscene":"playing",
+      activeLevel:5,hearts:r.hearts,phase:done?"complete":movie?"cutscene":"playing",
       objective:nav?.title??"The Forbidden Gate",hint,nearbyInteractable:!film && action?{id:action,label:actions[action],kind:"level5_action"}:null,
       gravDir:p.gravDir,orbsCollected:state.clue?1:0,orbsTotal:1,
       checkpointToast:r.toastLife?r.toast:null,cutsceneSubtitle:shot.subtitle||null,

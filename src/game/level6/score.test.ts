@@ -15,6 +15,8 @@ test("Takeoff and ambush continue seamlessly into play, even after skipping", ()
     assert.equal(scoreCue(r), "flight");
   }
   r.startFilm("ambush");
+  assert.equal(scoreCue(r), "flight");
+  r.filmTime=4;
   assert.equal(scoreCue(r), "hunt");
   r.finishFilm();
   assert.equal(scoreCue(r), "hunt");

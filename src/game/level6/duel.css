@@ -9,6 +9,9 @@
 .kite-vitals span {font-size:.72em;letter-spacing:.17em;color:#ffd484}
 .kite-vitals b {color:#ff6985;font-size:1.23em;letter-spacing:.08em;line-height:1}
 .kite-vitals i {font-style:normal;color:#d3c4e4}
+.mill-distance {display:flex;justify-content:center;align-items:center;gap:.3em;margin-top:.15em;padding-top:.28em;
+  border-top:1px solid #f6d6a540;color:#b6f7ff;font-size:.83em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mill-distance svg {width:1.3em;height:1.3em;fill:none;stroke:#ffd484;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
 .raven-armour {position:absolute;left:50%;transform:translateX(-50%);width:min(36vw,514px);padding:.46em 1em .6em}
 .raven-armour>div:first-child {display:flex;justify-content:space-between;align-items:center;gap:.7em}
 .raven-armour small {font-size:.79em;color:#ffda93}

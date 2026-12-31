@@ -32,14 +32,32 @@
   font-size:1.1em;text-shadow:0 1px #fff3ad;
 }
 .book button svg {vertical-align:-1px;margin-right:8px}
+.adventure.revive-shade {z-index:45;outline:none;background:radial-gradient(#142945af,#060d22f5)}
+.revive-shade .revive-book {display:grid;grid-template-columns:36% 1fr;max-width:690px}
+.revive-book .book-page {text-align:center;justify-content:center}
+.revive-book .gem-hearts {justify-content:center;--key:clamp(43px,9vh,75px)}
+.revive-book .book-cover {justify-content:end}
+.revive-book .book-cover p {flex:none}
+.revive-book button:disabled {opacity:.6;cursor:wait}
+.revive-book progress {width:100%;accent-color:#ffcb44}
+@media(max-height:420px){
+  .revive-shade .revive-book {--pad:12px;--gap:7px;font-size:13px}
+  .revive-shade .revive-book h2 {font-size:23px}
+  .revive-book .book-page p {line-height:1.27}
+}
+@media(orientation:portrait) {
+  .revive-shade .revive-book {grid-template-columns:1fr;max-width:420px}
+  .revive-book .book-cover p {display:none}
+  .revive-book .book-cover {background-size:300% 370%;text-align:center;padding-block:13px}
+}
 @media(hover:hover){.book button:hover {filter:brightness(1.15)}}
 .book-row {display:flex;gap:var(--gap)}
 .book-row button {flex:1;padding-inline:4px}
 .pause-sheet {display:grid;grid-template-columns:42% minmax(0,1fr)}
 .book-cover,.book-page {display:flex;flex-direction:column;padding:var(--pad);gap:var(--gap);min-width:0}
 .book-cover {
-  background-image:linear-gradient(0deg,#0b2542 0%,#0b2542e6 46%,#0f213769),url(/art/map.webp);
-  background-size:cover,auto 175%;border-right:1px solid #9fcefa47;text-shadow:0 2px 6px #091428;
+  background-size:300% 200%;background-repeat:no-repeat;
+  box-shadow:inset 0 -6em 5em #0b2542, inset 0 0 0 100vmax #07183180;border-right:1px solid #9fcefa47;text-shadow:0 2px 6px #091428;
 }
 .book-cover p {flex:1;color:#d3f8ff;font-weight:700;text-wrap:balance;min-height:2.5em}
 .book-page {justify-content:space-between}
@@ -74,7 +92,6 @@
 @media(max-height:430px) {
   .chapter-shade .book {--pad:12px;--gap:8px;max-width:680px;border-radius:18px}
   .book h2 {font-size:clamp(19px,3.9vw,26px)}
-  .book-cover {background-size:cover,auto 170%}
   .book-tabs {padding-bottom:6px}
   .book-scenes {gap:6px}
   .book-help {font-size:13px}

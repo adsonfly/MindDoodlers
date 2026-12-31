@@ -46,7 +46,7 @@ import {
   MAX_CHANCE_HEARTS,
   claimRewardedAdHearts,
   consumeChanceHeart,
-  loadPlayerProgress,
+  heartsFor,
   restartSameLevelWithoutAd,
   setPersistedCurrentLevel,
 } from "../progressStorage";
@@ -154,7 +154,7 @@ export class Level04Controller {
     checkpointId: "ALTAR",
   };
 
-  private playerHp = MAX_CHANCE_HEARTS;
+  private playerHp = heartsFor(4);
   private outOfHearts = false;
   private outReason: string | null = null;
   private outLocationLabel: string | null = null;
@@ -329,9 +329,13 @@ export class Level04Controller {
   }
 
   startFresh(): void {
-    const prog = restartSameLevelWithoutAd(4);
-    this.playerHp = Math.max(1, prog.level2Hearts);
-    this.outOfHearts = prog.level2Hearts <= 0;
+    this.playerHp = heartsFor(4);
+    this.outOfHearts = this.playerHp === 0;
+    if (this.outOfHearts) {
+      const cp = this.save.checkpoint;
+      this.enterState(cp === "TRAP" ? "TRAP_ESCAPE" : cp === "ALTAR" ? "ALTAR_FINALE" : "OZ_CHASE");
+      return;
+    }
     this.outReason = null;
     this.outLocationLabel = null;
     this.elapsedSec = 0;
@@ -351,7 +355,8 @@ export class Level04Controller {
     const previous = this.state;
     this.carriedDiamond.scale.setScalar(.38);
     this.state = next;
-    this.outOfHearts = Boolean(opts?.outOfHearts);
+    if (opts?.outOfHearts) this.playerHp = 0;
+    this.outOfHearts = this.playerHp === 0;
     this.outReason = null;
     this.invulnTimer = 0.4;
     this.shakeTimer = 0;
@@ -551,9 +556,7 @@ export class Level04Controller {
   }
 
   respawnAtCheckpoint(): void {
-    const prog = loadPlayerProgress();
-    this.playerHp = Math.max(1, prog.level2Hearts);
-    this.outOfHearts = false;
+    if (this.outOfHearts) return;
     this.outReason = null;
     if (this.state === "OZ_CHASE" || this.save.checkpoint.startsWith("CP")) {
       this.enterState("OZ_CHASE", { biome: this.save.biomeCheckpoint });
@@ -565,7 +568,8 @@ export class Level04Controller {
   }
 
   claimAdRevive(): void {
-    claimRewardedAdHearts();
+    if (!this.outOfHearts) return;
+    claimRewardedAdHearts(undefined, 4);
     this.playerHp = MAX_CHANCE_HEARTS;
     this.outOfHearts = false;
     this.outReason = null;
@@ -577,6 +581,7 @@ export class Level04Controller {
   }
 
   restartFromStartAfterDecliningAd(): void {
+    restartSameLevelWithoutAd(4);
     this.startFresh();
   }
 
@@ -590,7 +595,7 @@ export class Level04Controller {
       this.pushPopup("SHIELD SAVED!", "#38bdf8", 50, 36);
       return;
     }
-    const res = consumeChanceHeart(this.playerHp);
+    const res = consumeChanceHeart(this.playerHp, undefined, 4);
     this.playerHp = res.heartsRemaining;
     this.invulnTimer = .4;
     this.hitFlashTimer = 0.25;

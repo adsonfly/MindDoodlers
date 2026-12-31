@@ -38,7 +38,7 @@ import { Level06Controller } from "./level6/Level06Controller";
 import type { Level4State } from "./level4/types";
 import { buildOpeningStoryWorld, type OpeningStoryRefs } from "./openingStoryWorld";
 import { PHYS, reverseGravity, respawnAtCheckpoint, stepPlayerPhysics } from "./physics";
-import { detectRealMobile } from "./progressStorage";
+import { claimRewardedAdHearts, consumeChanceHeart, detectRealMobile, heartsFor, outOfHearts, restartSameLevelWithoutAd } from "./progressStorage";
 import type { ActiveLevel, GamePhase, HudSnapshot, InputState, PlayerState } from "./types";
 
 interface GameCanvasProps {
@@ -90,6 +90,7 @@ function hasHudChanged(prev: HudSnapshot | null, next: HudSnapshot): boolean {
   if (!prev) return true;
   if (
     prev.activeLevel !== next.activeLevel ||
+    prev.hearts !== next.hearts ||
     !!next.level6?.duel ||
     prev.level6?.movie !== next.level6?.movie ||
     prev.level6?.stage !== next.level6?.stage ||
@@ -278,7 +279,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 }) => {
   // Wake the renderer on a menu action, not continuously behind an opaque screen.
   const wake = useRef<(() => void) | null>(null);
-  useEffect(() => { wake.current?.(); }, [phase, paused, activeLevel]);
+  useEffect(() => { wake.current?.(); }, [phase, paused, activeLevel, reviveAdSignal, declineAdRestartSignal]);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const activeLevelRef = useRef<ActiveLevel>(activeLevel);
   const phaseRef = useRef<GamePhase>(phase);
@@ -796,6 +797,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       player.pos.set(0, 0, -12.1);
       camPos.set(0, 2.8, -7.0);
     }
+    let forestHearts = heartsFor(1);
     let cutsceneT = 0;
     let toastText: string | null = null;
     let toastTimer = 0;
@@ -806,6 +808,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const resetWorldEntities = () => {
+      forestHearts = heartsFor(1);
       player.pos.set(0, 0, 12.2);
       player.vel.set(0, 0, 0);
       player.yaw = Math.PI;
@@ -1182,8 +1185,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const reviveWithAd = () => {
+      if (!outOfHearts(lastHudSent)) return;
       clearAllTouchInput();
       lastHudSent = null;
+      if (activeLevelRef.current === 1) {
+        forestHearts = heartsFor(1, claimRewardedAdHearts(undefined, 1));
+        sound.playCheckpoint();
+        return;
+      }
+      if (activeLevelRef.current === 5) return level5Ctrl?.run.revive();
+      if (activeLevelRef.current === 6) return level6Ctrl?.flight.revive();
       if (activeLevelRef.current === 4 && level4Ctrl) {
         level4Ctrl.claimAdRevive();
         return;
@@ -1198,8 +1209,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const declineAdRestart = () => {
+      if (!outOfHearts(lastHudSent)) return;
       clearAllTouchInput();
       lastHudSent = null;
+      const level = activeLevelRef.current;
+      if (level === 1 || level === 5 || level === 6) {
+        restartSameLevelWithoutAd(level);
+        if (level === 1) return resetGame();
+        if (level === 5) return startLevel5(true);
+        return startLevel6(true);
+      }
       if (activeLevelRef.current === 4 && level4Ctrl) {
         level4Ctrl.restartFromStartAfterDecliningAd();
         onPhaseChangeRef.current("playing");
@@ -1242,7 +1261,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || phaseRef.current !== "playing") return;
-      if (lastHudSent?.level2?.outOfHearts || lastHudSent?.level3?.outOfHearts || lastHudSent?.level4?.outOfHearts) return;
+      if (outOfHearts(lastHudSent)) return;
       if (e.code === "Escape" || e.code === "KeyP") {
         onTogglePauseRef.current();
         return;
@@ -1457,7 +1476,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       const curPhase = phaseRef.current;
-      if (curPhase === "title" || pausedRef.current ||
+      if (curPhase === "title" || pausedRef.current || outOfHearts(lastHudSent) ||
           (curPhase === "complete" && lastHudSent?.phase === "complete" &&
             lastHudSent.activeLevel === activeLevelRef.current)) {
         onWindowBlur();
@@ -1471,7 +1490,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           releaseLevel6();
           lastHudSent = null;
           perfAudit.recordLocation("title", "title");
-        } else if (pausedRef.current) {
+        } else {
           level6Ctrl?.pauseMusic();
         }
         sleeping = true;
@@ -1592,7 +1611,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           onPhaseChangeRef.current(out.hud.phase);
         }
 
-        const isFrozen = pausedRef.current || Boolean(out.hud.level4?.outOfHearts);
+        const isFrozen = pausedRef.current || outOfHearts(out.hud);
         if (!isFrozen) adaptResolution(rawDtMs);
         if (!isFrozen || !frozenRendered) {
           postPipeline.render(scene, camera, {
@@ -1611,6 +1630,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         hudTimer += dt;
         const urgentL4Flip =
+          lastHudSent?.hearts !== out.hud.hearts ||
+          lastHudSent?.level6?.hearts !== out.hud.level6?.hearts ||
           lastHudSent?.level6?.duel?.urgent !== out.hud.level6?.duel?.urgent ||
           lastHudSent?.level6?.duel?.counter !== out.hud.level6?.duel?.counter ||
           lastHudSent?.level6?.movie !== out.hud.level6?.movie ||
@@ -1886,7 +1907,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           resetWorldEntities();
           onPhaseChangeRef.current("playing");
         }
-      } else if (curPhase === "playing") {
+      } else if (curPhase === "playing" && forestHearts > 0) {
         releaseStoryWorld();
         lv.root.visible = true;
         restoreGameplayAtmosphere();
@@ -1926,7 +1947,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         if (fellOut) {
+          forestHearts = consumeChanceHeart(forestHearts, undefined, 1).heartsRemaining;
           triggerRespawn();
+          sound.playHurt();
         }
 
         // Checkpoints
@@ -2131,7 +2154,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       perfAudit.recordFrame(rawDtMs);
 
       hudTimer += dt;
-      if (lastHudSent?.phase !== curPhase || hudTimer >= 0.1 || isSoftwareGl) {
+      const hearts = curPhase === "opening" ? undefined : forestHearts;
+      if (lastHudSent?.phase !== curPhase || lastHudSent?.hearts !== hearts || hudTimer >= 0.1 || isSoftwareGl) {
         hudTimer = 0;
         const { objective, hint } = getObjective();
         let orbsCollectedCount = 0;
@@ -2140,6 +2164,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
         const nextHud: HudSnapshot = {
           activeLevel: 1,
+          hearts,
           phase: curPhase,
           objective,
           hint,

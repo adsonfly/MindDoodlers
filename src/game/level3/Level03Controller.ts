@@ -47,7 +47,7 @@ import {
   MAX_CHANCE_HEARTS,
   claimRewardedAdHearts,
   consumeChanceHeart,
-  loadPlayerProgress,
+  heartsFor,
   restartSameLevelWithoutAd,
 } from "../progressStorage";
 import type { BoxCollider, CombatPopupDto, HudSnapshot, InputState, PlayerState } from "../types";
@@ -116,7 +116,7 @@ export class Level03Controller {
   private save: Level3SaveData = loadLevel3Save();
 
   private readonly player: PlayerState;
-  private playerHp = MAX_CHANCE_HEARTS;
+  private playerHp = heartsFor(3);
   private readonly playerMaxHp = MAX_CHANCE_HEARTS;
   private invulnTimer = 0;
   private dodgeTimer = 0;
@@ -244,8 +244,7 @@ export class Level03Controller {
       checkpointId: "CP1",
     };
 
-    const persisted = loadPlayerProgress();
-    this.playerHp = persisted.level2Hearts > 0 ? persisted.level2Hearts : MAX_CHANCE_HEARTS;
+    this.outOfHearts = this.playerHp === 0;
   }
 
   private setActiveZone(key: Level3ZoneKey): Level3ZoneWorld {
@@ -290,12 +289,14 @@ export class Level03Controller {
     this.bossRetries = 0;
     this.activatedRelays.clear();
     this.hasCore = true;
-    this.outOfHearts = false;
     this.outReason = null;
     this.outLocationLabel = null;
-    this.playerHp = restartSameLevelWithoutAd(3).level2Hearts;
+    this.playerHp = heartsFor(3);
+    this.outOfHearts = this.playerHp === 0;
     this.pulseShield = createPulseShieldState();
-    this.enterState("TOWER_COURTYARD");
+    const cp = this.save.checkpoint;
+    this.enterState(this.outOfHearts && cp === "CP3" ? "GIANT_BOSS" :
+      this.outOfHearts && cp === "CP2" ? "CLOCKWORK_ASCENT" : "TOWER_COURTYARD");
   }
 
   public enterState(next: Level3State, opts?: { outOfHearts?: boolean }): void {
@@ -405,10 +406,9 @@ export class Level03Controller {
   }
 
   public respawnAtCheckpoint(): void {
-    this.outOfHearts = false;
+    if (this.outOfHearts) return;
     this.outReason = null;
     this.outLocationLabel = null;
-    if (this.playerHp <= 0) this.playerHp = this.playerMaxHp;
     if (this.state === "GIANT_BOSS") {
       this.bossRetries++;
       this.enterState("GIANT_BOSS");
@@ -420,7 +420,8 @@ export class Level03Controller {
   }
 
   public claimAdRevive(): void {
-    claimRewardedAdHearts();
+    if (!this.outOfHearts) return;
+    claimRewardedAdHearts(undefined, 3);
     this.playerHp = this.playerMaxHp;
     this.outOfHearts = false;
     this.outReason = null;
@@ -447,6 +448,7 @@ export class Level03Controller {
   }
 
   public restartFromStartAfterDecliningAd(): void {
+    restartSameLevelWithoutAd(3);
     this.startFresh();
   }
 
@@ -550,7 +552,7 @@ export class Level03Controller {
       speed: 5.2,
       ringScale: 3.2,
     });
-    const res = consumeChanceHeart(this.playerHp);
+    const res = consumeChanceHeart(this.playerHp, undefined, 3);
     this.playerHp = res.heartsRemaining;
     if (res.outOfHearts) {
       this.outOfHearts = true;

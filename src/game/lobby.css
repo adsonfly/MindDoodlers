@@ -1,0 +1,254 @@
+/* The 2D art and the live character share one frame so the shoes stay on the dais. */
+.doodle-lobby {
+  --edge:clamp(16px,3.6vw,78px);
+  --top:max(3.6vh,env(safe-area-inset-top),12px);
+  --bottom:max(5.3vh,env(safe-area-inset-bottom),18px);
+  --left:max(var(--edge),env(safe-area-inset-left));
+  --right:max(var(--edge),env(safe-area-inset-right));
+  --key:clamp(42px,7.1vh,72px);
+  --gold:#ffda70;
+  position:absolute;inset:0;overflow:hidden;isolation:isolate;pointer-events:auto;
+  background:#11284b;color:#fff6d7;
+}
+.lobby-scene,.lobby-scene::after,.sun-motes,.island-screen { position:absolute;inset:0; }
+.lobby-scene {z-index:-1;pointer-events:none}
+.lobby-landscape {
+  --anchor:48%;
+  position:absolute;left:50%;top:var(--anchor);transform:translate(-50%,calc(-1 * var(--anchor)));
+  width:max(100%,177.68vh);height:max(100%,56.28vw);
+}
+.lobby-landscape img {display:block;width:100%;height:100%}
+.flower-light {
+  position:absolute;left:61.95%;top:61.75%;width:12%;aspect-ratio:1;
+  transform:translate(-50%,-50%);background:radial-gradient(#ebffff96,#00dfff36 36%,transparent 70%);
+  mix-blend-mode:screen;animation:flower-light 2.6s ease-in-out infinite alternate;
+}
+@keyframes flower-light {from{opacity:.1}to{opacity:.82}}
+.doodle-lobby:not([data-screen=home]) .flower-light {animation-play-state:paused}
+.lobby-doodle {
+  position:absolute;display:block;left:49.3%;top:74.92%;height:54.7%;width:auto;
+  aspect-ratio:800/1020;transform:translate(-50%,-84.314%);pointer-events:none;
+}
+.lobby-scene::after {
+  content:"";background:linear-gradient(180deg,#04142f5e,transparent 20%,transparent 63%,#02143070),
+    radial-gradient(ellipse 42% 53% at 0% 100%,#051935e0,transparent),radial-gradient(ellipse 33% 38% at 100% 100%,#091433d6,transparent);
+}
+.doodle-lobby button { cursor:pointer;touch-action:manipulation;transition:filter .16s,scale .14s,translate .2s; }
+.doodle-lobby :where(button:not(.book button)) {padding:0;margin:0;border:0;background:none}
+@media(min-aspect-ratio:19/10) {
+  .lobby-landscape {--anchor:29%}
+}
+@media(min-aspect-ratio:23/10) {
+  .lobby-landscape {height:130%}
+}
+@media(hover:hover) {
+  .doodle-lobby button:hover {filter:brightness(1.17)}
+  .lobby-nav button:hover,.doodle-lobby button.launch-game:hover,.island-chart button:hover {translate:0 -3px}
+}
+.lobby-logo {
+  position:absolute;width:min(32vw,59vh,560px);left:var(--left);top:var(--top);
+  transform:rotate(-3deg);filter:drop-shadow(0 3px 0 #070f20) drop-shadow(0 3px 5px #12152f9a);
+}
+.lobby-tools {
+  display:flex;position:absolute;right:var(--right);top:var(--top);gap:clamp(9px,1.2vw,22px);align-items:center;
+}
+.doodle-lobby button.round-tool,.doodle-lobby button.lobby-health,.doodle-lobby .chapter-picker {
+  background:linear-gradient(165deg,#234772f5,#101f3bf7 80%);
+  box-shadow:inset 0 2px #d8faff3b,inset 0 -4px #07163080,0 3px #08142d,0 5px 10px #05163959;
+  border:clamp(1.5px,.26vh,3px) solid #ffe3a1;
+}
+.doodle-lobby button.round-tool {
+  border-radius:50%;height:var(--key);width:var(--key);display:grid;place-items:center;
+  min-height:0;padding:0;flex:none;
+}
+.doodle-lobby .round-tool svg { width:57%;margin:0;filter:drop-shadow(0 2px 0 #0c1b30); }
+.doodle-lobby button.lobby-health {border-radius:50px;padding:0 calc(var(--key)*.27);height:calc(var(--key)*.85);display:flex;align-items:center}
+.gem-hearts {display:inline-flex;align-items:center;gap:.16em;line-height:0}
+.gem-hearts svg {width:calc(var(--key, 58px)*.56);filter:drop-shadow(0 1px 0 #060b1a)}
+.launch-dock {
+  width:clamp(265px,31vw,495px);position:absolute;left:var(--left);bottom:var(--bottom);
+  display:grid;gap:clamp(10px,1.8vh,23px);max-width:36vw;
+}
+.chapter-picker {display:flex;border-radius:clamp(10px,1.8vh,20px);align-items:stretch;height:clamp(56px,11.4vh,114px);overflow:hidden}
+.chapter-picker>button:not(.lobby-chapter) {
+  flex:0 0 12%;color:#ffe397;font:bold clamp(27px,5.5vh,54px)/1 Arial,sans-serif;
+  text-shadow:0 2px 1px #071831;
+}
+.lobby-chapter {display:flex;align-items:center;gap:5%;text-align:left;flex:1;min-width:0}
+.island-mini {
+  flex:none;display:block;height:76%;aspect-ratio:1.26;background-size:300% 200%;border-radius:10%;
+  border:1.5px solid #ffe299;box-shadow:0 2px 4px #021329;max-width:32%;
+}
+.lobby-chapter small {color:#ffdc78;font-size:clamp(10px,1.65vh,17px);letter-spacing:.14em;text-transform:uppercase;display:block;margin-bottom:.27em}
+.lobby-chapter strong {
+  font-size:clamp(14px,min(1.65vw,3vh),26px);display:block;line-height:1.05;
+  text-shadow:0 2px 1px #0a142e;letter-spacing:-.022em;text-wrap:balance;
+}
+.lobby-chapter span:last-child {animation:book-open .18s ease-out}
+.doodle-lobby button.launch-game {
+  position:relative;isolation:isolate;overflow:hidden;border:clamp(2px,.4vh,4px) solid #fff5b4;
+  border-radius:clamp(12px,2.2vh,22px);transform:skew(-6deg);
+  background:linear-gradient(178deg,#fff584,#ffca35 45%,#ff9b13 100%);
+  height:clamp(61px,12.8vh,133px);display:flex;align-items:center;justify-content:center;
+  gap:5%;color:#402115;text-shadow:0 2px #ffed8b;
+  box-shadow:inset 0 3px #fff9b9b3,inset 0 -6px #f67f0b,0 0 0 2px #8c4818,0 6px #a54812,0 10px #10162e,0 14px 23px #07132c70;
+}
+.launch-game::before {
+  content:"";position:absolute;inset:-20%;width:22%;background:linear-gradient(90deg,#fffbce22,#fffacc99);
+  transform:skew(-25deg);animation:sun-glint 5.8s ease-in-out infinite;z-index:-1;
+}
+.launch-game span {
+  font:1000 clamp(34px,min(4.4vw,8.35vh),76px)/1 "Arial Black","Segoe UI",sans-serif;
+  letter-spacing:.025em;text-transform:uppercase;-webkit-text-stroke:.02em;
+}
+.launch-game svg {width:11%;fill:currentColor;filter:drop-shadow(0 2px #ffed8b)}
+.lobby-nav {
+  display:flex;align-items:end;gap:clamp(20px,3.3vw,62px);position:absolute;
+  bottom:var(--bottom);right:var(--right);padding-right:.5vw;
+}
+.lobby-nav button {display:grid;justify-items:center;gap:.22em;filter:drop-shadow(0 3px 4px #05132980)}
+.lobby-nav .atlas-icon {width:clamp(56px,min(7vw,13vh),125px);filter:drop-shadow(0 3px 0 #0c152d)}
+.lobby-nav span {
+  font-size:clamp(14px,min(1.62vw,3.1vh),27px);line-height:1.1;text-shadow:0 2px 2px #000;
+  -webkit-text-stroke:3px #0c1429;paint-order:stroke fill;
+}
+.sun-motes {pointer-events:none;overflow:hidden}
+.sun-motes i {
+  position:absolute;background:#ffffbb;width:clamp(2px,.32vw,5px);aspect-ratio:1;border-radius:50%;
+  box-shadow:0 0 5px 1px #ffe880,0 0 12px #f2a93b;opacity:0;animation:drift-up linear infinite;
+}
+.sun-motes i:nth-child(3n) {background:#e3ffff;box-shadow:0 0 7px 2px #44edff}
+@keyframes drift-up {0%{opacity:0}32%{opacity:.93}100%{opacity:0;transform:translate(3vw,-24vh)}}
+@keyframes sun-glint {0%,70%{translate:-100%}100%{translate:700%}}
+.doodle-lobby .lobby-sheet {width:min(92vw,460px);display:grid;padding:var(--pad);gap:var(--gap)}
+.lobby-sheet header {display:flex;align-items:center;justify-content:space-between}
+.lobby-sheet .round-tool {--key:42px}
+.lobby-sheet .gem-hearts {justify-content:center}
+.lobby-sheet p {font-weight:600;color:#e6f2ff}
+.lobby-sheet .book-settings {gap:12px}
+.lobby-sheet label input {min-width:0;max-width:43%}
+
+/* Each spread owns a 16:9 coordinate space. Labels never drift with object-fit cropping. */
+.island-screen {
+  display:grid;grid-template-rows:auto minmax(0,1fr) auto;
+  background:linear-gradient(#05173590,#09295f50,#051839ad),url(/art/islands.webp) center/cover;
+}
+.island-screen::before {content:"";position:absolute;inset:0;backdrop-filter:blur(16px);pointer-events:none;
+  background:linear-gradient(90deg,#081b38b8,transparent 26%,transparent 74%,#081b38b8)}
+.atlas-head,.atlas-footer {
+  display:flex;align-items:center;gap:1.5vw;position:relative;z-index:1;
+  padding: max(7px,env(safe-area-inset-top)) var(--right) 7px var(--left);
+  background:linear-gradient(100deg,#091e3b,#163a60ef);border-bottom:1.5px solid #f2bf63;
+}
+.atlas-head h2 {margin:0;font-size:clamp(21px,4.6vh,43px);text-shadow:0 2px #011532}
+.atlas-progress {margin-left:auto;font-size:clamp(13px,2.6vh,24px);font-weight:900}
+.atlas-progress b,.atlas-footer i {color:var(--gold);font-style:normal}
+.atlas-footer {
+  border-bottom:0;border-top:1.5px solid #eeca85;justify-content:space-between;font-size:clamp(13px,2.6vh,23px);
+  font-weight:900;letter-spacing:.035em;padding-block:1.45vh max(1.45vh,env(safe-area-inset-bottom));
+}
+.atlas-footer small {color:#b9d6f6}
+.atlas-footer i {margin:0 .4em;font-size:.7em}
+.atlas-area {display:grid;place-items:center;min-height:0;position:relative;container-type:size}
+.island-chart {
+  position:relative;height:100%;width:min(100%,202cqh);background-size:100% 100%;
+  box-shadow:0 0 30px 10px #0613345c,0 0 0 1px #ffdc90ad;
+}
+.island-chart>svg {position:absolute;width:100%;height:100%;pointer-events:none}
+.island-chart>svg path {
+  stroke:#fff3a0;stroke-width:5;fill:none;stroke-linecap:round;stroke-dasharray:3 12;
+  filter:drop-shadow(0 2px 1px #6c3c2e) drop-shadow(0 0 3px #ffad3d);
+}
+.island-chart .island-stop {
+  position:absolute;display:flex;justify-content:center;align-items:flex-end;
+  transform:translate(-50%,-50%);height:43%;width:31%;
+}
+.island-stop .island-mini {display:none}
+.island-stop span {
+  display:flex;gap:.45em;align-items:center;justify-content:center;white-space:nowrap;
+  font-size:clamp(11px,min(1.5vw,2.42vh),26px);line-height:1;
+  padding:.27em .85em .27em .32em;color:#fff8e2;border-radius:50px;
+  background:linear-gradient(#25466b,#0b203d);border:2px solid #d3f9ff;
+  box-shadow:0 3px #071428,0 6px 12px #07152e75;
+}
+.island-stop b {display:grid;place-items:center;border-radius:50%;width:2em;height:2em;font-size:.9em;color:#182438;background:#c2f5fc}
+.island-stop em {font-style:normal;color:#6affe5}
+.island-stop[aria-pressed=true] span {
+  color:#402319;background:linear-gradient(#fff090,#ffb42a);border-color:#fff7c2;
+  box-shadow:0 3px #914112,0 4px 7px #07152e75,0 0 17px #ffd758;
+}
+.island-stop[aria-pressed=true] b {background:#553115;color:#fff7ce}
+.island-stop[aria-pressed=true] em {color:#135747}
+.island-stop .doodle-pin {
+  position:absolute;top:5%;left:50%;height:20%;aspect-ratio:1;
+  transform:translateX(-50%);animation:mark-selected 1s infinite alternate ease-in-out;
+  filter:drop-shadow(0 2px 2px #1623479c);
+}
+.island-stop .doodle-pin::before {
+  content:"";position:absolute;inset:0;background:#ffda3e;
+  border:2px solid #fff7d3;border-radius:50% 50% 6% 50%;transform:rotate(45deg);
+  box-shadow:0 0 0 2px #9b551c,0 0 12px #ffac26;
+}
+.doodle-pin canvas {
+  position:absolute;inset:9%;width:82%;height:82%;border-radius:50%;
+}
+@keyframes mark-selected {to{translate:0 -5px}}
+@media(max-height:440px) and (orientation:landscape) {
+  .lobby-logo {width:min(32vw,60vh)}
+  .launch-dock {width:34vw;gap:9px}
+  .chapter-picker {height:clamp(48px,13vh,57px)}
+  .lobby-chapter strong {font-size:clamp(12px,1.7vw,15px)}
+  .doodle-lobby button.launch-game {height:clamp(46px,14vh,64px)}
+  .launch-game span {font-size:clamp(29px,8vh,38px)}
+  .atlas-head {--key:36px}
+  .island-stop span {border-width:1.5px}
+}
+@media(max-aspect-ratio:6/5) {
+  .doodle-lobby {--key:clamp(40px,7vw,56px)}
+  .lobby-logo {width:43vw}
+  .launch-dock {width:42vw;max-width:44vw}
+  .lobby-nav {gap:3vw}
+  .lobby-nav button {font-size:13px}
+  .chapter-picker {height:61px}
+  .doodle-lobby button.launch-game {height:70px}
+  .lobby-landscape {--anchor:0%;height:94%;width:167.02vh}
+  .island-chart {height:min(100%,65vw)}
+}
+@media(orientation:portrait) {
+  .doodle-lobby {--edge:4vw;--bottom:max(3vh,env(safe-area-inset-bottom),19px)}
+  .lobby-landscape {--anchor:48%;height:82%;width:145.7vh}
+  .lobby-scene::after {background:linear-gradient(#071a36 8.7%,transparent 27%,transparent 58%,#061931 89%)}
+  .lobby-logo {width:min(46vw,37vh,calc(100vw - 184px));top:var(--top)}
+  .atlas-head h2 {font-size:clamp(17px,5.3vw,27px)}
+  .atlas-progress {font-size:clamp(11px,3.4vw,18px)}
+  .atlas-head {gap:2.6vw}
+  .lobby-tools {gap:6px}
+  .doodle-lobby .lobby-tools {--key:clamp(35px,10vw,50px)}
+  .doodle-lobby button.lobby-health {height:34px;padding-inline:7px}
+  .lobby-health svg {width:18px}
+  .launch-dock {width:53vw;max-width:53vw}
+  .lobby-chapter {justify-content:center}
+  .lobby-chapter .island-mini {display:none}
+  .lobby-chapter strong {font-size:clamp(14px,3.7vw,20px)}
+  .chapter-picker {height:clamp(55px,8.6vh,78px)}
+  .doodle-lobby button.launch-game {height:clamp(55px,8.9vh,93px)}
+  .lobby-nav {gap:2.6vw}
+  .lobby-nav .atlas-icon {width:min(14vw,70px)}
+  .lobby-nav span {font-size:clamp(11px,2.8vw,18px)}
+  .launch-game span {font-size:clamp(28px,8.2vw,50px)}
+  .island-screen {background:#132c4a}
+  .island-chart {
+    width:100%;height:100%;padding:2vh 4vw;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+    grid-template-rows:repeat(3,minmax(0,1fr));gap:2vh 3vw;background:none!important;
+  }
+  .island-chart>svg {display:none}
+  .island-chart .island-stop {display:grid;position:relative;inset:auto!important;transform:none;width:100%;height:100%;align-items:stretch;justify-content:stretch;grid-template-rows:1fr auto}
+  .island-stop .island-mini {display:block;width:100%;max-width:none;height:100%;aspect-ratio:auto;border-radius:14px 14px 0 0}
+  .island-stop span {border-radius:0 0 12px 12px;font-size:clamp(11px,3vw,19px);white-space:normal;gap:5px;padding:5px;min-height:44px}
+  .island-stop b {flex:none}
+  .atlas-footer {font-size:clamp(10px,2.7vw,17px)}
+}
+@media(prefers-reduced-motion:reduce) {
+  .sun-motes,.launch-game::before,.flower-light {display:none}
+  .island-stop .doodle-pin,.lobby-chapter span:last-child {animation:none}
+}

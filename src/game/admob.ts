@@ -6,8 +6,7 @@
  *   App ID (`ca-app-pub-2620094529158311~7387793473`) and Rewarded Interstitial Ad Unit ID
  *   (`ca-app-pub-2620094529158311/3498191917`), and grants +3 hearts only when AdMob emits
  *   the `RewardInterstitialAdPluginEvents.Rewarded` completion event.
- * - On Web / Desktop preview: reports `status: "web_preview"` so the game renders the
- *   Google AdMob Rewarded Interstitial Ad player countdown before unlocking the "+3 Hearts" claim.
+ * - Development browsers can simulate a completed reward. Production web has no ad provider.
  */
 import { Capacitor } from "@capacitor/core";
 import {
@@ -84,7 +83,7 @@ export function resolvePostAdOutcome(outcome: RewardedAdOutcome): {
   shouldAutoResume: false;
   errorMessage: string | null;
 } {
-  if (outcome.status === "rewarded") {
+  if (outcome.status === "rewarded" && outcome.heartsGranted === AD_REWARD_HEARTS) {
     return { nextStage: "reward_success", shouldAutoResume: false, errorMessage: null };
   }
   if (outcome.status === "web_preview") {
@@ -107,22 +106,24 @@ export function resolvePostAdOutcome(outcome: RewardedAdOutcome): {
 /**
  * Trigger a Google AdMob Rewarded Interstitial Ad for +3 Hearts.
  * On native Android/iOS, uses `@capacitor-community/admob` Rewarded Interstitial API directly.
- * On web browsers, returns `{ status: "web_preview", heartsGranted: 0 }` so the
- * HUD displays the interactive AdMob Rewarded Interstitial countdown before awarding hearts.
+ * Only development builds can show the labeled test countdown.
  */
 export async function requestRewardedHeartsAd(): Promise<RewardedAdOutcome> {
   const cfg = getAdMobConfig();
   if (!cfg.isNativePlatform) {
-    return { status: "web_preview", heartsGranted: 0 };
+    if ((import.meta as { env?: { DEV?: boolean } }).env?.DEV) {
+      return { status: "web_preview", heartsGranted: 0 };
+    }
+    return { status: "error", heartsGranted: 0, errorMessage: "Rewarded ads are available in the mobile app. You can restart this level here." };
   }
 
   try {
     await initializeAdMob();
-    let earnedReward: AdMobRewardInterstitialItem | null = null;
+    let earnedReward = false;
     const rewardListener = await AdMob.addListener(
       RewardInterstitialAdPluginEvents.Rewarded,
       (reward: AdMobRewardInterstitialItem) => {
-        earnedReward = reward;
+        earnedReward = reward.amount > 0;
       },
     );
 
@@ -132,7 +133,7 @@ export async function requestRewardedHeartsAd(): Promise<RewardedAdOutcome> {
         isTesting: cfg.isTesting,
       });
       const shownReward = await AdMob.showRewardInterstitialAd();
-      if (shownReward || earnedReward) {
+      if (shownReward?.amount > 0 || earnedReward) {
         return { status: "rewarded", heartsGranted: AD_REWARD_HEARTS };
       }
       return { status: "dismissed", heartsGranted: 0 };
@@ -140,6 +141,7 @@ export async function requestRewardedHeartsAd(): Promise<RewardedAdOutcome> {
       await rewardListener.remove().catch(() => undefined);
     }
   } catch (err) {
+    if ((err as { code?: string })?.code === "REWARDED_AD_CANCELLED") return { status: "dismissed", heartsGranted: 0 };
     return {
       status: "error",
       heartsGranted: 0,

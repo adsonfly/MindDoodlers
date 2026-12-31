@@ -167,7 +167,7 @@ export class Level02Controller {
 
   // Exploration & Combat player controller (3-heart serious chance system)
   private player: PlayerState;
-  private playerHp = MAX_CHANCE_HEARTS;
+  private playerHp = loadPlayerProgress().level2Hearts;
   private playerMaxHp = MAX_CHANCE_HEARTS;
   private outOfHearts = false;
   private outReason: string | null = null;
@@ -548,9 +548,14 @@ export class Level02Controller {
 
   /** Start fresh from Level 2 Opening Intro (exiting the Ancient Tower into Town). */
   startFresh(): void {
-    const prog = restartSameLevelWithoutAd(2);
+    const prog = loadPlayerProgress();
     this.playerMaxHp = MAX_CHANCE_HEARTS;
     this.playerHp = prog.level2Hearts;
+    if (!this.playerHp) {
+      const cp = this.save.checkpoint;
+      this.enterState(cp === "CP8" ? "LEVEL2_INTRO" : retryState(this.save.state, cp), { fromCheckpoint: cp });
+      return;
+    }
     this.outOfHearts = false;
     this.outReason = null;
     this.outLocationLabel = null;
@@ -608,16 +613,12 @@ export class Level02Controller {
     this.currentSwingColor = "#38bdf8";
     this.afterimageTimer = 0;
     this.prevBossSealCount = 3;
-    this.outOfHearts = false;
+    this.outOfHearts = this.playerHp === 0;
     this.outReason = null;
     this.outLocationLabel = null;
     this.hero.group.scale.setScalar(1);
     this.thief.group.scale.setScalar(1);
     this.playerMaxHp = MAX_CHANCE_HEARTS;
-    if (!opts?.preserveHearts && this.playerHp <= 0) {
-      const savedProg = loadPlayerProgress();
-      this.playerHp = savedProg.level2Hearts > 0 ? savedProg.level2Hearts : MAX_CHANCE_HEARTS;
-    }
 
     switch (next) {
       case "LEVEL2_INTRO":
@@ -861,6 +862,7 @@ export class Level02Controller {
   }
 
   respawnAtLatestCheckpoint(): void {
+    if (this.outOfHearts) return;
     const cp = this.save.checkpoint;
     const destination = retryState(this.state, cp);
     if (destination === "SLIDE_CHASE") {
@@ -992,6 +994,7 @@ export class Level02Controller {
 
   /** Claim +3 Hearts after watching Google AdMob Rewarded Ad and continue RIGHT where the player got out! */
   reviveWithAdHearts(): void {
+    if (!this.outOfHearts) return;
     const prog = claimRewardedAdHearts();
     this.playerMaxHp = MAX_CHANCE_HEARTS;
     this.playerHp = Math.max(AD_REWARD_HEARTS, prog.level2Hearts);
@@ -1065,6 +1068,7 @@ export class Level02Controller {
 
   /** Decline the ad -> restart Level 2 from the very beginning with 3 fresh hearts, staying locked in Level 2. */
   declineAdAndRestartLevel(): void {
+    restartSameLevelWithoutAd(2);
     this.startFresh();
     this.showToast("Level 2 Restarted · 3 Fresh Hearts", 2.0);
   }

@@ -6,9 +6,16 @@ import "./duel.css";
 
 export function ArmourBar({fight,hearts}:{fight:DuelHud;hearts:number}){
   return <>
-    <div className="kite-vitals" aria-label={hearts+" hearts left"}>
+    <div className="kite-vitals">
       <span>DOODLE</span>
-      <b>{"♥".repeat(hearts)}<i>{"♡".repeat(lives-hearts)}</i></b>
+      <b aria-label={hearts+" hearts left"}>{"♥".repeat(hearts)}<i>{"♡".repeat(lives-hearts)}</i></b>
+      <div className="mill-distance">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M10 12 8 22h8l-2-10m-2-2L5 3m7 7 7-7m-7 7 7 7m-7-7-7 7"/>
+          <path d="m4 4 4 4m10-6-4 4m6 10-4-4M6 18l4-4" strokeWidth="3"/>
+        </svg>
+        Mill {fight.millDistance} m
+      </div>
     </div>
     <div className="raven-armour" data-final={fight.counter}>
       <div><b>Storm Raven</b><small>{phases[fight.phase]}</small></div>

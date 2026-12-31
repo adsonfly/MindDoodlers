@@ -109,11 +109,16 @@ export class Level06Controller {
       checkpointToast:r.toastLife?r.toast:null,cutsceneSubtitle:shot.subtitle||null,
       cutsceneProgress:movie?f/lengths[movie]:0,gravityFlips:index>=3?2:index===2?1:0,
       elapsedSec:state.seconds,fps:Math.round(fps),level2:null,level3:null,level4:null,
-      level6:{stage,movie,duel:r.battling?r.duel.hud:null,speaker:shot.speaker||null,hearts:r.hearts,ready:!!action,
+      level6:{stage,movie,duel:r.battling?r.duel.hud(Math.ceil(r.destination-r.s)):null,speaker:shot.speaker||null,hearts:r.hearts,ready:!!action,
         flying:r.flying,falls:state.falls,secret:state.secret,fade:r.fade,flash:Math.max(0,r.hurt*2-1.24),
         gust:Math.ceil(r.gust*10)/10,danger:r.danger},
     };
     const preset=storm?blendStylePresets(day,dark,storm):day;
+    // Open a view of the mill through the storm on the last stretch.
+    if(stage==="hunted" && storm){
+      const clear=ease(r.s,325,402)*(movie==="clash"?1-ease(f,4.2,8.98):1);
+      preset.fogFar=T.MathUtils.lerp(preset.fogFar,121,clear);
+    }
     return {hud,preset,focusDist:film?10:cam.position.distanceTo(p.pos),dofScale:film&&old===movie?.036:.008};
   }
   dispose(){

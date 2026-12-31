@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { sound } from "./audio";
-import { chapter, chapters, controls, results } from "./chapters";
+import { chapter, chapters, controls, islandFor, results } from "./chapters";
 import { getPresetDisplayName } from "../engine/performanceManager";
 import type { TouchHudProps } from "./TouchHud";
+import type { HudSnapshot } from "./types";
 import "./chapterMenu.css";
 
 type MenuProps = Pick<TouchHudProps, "hud" | "onStartLevel2" | "onStartLevel3" | "onStartLevel4" |
@@ -59,7 +60,10 @@ function sceneChoices(p: PauseProps): [string, () => void][] {
   }
 }
 
-function Settings(p: PauseProps) {
+export type SettingsProps = Pick<PauseProps, "isMobile" | "renderSize" | "fpsCap" | "graphicsQuality" |
+  "onSelectGraphicsQuality" | "onToggleFps" | "sensitivity" | "setSensitivity" | "muted" | "toggleMute">;
+
+export function Settings(p: SettingsProps & { hud?: HudSnapshot }) {
   const [volume, setVolume] = useState(sound.skyVolume);
   return <div className="book-settings">
     <div className="book-line">Graphics <output aria-label="Render resolution">{p.renderSize}</output></div>
@@ -74,12 +78,12 @@ function Settings(p: PauseProps) {
       <button onClick={p.onToggleFps} aria-label={"Frame cap " + p.fpsCap + " FPS"}>{p.fpsCap} FPS</button>
       <button aria-pressed={!p.muted} onClick={p.toggleMute}>{p.muted ? "Sound off" : "Sound on"}</button>
     </div>
-    {p.hud.activeLevel === 6 && <label className="book-line">Music
+    {(!p.hud || p.hud.activeLevel === 6) && <label className="book-line">Music
       <input aria-label="Level 6 music volume" type="range" min={0} max={100} value={volume}
         onChange={e => { sound.skyVolume = e.currentTarget.valueAsNumber; setVolume(sound.skyVolume); }} />
       <output>{volume}%</output>
     </label>}
-    {p.hud.activeLevel === 4 && <label className="book-line">Tilt sensitivity
+    {(!p.hud || p.hud.activeLevel === 4) && <label className="book-line">Tilt sensitivity
       <input aria-label="Tilt sensitivity" type="range" min={.55} max={1.8} step={.05}
         value={p.sensitivity} onChange={e => p.setSensitivity(e.currentTarget.valueAsNumber)} />
       <output>{Math.round(100 * p.sensitivity)}%</output>
@@ -95,7 +99,7 @@ export function PauseMenu(p: PauseProps) {
   const tabs = choices.length ? ["Game", "Settings", "Scenes"] : ["Game", "Settings"];
   return <div className="chapter-shade" onClick={e => { if (e.target === e.currentTarget) p.onTogglePause(); }}>
     <section role="dialog" aria-modal="true" aria-label="Game paused" className="book pause-sheet">
-      <div className="book-cover" style={{ backgroundPosition: current.art }}>
+      <div className="book-cover" style={islandFor(level - 1).thumbnail}>
         <div className="book-kicker">Level {level} &nbsp; / &nbsp; Paused</div>
         <h2>{current.name}</h2>
         <p>{p.objective}</p>
@@ -103,7 +107,7 @@ export function PauseMenu(p: PauseProps) {
           <svg aria-hidden="true" viewBox="0 0 16 16" width="15" height="15"><path fill="currentColor" d="M2 1Q2 0 4 1L15 7Q16 8 15 9L4 15Q2 16 2 15Z"/></svg>
           Resume
         </button>
-        <button onClick={p.onReturnTitle}>World map</button>
+        <button onClick={p.onReturnTitle}>Lobby</button>
       </div>
       <div className="book-page">
         <div className="book-row book-tabs" role="group" aria-label="Pause options">
@@ -142,7 +146,7 @@ export function ChapterResults(p: MenuProps) {
   const { hud } = p;
   const level = hud.activeLevel;
   const current = chapter(level);
-  const next = level === 6 ? null : chapters[level];
+  const next = chapters.at(level);
   const advance = [p.onStartLevel2, p.onStartLevel3, p.onStartLevel4, () => p.onStartLevel5(), () => p.onStartLevel6()][level - 1];
   return <div className="chapter-shade victory-shade">
     <section role="dialog" aria-label={"Level " + level + " complete"} className="book victory">
@@ -156,7 +160,7 @@ export function ChapterResults(p: MenuProps) {
         : <strong className="book-next">Next in the story · The Broken Windmill</strong>}
       <div className="book-row">
         <button data-testid={"replay-level" + level} onClick={() => replay(p)}>Replay Level {level}</button>
-        <button className={!next ? "book-gold" : undefined} onClick={p.onReturnTitle}>World map</button>
+        <button className={!next ? "book-gold" : undefined} onClick={p.onReturnTitle}>Lobby</button>
       </div>
     </section>
   </div>;

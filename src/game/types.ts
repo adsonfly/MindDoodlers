@@ -89,6 +89,7 @@ export interface InputState {
 }
 
 export interface HudSnapshot {
+  hearts?: number;
   activeLevel: ActiveLevel;
   phase: GamePhase;
   objective: string;

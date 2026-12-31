@@ -9,6 +9,7 @@ import { formatChaseClock } from "./level4/level4Logic";
 import type { Level4State } from "./level4/types";
 import type { ActiveLevel, HudSnapshot, InputState } from "./types";
 import { WorldMap } from "./WorldMap";
+import { MAX_CHANCE_HEARTS, outOfHearts } from "./progressStorage";
 import { steps } from "./level5/guide";
 import "./adventure.css";
 import { ArmourBar, DuelControls } from "./level6/DuelHud";
@@ -97,7 +98,7 @@ function missionHint(hud: HudSnapshot) {
 function Mission({ hud }: {hud: HudSnapshot}) {
   if (hud.activeLevel===6 && hud.level6) {
     if(hud.level6.duel)return <ArmourBar fight={hud.level6.duel} hearts={hud.level6.hearts}/>;
-    const {stage,ready,hearts,danger,flying,secret}=hud.level6;
+    const {stage,ready,hearts,danger,secret}=hud.level6;
     const area=stage==="soar"?"Sky passage":stage==="wire"?"Silent mill":"Hanging garden";
     return <div className="gate-mission sky-mission" data-testid="sky-objective" data-storm={danger}>
       <div>
@@ -105,7 +106,7 @@ function Mission({ hud }: {hud: HudSnapshot}) {
         <strong>{hud.objective}</strong>
       </div>
       <div className="sky-score">
-        {flying && <span aria-label={hearts+" kite hearts"}>{"♥".repeat(hearts)}{"♡".repeat(3-hearts)}</span>}
+        <span data-hearts={hearts} aria-label={hearts+" hearts"}>{"♥".repeat(hearts)}{"♡".repeat(MAX_CHANCE_HEARTS-hearts)}</span>
         <b>♦ {hud.orbsCollected}{secret?" ★":""}</b>
       </div>
     </div>;
@@ -118,10 +119,13 @@ function Mission({ hud }: {hud: HudSnapshot}) {
         <small>STEP {step} / {steps}<b>{ready?"In reach":jump?"Jump now":distance+" m"}</b></small>
         <strong>{hud.objective}</strong>
       </div>
+      <span className="gate-life" data-hearts={hud.hearts} aria-label={hud.hearts+" hearts"}>
+        {"♥".repeat(hud.hearts ?? 0)}{"♡".repeat(MAX_CHANCE_HEARTS-(hud.hearts ?? 0))}
+      </span>
     </div>;
   }
   const {level2: l2, level3: l3, level4: l4} = hud;
-  const stats = l2 ?? l3 ?? l4;
+  const stats = l2 ?? l3 ?? l4 ?? (hud.hearts !== undefined ? { playerHp: hud.hearts, playerMaxHp: MAX_CHANCE_HEARTS, hudMode: "explore" } : null);
   const progress = l2?.hudMode === "chase" ?
     {label: `Obstacle ${l2.chaseObstacleIndex}/${l2.chaseObstaclesTotal}`, value:l2.chaseProgress, right:l2.chaseSpeed+" m/s"} :
     l3?.hudMode === "ascent" ? {label:"Tier "+l3.ascentTier+"/3", value:l3.ascentProgress, right:"Clockwork"} :
@@ -192,8 +196,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   const l2 = hud.activeLevel === 2 ? hud.level2 : null;
   const l3 = hud.activeLevel === 3 ? hud.level3 : null;
   const l4 = hud.activeLevel === 4 ? hud.level4 : null;
-  const isCinematic = hud.phase === "opening" || hud.phase === "cutscene";
-  const isOutOfHearts = Boolean(l2?.outOfHearts || l3?.outOfHearts || l4?.outOfHearts);
+  const isCinematic = !outOfHearts(hud) && (hud.phase === "opening" || hud.phase === "cutscene");
+  const isOutOfHearts = outOfHearts(hud);
   const controlsVisible = hud.phase === "playing" && !isOutOfHearts && !paused;
   const runner = l4?.state === "OZ_CHASE" || l4?.state === "TRAP_ESCAPE";
   const [sensitivity, setSensitivity] = useState(1);
@@ -378,7 +382,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
     <div className="adventure" style={{position:"absolute",inset:0,pointerEvents:"none",overflow:"hidden"}}>
       {hud.phase === "title" && (
         <WorldMap savedLevel={savedLevel} play={[onStartDirect, onStartLevel2, onStartLevel3, onStartLevel4, () => onStartLevel5(), () => onStartLevel6()]}
-          story={onStartStory} muted={muted} toggleMute={toggleMute} />
+          story={onStartStory} settings={{ isMobile, renderSize, fpsCap, graphicsQuality, onSelectGraphicsQuality,
+            onToggleFps, sensitivity, setSensitivity, muted, toggleMute }} />
       )}
       {/* ================= CINEMATIC OVERLAY (LEVEL 1 & LEVEL 2) ================= */}
       {runner && l4 && <RunnerHud data={l4} input={touchInputRef} paused={paused}

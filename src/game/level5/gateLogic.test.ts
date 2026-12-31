@@ -6,8 +6,8 @@ import { fresh, HEIGHT, readGate, writeGate, type Goal } from "./gateLogic";
 
 const idle: InputState={moveX:0,moveY:0,camDeltaPitch:0,camDeltaYaw:0,sprint:false,jumpPressed:false,interactPressed:false};
 function memory(){
-  let data:string|null=null;
-  return {getItem:()=>data,setItem:(_key:string,value:string)=>{data=value;}};
+  const data=new Map<string,string>();
+  return {getItem:(key:string)=>data.get(key)??null,setItem:(key:string,value:string)=>{data.set(key,value);}};
 }
 
 for (const fps of [30,60,120]) test(`Full crossing at ${fps} fps using only player controls`,()=>{
@@ -111,6 +111,26 @@ test("Skipping the rescue and restoring a half-finished lift never strands the c
   next.finishFilm();
   assert.equal(new GateRun(false,undefined,storage).stage,"lift");
 });
+test("Three falls stop the gate run and preserve its checkpoint through a reload",()=>{
+  const store=memory();
+  writeGate({...fresh(),stage:"cross"},store);
+  const r=new GateRun(false,undefined,store);
+  for(const left of [2,1,0]){
+    r.p.pos.y=HEIGHT+4;
+    r.advance(1/60,idle);
+    r.restore();
+    assert.equal(r.hearts,left);
+  }
+  const paused=new GateRun(false,undefined,store);
+  assert.equal(paused.hearts,0);
+  const frozen=JSON.stringify(paused);
+  paused.advance(1/30,{...idle,moveY:1});
+  assert.equal(JSON.stringify(paused),frozen);
+  paused.revive();
+  assert.equal(paused.hearts,3);
+  assert.equal(paused.stage,"cross");
+});
+
 test("Malformed saves, restart, skip, and pause",()=>{
   const storage=memory();
   storage.setItem("","{");
