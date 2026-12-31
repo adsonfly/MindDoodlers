@@ -1,8 +1,8 @@
 /**
- * Persistent Level & Hearts Progress Storage (`src/game/progressStorage.ts`).
+ * Chapter progress and hearts Progress Storage (`src/game/progressStorage.ts`).
  *
  * Pure, unit-testable state transitions backed by localStorage:
- *  - Remembers the player's current unlocked level (1 or 2) across sessions & game overs
+ *  - Remembers the player's furthest chapter across sessions & game overs
  *    until the user explicitly clears app localStorage.
  *  - Enforces strict 3-heart chance lifecycle:
  *      - Every obstacle collision / defeat consumes 1 heart (chance over).
@@ -21,6 +21,9 @@ export interface PlayerProgressData {
   level1Completed: boolean;
   level2Completed?: boolean;
   level3Completed?: boolean;
+  level4Completed?: boolean;
+  level5Completed?: boolean;
+  level6Completed?: boolean;
   level2Hearts: number;
   totalAdsClaimed: number;
 }
@@ -73,6 +76,9 @@ export function loadPlayerProgress(storage?: StorageLike): PlayerProgressData {
       level1Completed: Boolean(parsed.level1Completed),
       level2Completed: Boolean(parsed.level2Completed),
       level3Completed: Boolean(parsed.level3Completed),
+      level4Completed: parsed.level4Completed === true,
+      level5Completed: parsed.level5Completed === true,
+      level6Completed: parsed.level6Completed === true,
       level2Hearts: hearts,
       totalAdsClaimed: typeof parsed.totalAdsClaimed === "number" ? Math.max(0, parsed.totalAdsClaimed) : 0,
     };
@@ -87,6 +93,9 @@ export function savePlayerProgress(data: PlayerProgressData, storage?: StorageLi
     level1Completed: Boolean(data.level1Completed),
     level2Completed: Boolean(data.level2Completed),
     level3Completed: Boolean(data.level3Completed),
+    level4Completed: data.level4Completed === true,
+    level5Completed: data.level5Completed === true,
+    level6Completed: data.level6Completed === true,
     level2Hearts: Math.max(0, Math.min(MAX_CHANCE_HEARTS, Math.floor(data.level2Hearts))),
     totalAdsClaimed: Math.max(0, Math.floor(data.totalAdsClaimed)),
   };
@@ -117,6 +126,20 @@ export function setPersistedCurrentLevel(
     },
     storage,
   );
+}
+
+/** Only an actual ending earns a seal. Selecting a later map pin is not a win. */
+export function completeChapter(level: ActiveLevel, storage?: StorageLike): PlayerProgressData {
+  const previous = loadPlayerProgress(storage);
+  return savePlayerProgress({
+    ...previous,
+    currentLevel: Math.max(previous.currentLevel, Math.min(6, level + 1)) as ActiveLevel,
+    [`level${level}Completed`]: true,
+  }, storage);
+}
+
+export function isCleared(progress: PlayerProgressData, level: ActiveLevel): boolean {
+  return progress[`level${level}Completed`] === true;
 }
 
 export interface HeartCollisionResult {

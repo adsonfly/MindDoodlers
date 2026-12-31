@@ -31,6 +31,7 @@ import {
   triggerChainDetonation,
 } from "../chainCombat";
 import { GameDoodleActor, HERO_OUTFIT } from "../character";
+import { groundMode, walkTilt } from "../heroMotion";
 import { CombatVfxPool, createSlashArcMesh, updateSlashArcMesh } from "../combatVfx";
 import {
   GRAVITY_PULSE_COOLDOWN,
@@ -40,7 +41,7 @@ import {
   stepPulseShield,
   type PulseShieldState,
 } from "../level2/obstacles";
-import { ALTAR_Z, TERRACE, FINALE_TIME, SOCKET_TIME, moveInSanctuary, restorationAt } from "./altarMotion";
+import { ALTAR_Z, TERRACE, FINALE_TIME, SOCKET_TIME, isSanctuaryRun, moveInSanctuary, restorationAt } from "./altarMotion";
 import {
   MAX_CHANCE_HEARTS,
   claimRewardedAdHearts,
@@ -328,7 +329,7 @@ export class Level04Controller {
   }
 
   startFresh(): void {
-    const prog = loadPlayerProgress();
+    const prog = restartSameLevelWithoutAd(4);
     this.playerHp = Math.max(1, prog.level2Hearts);
     this.outOfHearts = prog.level2Hearts <= 0;
     this.outReason = null;
@@ -576,7 +577,6 @@ export class Level04Controller {
   }
 
   restartFromStartAfterDecliningAd(): void {
-    restartSameLevelWithoutAd(4);
     this.startFresh();
   }
 
@@ -1223,13 +1223,14 @@ export class Level04Controller {
       camera.lookAt(aim);
 
       const pulse = this.altarSealBroken && this.sealAge < .46;
-      const moving = p.speedRatio > .068;
-      const running = p.speedRatio > .57 && Math.cos(p.yaw) < -.52;
+      const moving = groundMode(p.speedRatio) === "walk";
+      const running = isSanctuaryRun(p);
       const leap = THREE.MathUtils.clamp(.4 - p.vel.y * .052, 0, .8);
       const wave = Math.sin(p.walkPhase * Math.PI * 2);
       this.hero.update({
         pos, yaw: pulse ? Math.PI : p.yaw, gravDir: -1, camPos: camera.position,
-        visualRoll: p.grounded && moving ? .018 * wave : 0,
+        visualRoll: p.grounded && running ? .018 * wave : 0,
+        tilt: p.grounded && moving && !running ? walkTilt(p.speedRatio) : 0,
         mode: !p.grounded ? "trailLeap" : moving ? running ? "trailRun" : "walk" : pulse ? "sealCast" : "stand",
         phase: !p.grounded ? leap : moving ? p.walkPhase : pulse ? .8 * this.sealAge / .46 : 0,
         expr: pulse ? "focus" : "happy", squash: p.squash, timeSec: this.elapsedSec,

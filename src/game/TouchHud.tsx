@@ -1,6 +1,6 @@
 /** Landscape controls, world map, action prompts and chapter results. */
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { getPresetDisplayName } from "../engine/performanceManager";
+import { ChapterResults, PauseMenu } from "./ChapterMenu";
 import type { GraphicsQuality } from "../engine/style_core";
 import { sound } from "./audio";
 import type { Level2State } from "./level2/types";
@@ -14,7 +14,7 @@ import "./adventure.css";
 import { ArmourBar, DuelControls } from "./level6/DuelHud";
 import { RunnerHud } from "./level4/RunnerHud";
 
-interface TouchHudProps {
+export interface TouchHudProps {
   hud: HudSnapshot;
   savedLevel?: ActiveLevel;
   paused: boolean;
@@ -59,8 +59,8 @@ const HeartPip: React.FC<{ filled: boolean }> = React.memo(({ filled }) => (
 function missionText(hud: HudSnapshot): string {
   const {level2: town, level3: tower, level4: rift} = hud;
   if (hud.activeLevel === 1) {
-    if (hud.gravDir > 0) return "↑ Cross upside down";
-    return hud.objective.includes("Tower") ? "Wake the tower" : "Cross the canyon";
+    if (hud.gravDir > 0) return "Cross the ceiling";
+    return hud.objective.includes("Tower") ? "Wake the tower" : "Reach the blue flower";
   }
   if (town?.state === "TOWN_EXPLORE") return "Inspect the glowing Core";
   if (town?.state === "SLIDE_CHASE") return town.chaseZoneLabel ?? "Follow the thief";
@@ -80,8 +80,8 @@ function missionText(hud: HudSnapshot): string {
 function missionHint(hud: HudSnapshot) {
   if (hud.nearbyInteractable || !hud.hint) return null;
   if (hud.activeLevel>=5) return hud.hint;
-  if (hud.activeLevel === 1) return hud.gravDir > 0 ? "Jump toward the gold flower" :
-    hud.objective.includes("Tower") ? "Stand on the glowing rune" : "Find the blue flower";
+  if (hud.activeLevel === 1) return hud.gravDir > 0 ? "Jump toward the gold crystal" :
+    hud.objective.includes("Tower") ? "Stand on the glowing rune" : "Step onto the blue circle";
   if (hud.level4?.state === "OZ_CHASE") {
     if (hud.level4.pendingTurnDir) return hud.level4.pendingTurnDir === "left" ? "◀ TURN LEFT!" : "TURN RIGHT! ▶";
     return hud.hint;
@@ -89,7 +89,7 @@ function missionHint(hud: HudSnapshot) {
   if (hud.level4?.state === "TRAP_ESCAPE" || hud.level4?.state === "ALTAR_FINALE") return hud.hint;
   if (hud.level3?.state === "CLOCKWORK_ASCENT") return "Pulse slows pendulums";
   if (hud.level3?.state === "TOWER_COURTYARD") return hud.level3.relaysActivated < 2 ? "Visit both gold rings" : null;
-  if (hud.level2?.state === "TOWN_EXPLORE") return null;
+  if (hud.level2?.state === "TOWN_EXPLORE") return "Follow the path to the town square";
   if (hud.level2?.hudMode === "explore") return hud.hint;
   return null;
 }
@@ -124,7 +124,7 @@ function Mission({ hud }: {hud: HudSnapshot}) {
   const stats = l2 ?? l3 ?? l4;
   const progress = l2?.hudMode === "chase" ?
     {label: `Obstacle ${l2.chaseObstacleIndex}/${l2.chaseObstaclesTotal}`, value:l2.chaseProgress, right:l2.chaseSpeed+" m/s"} :
-    l3?.hudMode === "ascent" ? {label:"Tier "+l3.ascentTier+"/3", value:l3.ascentProgress, right:l3.checkpoint} :
+    l3?.hudMode === "ascent" ? {label:"Tier "+l3.ascentTier+"/3", value:l3.ascentProgress, right:"Clockwork"} :
     l4?.state === "OZ_CHASE" ? {
       label: `Biome ${l4.biomeIndex + 1}/5 · ${l4.biomeName}`,
       value: l4.chaseProgress ?? 0,
@@ -180,7 +180,6 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   onReturnTitle,
 }) => {
   const [muted, setMuted] = useState(sound.isMuted());
-  const [skyVolume, setSkyVolume] = useState(sound.skyVolume);
 
   const joyPadRef = useRef<HTMLDivElement | null>(null);
   const joyKnobRef = useRef<HTMLDivElement | null>(null);
@@ -231,8 +230,10 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   const resetAllTouchControls = useCallback(() => {
     resetJoy();
     camPointerId.current = null;
-    touchInputRef.current.attackHeld = false;
-    touchInputRef.current.duckHeld = false;
+    const input = touchInputRef.current;
+    input.attackHeld = input.duckHeld = input.duckPressed = input.attackPressed = false;
+    input.dodgePressed = input.gravityPulsePressed = input.jumpPressed = input.interactPressed = false;
+    input.camDeltaYaw = input.camDeltaPitch = 0;
   }, [resetJoy, touchInputRef]);
 
   // CRITICAL FOR MOBILE: Whenever HUD hides (cutscenes, pause, AdMob modal)
@@ -368,13 +369,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
     camPointerId.current = null;
   };
 
-  const formatTime = (sec: number) => {
-    const s = Math.max(0, Math.floor(sec));
-    const m = Math.floor(s / 60);
-    const rem = s % 60;
-    return `${m}:${rem.toString().padStart(2, "0")}`;
-  };
-
+  const chapterActions = { hud, onStartLevel2, onStartLevel3, onStartLevel4,
+    onStartLevel5, onStartLevel6, onReplay, onReturnTitle };
   const hint = missionHint(hud);
   const isFlip = hud.nearbyInteractable?.kind === "gravity_flower" || hud.nearbyInteractable?.kind === "restore_crystal";
   const combat = (l2 ?? l3 ?? l4)?.hudMode === "combat";
@@ -447,7 +443,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
               right: "max(18px, env(safe-area-inset-right))",
               pointerEvents: "auto",
               padding: "8px 16px",
-              fontSize: 13,
+              minHeight: 44,
+              fontSize: 14,
             }}
           >
             {hud.phase === "opening" ? "Skip Story ⏭" : "Skip ⏭"}
@@ -480,7 +477,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
       )}
 
       {/* ================= PLAYING HUD (LEVEL 1, LEVEL 2 & LEVEL 3) ================= */}
-      {hud.phase === "playing" && !runner && !isOutOfHearts && (
+      {controlsVisible && !runner && (
         <>
           {/* Right-side Touch Camera Drag Pad (Explore, Ascent & Combat modes) */}
           {!hud.level6?.flying && (!l2 || l2.hudMode !== "chase") && (
@@ -1008,681 +1005,12 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
         </>
       )}
 
-      {/* ================= PAUSE & CHAPTER MENU MODAL ================= */}
       {paused && hud.phase === "playing" && (
-        <div
-          onClick={onTogglePause}
-          style={{
-            position: "absolute",
-            inset: 0,
-            pointerEvents: "auto",
-            background: "rgba(7, 11, 22, 0.82)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <div
-            className="pause-sheet"
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: "#121726",
-              border: "2px solid #2d364d",
-              borderRadius: 16,
-              padding: "16px 18px",
-              width: "min(330px, 90vw)",
-              maxHeight: "90vh",
-              overflowY: "auto",
-              display: "flex",
-              flexDirection: "column",
-              gap: 7,
-              color: "#f8fafc",
-            }}
-          >
-            <div style={{ fontSize: 17, fontWeight: 900, textAlign: "center", marginBottom: 4 }}>
-              {hud.activeLevel === 6 ? "Above the Clouds · Paused" : hud.activeLevel === 5 ? "The Forbidden Gate · Paused" : hud.activeLevel === 4
-                ? "Level 4 · Paused"
-                : hud.activeLevel === 3
-                  ? "Level 3 · Paused"
-                  : hud.activeLevel === 2
-                    ? "Level 2 · Paused"
-                    : "Level 1 · Paused"}
-            </div>
-            <div className="key-guide">
-              {hud.level6?.duel ? "WASD to fly · Hold J to fire · K to roll · Q to shield · E for Ultimate" : hud.level6?.flying ? "A / D to steer · W / S to climb or dive · Space for Gust" : "WASD to move · Space to jump · E to interact"}
-              {hud.activeLevel > 1 && hud.activeLevel < 5 && <><br/>Q for Pulse · J to attack · K to dodge · C to duck</>}
-            </div>
-            <button onClick={onTogglePause} style={{ ...menuBtnStyle, background: "#0284c7", borderColor: "#38bdf8" }}>
-              Resume
-            </button>
-            <div className="graphics-picker" role="group" aria-label="Graphics">
-              <div>Graphics <output aria-label="Render resolution">{renderSize}</output></div>
-              {(["low", "medium", "high"] as const).map((q, i) => (
-                <button key={q} type="button" aria-pressed={graphicsQuality === q}
-                  onClick={() => onSelectGraphicsQuality(q)}
-                  title={isMobile ? ["Battery saver", "720p target", "1080p target"][i] : getPresetDisplayName(q)}>
-                  {isMobile ? ["Low", "HD", "Full HD"][i] : ["Low", "Balanced", "High"][i]}
-                </button>
-              ))}
-            </div>
-            <button
-              onClick={() => {
-                onRespawn();
-                onTogglePause();
-              }}
-              style={menuBtnStyle}
-            >
-              Respawn at Checkpoint
-            </button>
-            {hud.activeLevel >= 5 ? null : hud.activeLevel === 4 ? (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                {runner && <label style={{color: "white", display:"flex", gap:12, alignItems:"center",gridColumn:"1 / -1",padding:8}}>Tilt sensitivity
-                  <input aria-label="Tilt sensitivity" type="range" min={0.55} max={1.8} step={0.05}
-                    value={sensitivity} onChange={e=>setSensitivity(Number(e.target.value))}/>
-                </label>}
-                <button
-                  onClick={() => {
-                    onJumpLevel4("CAVE_HEIST");
-                  }}
-                  style={smallMenuBtnStyle}
-                >
-                  Cave Heist
-                </button>
-                <button
-                  onClick={() => {
-                    onJumpLevel4("OZ_CHASE", 0);
-                  }}
-                  style={smallMenuBtnStyle}
-                >
-                  Enchanted Forest
-                </button>
-                <button
-                  onClick={() => {
-                    onJumpLevel4("OZ_CHASE", 1);
-                  }}
-                  style={smallMenuBtnStyle}
-                >
-                  Emerald Highlands
-                </button>
-                <button
-                  onClick={() => {
-                    onJumpLevel4("OZ_CHASE", 2);
-                  }}
-                  style={smallMenuBtnStyle}
-                >
-                  Forgotten Kingdom
-                </button>
-                <button
-                  onClick={() => {
-                    onJumpLevel4("OZ_CHASE", 3);
-                  }}
-                  style={smallMenuBtnStyle}
-                >
-                  Sky Kingdom
-                </button>
-                <button
-                  onClick={() => {
-                    onJumpLevel4("OZ_CHASE", 4);
-                  }}
-                  style={smallMenuBtnStyle}
-                >
-                  Trapbridge
-                </button>
-                <button
-                  onClick={() => {
-                    onJumpLevel4("TRAP_ESCAPE");
-                  }}
-                  style={smallMenuBtnStyle}
-                >
-                  Trap Scene
-                </button>
-                <button
-                  onClick={() => {
-                    onJumpLevel4("ALTAR_FINALE");
-                  }}
-                  style={smallMenuBtnStyle}
-                >
-                  Altar Finale
-                </button>
-              </div>
-            ) : hud.activeLevel === 3 ? (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                <button
-                  onClick={() => {
-                    onJumpLevel3("TOWER_COURTYARD");
-                    onTogglePause();
-                  }}
-                  style={smallMenuBtnStyle}
-                >
-                  Courtyard
-                </button>
-                <button
-                  onClick={() => {
-                    onJumpLevel3("CLOCKWORK_ASCENT");
-                    onTogglePause();
-                  }}
-                  style={smallMenuBtnStyle}
-                >
-                  Clockwork Ascent
-                </button>
-                <button
-                  onClick={() => {
-                    onJumpLevel3("GIANT_AWAKENING");
-                    onTogglePause();
-                  }}
-                  style={smallMenuBtnStyle}
-                >
-                  Awakening
-                </button>
-                <button
-                  onClick={() => {
-                    onJumpLevel3("GIANT_BOSS");
-                    onTogglePause();
-                  }}
-                  style={smallMenuBtnStyle}
-                >
-                  Sleeping Giant
-                </button>
-                <button
-                  onClick={() => {
-                    onTogglePause();
-                    onStartLevel4();
-                  }}
-                  style={{ ...smallMenuBtnStyle, gridColumn: "1 / -1", background: "#6d28d9", borderColor: "#c4b5fd" }}
-                >
-                  Switch to Level 4: The Stolen Diamond
-                </button>
-              </div>
-            ) : hud.activeLevel === 2 ? (
-              <>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                  <button
-                    onClick={() => {
-                      onJumpLevel2("TOWN_EXPLORE");
-                      onTogglePause();
-                    }}
-                    style={smallMenuBtnStyle}
-                  >
-                    Town Square
-                  </button>
-                  <button
-                    onClick={() => {
-                      onJumpLevel2("SLIDE_CHASE", 1);
-                      onTogglePause();
-                    }}
-                    style={smallMenuBtnStyle}
-                  >
-                    Tunnel Chase
-                  </button>
-                  <button
-                    onClick={() => {
-                      onJumpLevel2("THIEF_COMBAT");
-                      onTogglePause();
-                    }}
-                    style={smallMenuBtnStyle}
-                  >
-                    Thief Fight
-                  </button>
-                  <button
-                    onClick={() => {
-                      onJumpLevel2("BOSS_COMBAT");
-                      onTogglePause();
-                    }}
-                    style={smallMenuBtnStyle}
-                  >
-                    Guardian Boss
-                  </button>
-                </div>
-                <button
-                  onClick={() => {
-                    onTogglePause();
-                    onStartLevel3();
-                  }}
-                  style={menuBtnStyle}
-                >
-                  Switch to Level 3: The Sleeping Giant
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  onClick={() => {
-                    onTogglePause();
-                    onStartLevel2();
-                  }}
-                  style={menuBtnStyle}
-                >
-                  Switch to Level 2: Underground Pursuit
-                </button>
-                <button
-                  onClick={() => {
-                    onTogglePause();
-                    onStartLevel3();
-                  }}
-                  style={menuBtnStyle}
-                >
-                  Switch to Level 3: The Sleeping Giant
-                </button>
-              </>
-            )}
-            <button onClick={onToggleFps} style={menuBtnStyle}>
-              Frame Cap: {fpsCap} FPS
-            </button>
-            {hud.activeLevel === 6 && (
-              <label style={{ display: "flex", alignItems: "center", gap: 10, padding: "4px 8px", fontSize: 14 }}>
-                Music
-                <input type="range" min="0" max="100" step="1" aria-label="Level 6 music volume"
-                  style={{ flex: 1, minWidth: 0, height: 30, accentColor: "#faca64" }}
-                  value={skyVolume} onChange={event => {
-                    sound.skyVolume = event.currentTarget.valueAsNumber;
-                    setSkyVolume(sound.skyVolume);
-                  }} />
-                <span style={{ minWidth: 40, textAlign: "right" }}>{skyVolume ? skyVolume + "%" : "Off"}</span>
-              </label>
-            )}
-            <button onClick={toggleMute} style={menuBtnStyle}>
-              {muted ? "Audio: Muted" : "Audio: On"}
-            </button>
-            <button
-              onClick={() => {
-                onTogglePause();
-                if (hud.activeLevel === 6) onStartLevel6(true);
-                else if (hud.activeLevel === 5) onStartLevel5(true);
-                else if (hud.activeLevel === 4) onStartLevel4();
-                else if (hud.activeLevel === 3) onStartLevel3();
-                else if (hud.activeLevel === 2) onStartLevel2();
-                else onReplay();
-              }}
-              style={menuBtnStyle}
-            >
-              Restart Level {hud.activeLevel}
-            </button>
-            <button
-              onClick={() => {
-                onTogglePause();
-                onReturnTitle();
-              }}
-              style={menuBtnStyle}
-            >
-              Title Screen
-            </button>
-          </div>
-        </div>
+        <PauseMenu {...chapterActions} {...{onRespawn, onTogglePause, onToggleFps, onSelectGraphicsQuality,
+          onJumpLevel2, onJumpLevel3, onJumpLevel4, graphicsQuality, renderSize, fpsCap, isMobile,
+          sensitivity, setSensitivity, muted, toggleMute}} objective={missionText(hud)} />
       )}
-
-      {/* ================= LEVEL COMPLETE OVERLAY (LEVEL 1, LEVEL 2 & LEVEL 3) ================= */}
-      {hud.phase === "complete" && (
-        <div
-          className="results"
-          style={{
-            position: "absolute",
-            inset: 0,
-            pointerEvents: "auto",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(9, 13, 24, 0.88)",
-            color: "#f8fafc",
-            textAlign: "center",
-            padding: 24,
-          }}
-        >
-          {hud.activeLevel === 6 && hud.level6 ? (
-            <section className="gate-results">
-              <small>CHAPTER SIX COMPLETE</small>
-              <h2>Above the Clouds</h2>
-              <p>Raven was protecting the islands. Now you need each other to save them.</p>
-              <div className="gate-stats">
-                <b>{formatTime(hud.elapsedSec)}<small>TIME</small></b>
-                <b>{hud.orbsCollected} / {hud.orbsTotal}<small>WIND RINGS</small></b>
-                <b>{hud.level6.secret?1:0} / 1<small>SECRET</small></b>
-              </div>
-              <p>Next in the story · The Broken Windmill</p>
-              <div><button data-testid="replay-level6" onClick={()=>onStartLevel6(true)}>Replay Level 6</button>
-                <button onClick={onReturnTitle}>World map</button></div>
-            </section>
-          ) : hud.activeLevel === 5 && hud.level5 ? (
-            <section className="gate-results">
-              <small>CHAPTER FIVE COMPLETE</small>
-              <h2>The child is safe.</h2>
-              <p>The sanctuary glows below. Above the clouds, the last windmill falls silent.</p>
-              <div className="gate-stats">
-                <b>{formatTime(hud.elapsedSec)}<small>TIME</small></b>
-                <b>{hud.level5.falls}<small>FALLS</small></b>
-                <b>{hud.orbsCollected} / 1<small>SECRET</small></b>
-              </div>
-              <div><button data-testid="continue-level6-btn" onClick={()=>onStartLevel6()}>Above the Clouds →</button>
-                <button data-testid="replay-level5" onClick={()=>onStartLevel5(true)}>Replay Level 5</button>
-                <button onClick={onReturnTitle}>World map</button></div>
-            </section>
-          ) : hud.activeLevel === 4 && l4 ? (
-            <>
-              <div style={{ fontSize: 12, fontWeight: 800, color: "#c4b5fd", letterSpacing: 2.5 }}>
-                LEVEL 4 COMPLETE · THE STOLEN DIAMOND
-              </div>
-              <h2 style={{ margin: "6px 0 8px", fontSize: "clamp(26px, 4.5vw, 44px)", fontWeight: 900 }}>
-                The diamond is home!
-              </h2>
-              <p style={{ margin: "0 0 20px", maxWidth: 540, color: "#cbd5e1", fontSize: 15, lineHeight: 1.5 }}>
-                {l4.stumbleCount > 0 ? "The sanctuary shines again. Can you escape without a stumble?"
-                  : l4.shardsCollected > 0 ? "No stumbles! Can you collect more shards on your next run?"
-                  : "The seal is broken and the sanctuary shines again."}
-              </p>
-              <div style={{ display: "flex", gap: 14, marginBottom: 24, flexWrap: "wrap", justifyContent: "center" }}>
-                <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>CLEAR TIME</div>
-                  <div style={{ fontSize: 20, fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>
-                    {formatTime(hud.elapsedSec)}
-                  </div>
-                </div>
-                <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>SHARDS</div>
-                  <div style={{ fontSize: 20, fontWeight: 900, color: "#38bdf8", fontVariantNumeric: "tabular-nums" }}>
-                    {l4.shardsCollected}
-                  </div>
-                </div>
-                <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>STUMBLES</div>
-                  <div style={{ fontSize: 20, fontWeight: 900, color: "#fde047", fontVariantNumeric: "tabular-nums" }}>
-                    {l4.stumbleCount}
-                  </div>
-                </div>
-              </div>
-              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", justifyContent: "center" }}>
-                <button data-testid="continue-level5-btn" style={menuBtnStyle}
-                  onClick={() => {sound.unlock();onStartLevel5();}}>Continue to The Forbidden Gate →</button>
-                <button
-                  data-start="true"
-                  onClick={() => {
-                    sound.unlock();
-                    onStartLevel4();
-                  }}
-                  style={{
-                    background: "#6d28d9",
-                    color: "#fff",
-                    border: "2px solid #c4b5fd",
-                    borderRadius: 12,
-                    padding: "13px 28px",
-                    fontSize: 15,
-                    fontWeight: 800,
-                    cursor: "pointer",
-                  }}
-                >
-                  Replay Level 4
-                </button>
-                <button
-                  onClick={onReturnTitle}
-                  style={{
-                    background: "rgba(30, 41, 59, 0.9)",
-                    color: "#f1f5f9",
-                    border: "1.5px solid rgba(255,255,255,0.28)",
-                    borderRadius: 12,
-                    padding: "13px 24px",
-                    fontSize: 15,
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  Title Screen
-                </button>
-              </div>
-            </>
-          ) : hud.activeLevel === 3 && l3 ? (
-            <>
-              <div style={{ fontSize: 12, fontWeight: 800, color: "#38bdf8", letterSpacing: 2.5 }}>
-                LEVEL 3 COMPLETE · CHAPTER FINALE
-              </div>
-              <h2 style={{ margin: "6px 0 8px", fontSize: "clamp(26px, 4.5vw, 44px)", fontWeight: 900 }}>
-                The Sleeping Giant Pacified!
-              </h2>
-              <p style={{ margin: "0 0 20px", maxWidth: 520, color: "#cbd5e1", fontSize: 15, lineHeight: 1.5 }}>
-                The Gravity Stabilizer Core shines atop the Grand Clock Pedestal. Beyond the healed clouds opens the sky-portal to{" "}
-                <strong style={{ color: "#c4b5fd" }}>Level 4: The Stolen Diamond</strong>.
-              </p>
-              <div style={{ display: "flex", gap: 14, marginBottom: 24, flexWrap: "wrap", justifyContent: "center" }}>
-                <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>CLEAR TIME</div>
-                  <div style={{ fontSize: 20, fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>
-                    {formatTime(hud.elapsedSec)}
-                  </div>
-                </div>
-                <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>ASCENT HITS</div>
-                  <div style={{ fontSize: 20, fontWeight: 900, color: "#38bdf8", fontVariantNumeric: "tabular-nums" }}>
-                    {l3.ascentHitsTaken}
-                  </div>
-                </div>
-                <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>BOSS RETRIES</div>
-                  <div style={{ fontSize: 20, fontWeight: 900, color: "#fde047", fontVariantNumeric: "tabular-nums" }}>
-                    {l3.bossRetries}
-                  </div>
-                </div>
-              </div>
-              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", justifyContent: "center" }}>
-                <button
-                  data-start="true"
-                  data-testid="continue-level4-btn"
-                  onClick={() => {
-                    sound.unlock();
-                    onStartLevel4();
-                  }}
-                  style={{
-                    background: "#6d28d9",
-                    color: "#fff",
-                    border: "2px solid #c4b5fd",
-                    borderRadius: 12,
-                    padding: "13px 28px",
-                    fontSize: 16,
-                    fontWeight: 800,
-                    cursor: "pointer",
-                    boxShadow: "0 8px 24px rgba(109, 40, 217, 0.45)",
-                  }}
-                >
-                  Continue to Level 4: The Stolen Diamond →
-                </button>
-                <button
-                  onClick={() => {
-                    sound.unlock();
-                    onStartLevel3();
-                  }}
-                  style={{
-                    background: "#0284c7",
-                    color: "#fff",
-                    border: "2px solid #7dd3fc",
-                    borderRadius: 12,
-                    padding: "13px 22px",
-                    fontSize: 15,
-                    fontWeight: 800,
-                    cursor: "pointer",
-                  }}
-                >
-                  Replay Level 3
-                </button>
-                <button
-                  onClick={onReturnTitle}
-                  style={{
-                    background: "rgba(30, 41, 59, 0.9)",
-                    color: "#f1f5f9",
-                    border: "1.5px solid rgba(255,255,255,0.28)",
-                    borderRadius: 12,
-                    padding: "13px 24px",
-                    fontSize: 15,
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  Title Screen
-                </button>
-              </div>
-            </>
-          ) : hud.activeLevel === 2 && l2 ? (
-            <>
-              <div style={{ fontSize: 12, fontWeight: 800, color: "#f87171", letterSpacing: 2.5 }}>
-                LEVEL 2 COMPLETE
-              </div>
-              <h2 style={{ margin: "6px 0 8px", fontSize: "clamp(26px, 4.5vw, 44px)", fontWeight: 900 }}>
-                The Underground Pursuit Cleared!
-              </h2>
-              <p style={{ margin: "0 0 20px", maxWidth: 500, color: "#cbd5e1", fontSize: 15, lineHeight: 1.5 }}>
-                The Gravity Stabilizer Core is safe in your hands—but the distant Clock Tower is glowing crimson red.
-                <br />
-                <strong style={{ color: "#fca5a5" }}>Next: Level 3 — The Sleeping Giant</strong>
-              </p>
-              <div style={{ display: "flex", gap: 14, marginBottom: 24, flexWrap: "wrap", justifyContent: "center" }}>
-                <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>CLEAR TIME</div>
-                  <div style={{ fontSize: 20, fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>
-                    {formatTime(hud.elapsedSec)}
-                  </div>
-                </div>
-                <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>CHASE HITS</div>
-                  <div style={{ fontSize: 20, fontWeight: 900, color: "#38bdf8", fontVariantNumeric: "tabular-nums" }}>
-                    {l2.chaseHitsTaken}
-                  </div>
-                </div>
-                <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>BOSS RETRIES</div>
-                  <div style={{ fontSize: 20, fontWeight: 900, color: "#fde047", fontVariantNumeric: "tabular-nums" }}>
-                    {l2.bossRetries}
-                  </div>
-                </div>
-              </div>
-              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", justifyContent: "center" }}>
-                <button
-                  data-start="true"
-                  data-testid="continue-level3-btn"
-                  onClick={() => {
-                    sound.unlock();
-                    onStartLevel3();
-                  }}
-                  style={{
-                    background: "#dc2626",
-                    color: "#fff",
-                    border: "2px solid #fca5a5",
-                    borderRadius: 12,
-                    padding: "13px 28px",
-                    fontSize: 16,
-                    fontWeight: 800,
-                    cursor: "pointer",
-                    boxShadow: "0 8px 24px rgba(220, 38, 38, 0.42)",
-                  }}
-                >
-                  Continue to Level 3: The Sleeping Giant →
-                </button>
-                <button
-                  onClick={() => {
-                    sound.unlock();
-                    onStartLevel2();
-                  }}
-                  style={{
-                    background: "rgba(30, 41, 59, 0.9)",
-                    color: "#f1f5f9",
-                    border: "1.5px solid rgba(255,255,255,0.28)",
-                    borderRadius: 12,
-                    padding: "13px 22px",
-                    fontSize: 15,
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  Replay Level 2
-                </button>
-                <button
-                  onClick={onReturnTitle}
-                  style={{
-                    background: "rgba(30, 41, 59, 0.78)",
-                    color: "#cbd5e1",
-                    border: "1.5px solid rgba(255,255,255,0.22)",
-                    borderRadius: 12,
-                    padding: "13px 20px",
-                    fontSize: 14,
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  Title Screen
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div style={{ fontSize: 12, fontWeight: 800, color: "#38bdf8", letterSpacing: 2.5 }}>
-                LEVEL 1 COMPLETE
-              </div>
-              <h2 style={{ margin: "6px 0 8px", fontSize: "clamp(26px, 4.5vw, 44px)", fontWeight: 900 }}>
-                The Glowing Flower Solved!
-              </h2>
-              <p style={{ margin: "0 0 20px", maxWidth: 480, color: "#cbd5e1", fontSize: 15, lineHeight: 1.45 }}>
-                The Ancient Tower is awake—but its Gravity Stabilizer Core lies in the town beyond the gates.
-                <br />
-                <strong style={{ color: "#f8fafc" }}>Next: Level 2 — The Underground Pursuit</strong>
-              </p>
-              <div style={{ display: "flex", gap: 14, marginBottom: 24, flexWrap: "wrap", justifyContent: "center" }}>
-                <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>TIME</div>
-                  <div style={{ fontSize: 20, fontWeight: 900, fontVariantNumeric: "tabular-nums" }}>
-                    {formatTime(hud.elapsedSec)}
-                  </div>
-                </div>
-                <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>MEMORY ORBS</div>
-                  <div style={{ fontSize: 20, fontWeight: 900, color: "#fde047", fontVariantNumeric: "tabular-nums" }}>
-                    {hud.orbsCollected}/{hud.orbsTotal}
-                  </div>
-                </div>
-                <div style={statCardStyle}>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>GRAVITY FLIPS</div>
-                  <div style={{ fontSize: 20, fontWeight: 900, color: "#38bdf8", fontVariantNumeric: "tabular-nums" }}>
-                    {hud.gravityFlips}
-                  </div>
-                </div>
-              </div>
-              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", justifyContent: "center" }}>
-                <button
-                  data-start="true"
-                  onClick={() => {
-                    sound.unlock();
-                    onStartLevel2();
-                  }}
-                  style={{
-                    background: "#0284c7",
-                    color: "#fff",
-                    border: "2px solid #7dd3fc",
-                    borderRadius: 12,
-                    padding: "13px 30px",
-                    fontSize: 16,
-                    fontWeight: 800,
-                    cursor: "pointer",
-                  }}
-                >
-                  Continue to Level 2 →
-                </button>
-                <button
-                  onClick={() => {
-                    sound.unlock();
-                    onReplay();
-                  }}
-                  style={{
-                    background: "rgba(30, 41, 59, 0.9)",
-                    color: "#f1f5f9",
-                    border: "1.5px solid rgba(255,255,255,0.28)",
-                    borderRadius: 12,
-                    padding: "13px 24px",
-                    fontSize: 15,
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  Replay Level 1
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
+      {hud.phase === "complete" && <ChapterResults {...chapterActions}/>}
     </div>
   );
 });
@@ -1709,36 +1037,4 @@ const circleBtnStyle: React.CSSProperties = {
   fontWeight: 900,
   cursor: "pointer",
   boxShadow: "0 6px 18px rgba(0,0,0,0.4)",
-};
-
-const menuBtnStyle: React.CSSProperties = {
-  background: "rgba(30, 41, 59, 0.92)",
-  color: "#f8fafc",
-  border: "1px solid rgba(255,255,255,0.16)",
-  borderRadius: 10,
-  padding: "10px 14px",
-  fontSize: 13,
-  fontWeight: 700,
-  cursor: "pointer",
-  textAlign: "center",
-};
-
-const smallMenuBtnStyle: React.CSSProperties = {
-  background: "rgba(30, 41, 59, 0.92)",
-  color: "#e2e8f0",
-  border: "1px solid rgba(56, 189, 248, 0.28)",
-  borderRadius: 8,
-  padding: "8px 8px",
-  fontSize: 12,
-  fontWeight: 700,
-  cursor: "pointer",
-  textAlign: "center",
-};
-
-const statCardStyle: React.CSSProperties = {
-  background: "rgba(30, 41, 59, 0.88)",
-  border: "1px solid rgba(255,255,255,0.16)",
-  borderRadius: 12,
-  padding: "10px 18px",
-  minWidth: 112,
 };

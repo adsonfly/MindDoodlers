@@ -36,6 +36,7 @@ import {
   triggerChainDetonation,
 } from "../chainCombat";
 import { GameDoodleActor, HERO_OUTFIT, THIEF_OUTFIT } from "../character";
+import { groundMode, walkTilt } from "../heroMotion";
 import { CombatVfxPool, createSlashArcMesh, updateSlashArcMesh } from "../combatVfx";
 import { PHYS, clampToCircle, resolveCircleVsAABBs, separateSolidActors, stepPlayerPhysics } from "../physics";
 import {
@@ -59,7 +60,7 @@ import {
   applyPlayerHitToThief,
   createBossState,
   createThiefCombatState,
-  getResumeStateForCheckpoint,
+  retryState,
   isBossInCentralArena,
   loadLevel2Save,
   persistLevel2Save,
@@ -635,6 +636,7 @@ export class Level02Controller {
 
       case "TOWN_EXPLORE":
         this.setActiveWorld("town");
+        this.saveProgress("CP1", "TOWN_EXPLORE");
         this.coreInMachine = true;
         this.wellOpen = false;
         this.player.pos.set(0, 0, 29.5);
@@ -860,16 +862,17 @@ export class Level02Controller {
 
   respawnAtLatestCheckpoint(): void {
     const cp = this.save.checkpoint;
-    if (cp === "CP2" || cp === "CP3" || cp === "CP4") {
+    const destination = retryState(this.state, cp);
+    if (destination === "SLIDE_CHASE") {
       this.enterState("SLIDE_CHASE", { fromCheckpoint: cp });
-      this.showToast(`Respawned at ${cp}`, 1.6);
+      this.showToast("Back in the tunnel", 1.6);
     } else if (cp === "CP6") {
       this.bossRetries++;
       this.enterState("BOSS_COMBAT");
-      this.showToast("Boss Retry — Full Health!", 1.8);
+      this.showToast("Guardian battle restarted", 1.8);
     } else {
-      this.enterState(getResumeStateForCheckpoint(cp));
-      this.showToast(`Checkpoint ${cp}`, 1.6);
+      this.enterState(destination);
+      this.showToast("Back at the checkpoint", 1.6);
     }
   }
 
@@ -1347,11 +1350,11 @@ export class Level02Controller {
         () => sound.playJump(),
       );
       this.separateHeroFromTownNpcs();
-      if (this.player.grounded && this.player.speedRatio > 0.12) {
+      if (this.player.grounded && groundMode(this.player.speedRatio) === "walk") {
         sound.playStep(this.player.speedRatio > 0.65);
       }
-      heroMode = !this.player.grounded ? "shock" : this.player.speedRatio > 0.12 ? "walk" : "stand";
-      heroTilt = this.player.speedRatio * 6;
+      heroMode = !this.player.grounded ? "shock" : groundMode(this.player.speedRatio);
+      heroTilt = walkTilt(this.player.speedRatio);
       this.updateThirdPersonCam(simDt, this.town.colliders, 5.8, 1.35);
 
       const dCore = Math.hypot(
@@ -1506,11 +1509,11 @@ export class Level02Controller {
         () => sound.playLand(),
         () => sound.playJump(),
       );
-      if (this.player.grounded && this.player.speedRatio > 0.12) {
+      if (this.player.grounded && groundMode(this.player.speedRatio) === "walk") {
         sound.playStep(this.player.speedRatio > 0.65);
       }
-      heroMode = !this.player.grounded ? "shock" : this.player.speedRatio > 0.12 ? "walk" : "stand";
-      heroTilt = this.player.speedRatio * 6.5;
+      heroMode = !this.player.grounded ? "shock" : groundMode(this.player.speedRatio);
+      heroTilt = walkTilt(this.player.speedRatio);
       this.updateThirdPersonCam(simDt, this.town.colliders, 5.8, 1.35);
 
       // Scripted Thief Pursuit AI: runs to well -> waits on rim -> JUMPS INTO HOLE when player closes within 11.5m!
@@ -2021,7 +2024,8 @@ export class Level02Controller {
             : "walk";
       thiefExpr = this.thiefCombat.action === "staggered" ? "gasp" : "scowl";
 
-      heroMode = this.attackVisualTimer > 0 ? "point" : this.dodgeTimer > 0 ? "shock" : this.player.speedRatio > 0.1 ? "walk" : "stand";
+      heroMode = this.attackVisualTimer > 0 ? "point" : this.dodgeTimer > 0 ? "shock" : groundMode(this.player.speedRatio);
+      if (heroMode === "walk") heroTilt = walkTilt(this.player.speedRatio);
       this.updateCombatCam(simDt, this.thiefPos);
     } else if (this.state === "BOSS_INTRO") {
       // PRD 8.3: Thief reveals he was hired -> Red Alarm -> Giant Boss Door opens -> Burrow Guardian emerges!
@@ -2224,7 +2228,8 @@ export class Level02Controller {
       resolveCircleVsAABBs(this.player.pos, this.player.pos.y, PHYS.height, HERO_COLLISION_RADIUS, this.bunker.colliders);
       clampToCircle(this.player.pos, 12.6);
 
-      heroMode = this.attackVisualTimer > 0 ? "point" : this.dodgeTimer > 0 ? "shock" : this.player.speedRatio > 0.1 ? "walk" : "stand";
+      heroMode = this.attackVisualTimer > 0 ? "point" : this.dodgeTimer > 0 ? "shock" : groundMode(this.player.speedRatio);
+      if (heroMode === "walk") heroTilt = walkTilt(this.player.speedRatio);
       this._bossFocus.set(this.boss.x, Math.max(1.2, this.boss.y + 1.5), this.boss.z);
       this.updateCombatCam(simDt, this._bossFocus);
     } else if (this.state === "CORE_RECOVERY") {
@@ -2255,7 +2260,8 @@ export class Level02Controller {
       }
       resolveCircleVsAABBs(this.player.pos, this.player.pos.y, PHYS.height, HERO_COLLISION_RADIUS, this.bunker.colliders);
       clampToCircle(this.player.pos, 12.6);
-      heroMode = this.player.speedRatio > 0.1 ? "walk" : "stand";
+      heroMode = groundMode(this.player.speedRatio);
+      heroTilt = walkTilt(this.player.speedRatio);
       this.updateThirdPersonCam(simDt, this.bunker.colliders, 6.2, 1.4);
 
       if (!this.hasCore) {
@@ -2684,7 +2690,7 @@ export class Level02Controller {
         () => sound.playLand(),
         () => sound.playJump(),
       );
-      if (this.player.grounded && this.player.speedRatio > 0.12) {
+      if (this.player.grounded && groundMode(this.player.speedRatio) === "walk") {
         sound.playStep(this.player.speedRatio > 0.65);
       }
     }

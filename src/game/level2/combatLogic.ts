@@ -60,6 +60,13 @@ export function persistLevel2Save(data: Level2SaveData, storage?: Pick<Storage, 
   }
 }
 
+// CP1 spans the town and the first stretch of tunnel. Do not rewind the
+// player to the theft after the drop, or send a new run to an old boss.
+export function retryState(state: Level2State, checkpoint: Level2CheckpointId): Level2State {
+  if (state === "TOWN_EXPLORE" || state === "TOWN_CHASE" || state === "SLIDE_CHASE") return state;
+  return getResumeStateForCheckpoint(checkpoint);
+}
+
 export function getResumeStateForCheckpoint(cp: Level2CheckpointId): Level2State {
   switch (cp) {
     case "CP1":

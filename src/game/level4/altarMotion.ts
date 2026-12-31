@@ -10,6 +10,10 @@ export const ALTAR_Z = -13.2;
 export const SOCKET_TIME = 1.4;
 export const FINALE_TIME = 5.2;
 
+export function isSanctuaryRun(player: PlayerState) {
+  return player.speedRatio > .57 && Math.cos(player.yaw) < -.52;
+}
+
 export function altarFloor(_x: number, z: number) {
   const t = MathUtils.clamp((RAMP_START - z) / (RAMP_START - RAMP_END), 0, 1);
   return MathUtils.lerp(PLAZA, TERRACE, t);
@@ -45,7 +49,9 @@ export function moveInSanctuary(player: PlayerState, input: InputState, collider
   player.speedRatio = Math.min(1, speed / PHYS.runSpeed);
   player.walkPhase = phase;
   if (player.grounded && speed > .25) {
-    const stride = 2.1 + .72 * MathUtils.smoothstep(speed, 2, PHYS.runSpeed);
+    const stride = isSanctuaryRun(player)
+      ? 2.1 + .72 * MathUtils.smoothstep(speed, 2, PHYS.runSpeed)
+      : PHYS.walkStride;
     player.walkPhase = (phase + distance / stride) % 1;
     if (Math.floor(2 * phase) !== Math.floor(2 * player.walkPhase)) onFootfall();
   }

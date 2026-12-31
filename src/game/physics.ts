@@ -12,6 +12,7 @@ const nearbyColliderScratch: BoxCollider[] = [];
 export const PHYS = {
   walkSpeed: 3.5,
   runSpeed: 5.5,
+  walkStride: 2.2,
   jumpHeight: 1.55,
   gravity: 18.0,
   coyoteTime: 0.12,
@@ -371,7 +372,7 @@ export function stepPlayerPhysics(
   const horizSpeed = Math.hypot(player.vel.x, player.vel.z);
   player.speedRatio = Math.min(1, horizSpeed / PHYS.runSpeed);
   if (player.grounded && horizSpeed > 0.25) {
-    player.walkPhase += (horizSpeed / 2.2) * clampedDt;
+    player.walkPhase += (horizSpeed / PHYS.walkStride) * clampedDt;
   }
 
   if (player.exprTimer > 0) {

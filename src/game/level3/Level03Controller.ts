@@ -31,6 +31,7 @@ import {
   triggerChainDetonation,
 } from "../chainCombat";
 import { GameDoodleActor, HERO_OUTFIT } from "../character";
+import { groundMode, walkTilt } from "../heroMotion";
 import { CombatVfxPool, createSlashArcMesh, updateSlashArcMesh } from "../combatVfx";
 import { GIANT_COLLISION_RADIUS, HERO_COLLISION_RADIUS } from "../level2/combatLogic";
 import {
@@ -292,7 +293,7 @@ export class Level03Controller {
     this.outOfHearts = false;
     this.outReason = null;
     this.outLocationLabel = null;
-    this.playerHp = MAX_CHANCE_HEARTS;
+    this.playerHp = restartSameLevelWithoutAd(3).level2Hearts;
     this.pulseShield = createPulseShieldState();
     this.enterState("TOWER_COURTYARD");
   }
@@ -339,7 +340,7 @@ export class Level03Controller {
       this.camPos.set(0, 2.8, 9.8);
       this.camLook.set(0, 2.8, -2.0);
       this.saveCheckpoint("CP2");
-      this.showToast("Checkpoint CP2 · The Clockwork Ascent", 2.4);
+      this.showToast("Checkpoint · Clockwork Ascent", 1.8);
     } else if (next === "GIANT_AWAKENING") {
       this.setActiveZone("belfry");
       this.hasCore = true;
@@ -446,7 +447,6 @@ export class Level03Controller {
   }
 
   public restartFromStartAfterDecliningAd(): void {
-    restartSameLevelWithoutAd(3);
     this.startFresh();
   }
 
@@ -892,7 +892,7 @@ export class Level03Controller {
         }
       }
 
-      heroMode = !this.player.grounded ? "shock" : this.player.speedRatio > 0.12 ? "walk" : "stand";
+      heroMode = !this.player.grounded ? "shock" : groundMode(this.player.speedRatio);
       this.updateThirdPersonCam(rawDt, cw.colliders, 7.4, 1.8, 2.25);
       cw.update(totalTime, rawDt, {
         activatedRelays: this.activatedRelays,
@@ -956,7 +956,7 @@ export class Level03Controller {
         }
       }
 
-      heroMode = !this.player.grounded ? "shock" : this.player.speedRatio > 0.12 ? "walk" : "stand";
+      heroMode = !this.player.grounded ? "shock" : groundMode(this.player.speedRatio);
       this.updateThirdPersonCam(rawDt, aw.colliders, 6.3, 2.0, 1.8, 9.6);
       aw.update(totalTime, this.player.pos.y, this.pulseShield.activeSec > 0);
     } else if (this.state === "GIANT_AWAKENING") {
@@ -1210,7 +1210,7 @@ export class Level03Controller {
           (this.boss.action === "windup_ring" || this.boss.action === "summon_weights");
       }
 
-      heroMode = this.attackVisualTimer > 0 ? "point" : this.dodgeTimer > 0 ? "shock" : this.player.speedRatio > 0.1 ? "walk" : "stand";
+      heroMode = this.attackVisualTimer > 0 ? "point" : this.dodgeTimer > 0 ? "shock" : groundMode(this.player.speedRatio);
       this._bossFocus.set(0, 2.8, GIANT_CENTER_Z);
       this.updateCombatCam(rawDt, this._bossFocus);
       bw.update(totalTime, simDt, {
@@ -1310,7 +1310,7 @@ export class Level03Controller {
       phase: this.player.walkPhase,
       expr: heroExpr,
       squash: this.player.squash,
-      tilt: 0,
+      tilt: heroMode === "walk" ? walkTilt(this.player.speedRatio) : 0,
       timeSec: totalTime,
       grounded: this.player.grounded,
       hitFlash: this.heroHitFlash > 0 ? Math.min(1, this.heroHitFlash * 4.0) : 0,

@@ -59,6 +59,7 @@ export class Level06Controller {
     if(this.flight.movie || this.flight.stage==="complete")return;
     this.flight.restore();cue("light");
   }
+  pauseMusic(){this.score.update(this.flight,true);}
   skipCinematic(){this.flight.finishFilm();}
   step(dt:number,input:InputState,cam:T.PerspectiveCamera,fps:number){
     const r=this.flight,old=r.movie;
@@ -83,7 +84,7 @@ export class Level06Controller {
     const shared={camPos:cam.position,timeSec:t,phase:0,grounded:true,squash:0,gravDir:-1 as const,visualRoll:0,hitFlash:0};
     child.group.visible=shot.child;
     if(shot.child)child.update({...shared,pos:shot.kid,yaw:2.01,mode:f<9?"point":"cheer",expr:"happy",phase:t*1.5});
-    hero.update({...shared,pos:shot.hero,mode:shot.mode,yaw:shot.yaw,phase:shot.phase,
+    hero.update({...shared,pos:shot.hero,mode:shot.mode,yaw:shot.yaw,phase:shot.phase,tilt:shot.tilt,
       expr:r.hurt||shot.mode==="shock"?"shock":shot.child?"happy":"focus",gravDir:p.gravDir,
       grounded:film?!shot.glide:p.grounded,squash:p.squash,hitFlash:r.hurt*.55,
       visualRoll:shot.glide?shot.actorRoll:p.visualRoll,surfaceY:shot.glide?undefined:p.gravDir===1?height:0});

@@ -1,4 +1,5 @@
 import * as T from "three";
+import { platformPose } from "../heroMotion";
 import { V, pi, ease } from "../level5/art";
 import { type Flight, height } from "./skyLogic";
 import { raycastCameraColliders } from "../../engine/style_core";
@@ -19,7 +20,7 @@ export function direct(r:Flight,cam:T.PerspectiveCamera,cable:T.CatmullRomCurve3
   const flying=r.flying;
   const hero=p.pos.clone(),kite=hero.clone(),raven=v(0,0,0);
   const kid=v(-1.46,0,8.3);
-  let yaw=p.yaw,mode="stand",phase=0,bird=false,child=false;
+  let yaw=p.yaw,mode="stand",phase=0,tilt=0,bird=false,child=false;
   let actorRoll=0,scale=1,kiteScale=1,turn=0,look=0,fold=0,dive=0,roll=0,talk=false,storm=0,flash=0;
   let speaker="",subtitle="",sail=flying,glide=false,bank=r.bank,pitch=0;
   const shot=(q:number,from:XYZ,to:XYZ,at:T.Vector3,lens=44,tilt=0)=>frame(cam,v(...from).lerp(v(...to),q),at,lens,tilt);
@@ -177,10 +178,8 @@ export function direct(r:Flight,cam:T.PerspectiveCamera,cable:T.CatmullRomCurve3
     frame(cam,eye,aim,52-touchdown);
     storm=stage==="launch"?.22*ease(r.s,236,254):0;
     if(stage==="launch"){sail=true;kite.set(0,2.58+.25*Math.sin(3*t),-254);bank=-.21;}
-    const moving=p.speedRatio>.075;
-    mode=r.flip?"shock":!p.grounded?"trailLeap":moving?p.speedRatio>.68&&Math.cos(p.yaw-r.yaw)<-.53?"trailRun":"walk":"stand";
-    phase=!p.grounded?T.MathUtils.clamp(.4+p.vel.y*p.gravDir*.05,0,.8):moving?p.walkPhase:0;
+    ({mode,phase,tilt}=platformPose(p,!!r.flip));
   }
   if(glide&&!r.battling)actorRoll=bank*.64;
-  return {hero,actorRoll,scale,kiteScale,mode,yaw,phase,glide,storm,flash,raven,bird,look,turn,fold,dive,roll,talk,kid,child,kite,sail,bank,pitch,speaker,subtitle};
+  return {hero,actorRoll,scale,kiteScale,mode,yaw,phase,tilt,glide,storm,flash,raven,bird,look,turn,fold,dive,roll,talk,kid,child,kite,sail,bank,pitch,speaker,subtitle};
 }

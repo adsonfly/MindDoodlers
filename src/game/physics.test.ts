@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { Level1Camera } from "./level1Camera";
-import { altarFloor, FINALE_TIME, moveInSanctuary, restorationAt, SOCKET_TIME } from "./level4/altarMotion";
+import { groundMode, platformPose, walkTilt } from "./heroMotion";
+import { altarFloor, FINALE_TIME, isSanctuaryRun, moveInSanctuary, restorationAt, SOCKET_TIME } from "./level4/altarMotion";
+import { GateRun } from "./level5/gateRun";
+import { Flight } from "./level6/skyLogic";
 import {
   PHYS,
   reverseGravity,
@@ -68,6 +71,58 @@ const ceilingSlab: BoxCollider = {
   maxZ: 10,
   kind: "overhead",
 };
+
+test("the sky levels keep the Level 1 walk cycle from a slow start through sprint and stop", () => {
+  for (const fps of [30, 60, 120]) for (const inverted of [false, true]) {
+    const reference = makePlayer();
+    const gate = new GateRun(true);
+    const sky = new Flight(true);
+    gate.state.stage = inverted ? "cross" : "lookout";
+    sky.state.stage = inverted ? "vault" : "bloom";
+    gate.restore();
+    sky.restore();
+    for (const moveY of [.15, .55, 1, 0]) {
+      const input = makeInput({ moveY });
+      for (let i = 0; i < fps / 5; i++) {
+        stepPlayerPhysics(reference, input, 0, [groundFloor], 1 / fps);
+        gate.advance(1 / fps, input);
+        sky.advance(1 / fps, input);
+        for (const p of [gate.p, sky.p]) {
+          assert.equal(p.speedRatio, reference.speedRatio);
+          assert.deepEqual(platformPose(p, false), {
+            mode: groundMode(reference.speedRatio),
+            phase: reference.walkPhase,
+            tilt: walkTilt(reference.speedRatio),
+          });
+        }
+      }
+      assert.equal(groundMode(reference.speedRatio), moveY > .15 ? "walk" : "stand");
+    }
+  }
+});
+
+test("a full sprint uses Level 1's lean in every direction and yields to jumps and gravity flips", () => {
+  const p = makePlayer({ speedRatio: 1, walkPhase: .31 });
+  for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    p.yaw = yaw;
+    assert.deepEqual(platformPose(p, false), { mode: "walk", phase: .31, tilt: 6 });
+  }
+  p.grounded = false;
+  assert.equal(platformPose(p, false).mode, "trailLeap");
+  assert.equal(platformPose(p, true).mode, "shock");
+});
+
+test("Level 4 keeps its forward run stride and walks at Level 1 cadence", () => {
+  for (const moveY of [.5, 1]) {
+    const speed = moveY === 1 ? PHYS.runSpeed : PHYS.walkSpeed * moveY;
+    const p = makePlayer({ pos: new THREE.Vector3(0, .08, 9), vel: new THREE.Vector3(0, 0, -speed) });
+    const noop = () => {};
+    moveInSanctuary(p, makeInput({ moveY }), [], true, 1 / 60, noop, noop, noop);
+    assert.equal(isSanctuaryRun(p), moveY === 1);
+    const stride = moveY === 1 ? 2.82 : 2.2;
+    assert.ok(Math.abs(p.walkPhase - speed / 60 / stride) < 1e-9);
+  }
+});
 
 test("the Level 1 camera stays clear of both surfaces at low pitch, in flight and on respawn", () => {
   for (const fps of [30, 60, 120]) {

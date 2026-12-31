@@ -3,6 +3,7 @@ import { SIDE_OUTFITS } from "../../engine/pbr_actors";
 import { blendStylePresets, disposeObject3D, STYLE_PRESETS, STYLE_UNIFORMS, raycastCameraColliders } from "../../engine/style_core";
 import { sound } from "../audio";
 import { GameDoodleActor, HERO_OUTFIT, SHADOW_OUTFIT } from "../character";
+import { platformPose } from "../heroMotion";
 import type { HudSnapshot,InputState } from "../types";
 import { GateArt, ease, pi, V } from "./art";
 import { valley } from "./valley";
@@ -135,14 +136,10 @@ export class Level05Controller {
     if(film)hero.update({...shared,pos:shot.hero,yaw:shot.heroYaw,mode:shot.heroMode,
       expr:shot.heroMode==="shock"?"shock":"happy",phase:shot.heroMode==="walk"?f*1.8:0});
     else{
-      const moving=p.speedRatio>.075,run=moving&&p.speedRatio>.68&&Math.cos(p.yaw-r.yaw)<-.53;
-      const motion=run?"trailRun":moving?"walk":"stand";
-      const air=p.vel.y*p.gravDir;
-      hero.update({...shared,pos:p.pos,yaw:p.yaw,gravDir:p.gravDir,visualRoll:p.visualRoll,
+      const pose=r.turnTime?{mode:"reach",phase:turning*.77,tilt:0}:platformPose(p,!!r.flip);
+      hero.update({...shared,...pose,pos:p.pos,yaw:p.yaw,gravDir:p.gravDir,visualRoll:p.visualRoll,
         grounded:p.grounded,surfaceY:p.gravDir===1?H:0,
-        mode:r.turnTime?"reach":r.flip?"shock":!p.grounded?"trailLeap":motion,
-        expr:r.flip?"shock":"focus",squash:p.squash,
-        phase:r.turnTime?turning*.77:!p.grounded?T.MathUtils.clamp(.4+air*.05,0,.8):moving?p.walkPhase:0});
+        expr:r.flip?"shock":"focus",squash:p.squash});
     }
     child.group.visible=film||index>=5;
     if(child.group.visible)child.update({...shared,pos:shot.kid,yaw:shot.kidYaw,mode:shot.kidMode,

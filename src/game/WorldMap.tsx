@@ -2,14 +2,11 @@ import React, { useState } from "react";
 import type { ActiveLevel } from "./types";
 import { sound } from "./audio";
 
-const regions = [
-  { id: 1, name: "Ancient Forest", x: 29, y: 64 },
-  { id: 2, name: "Underground Pursuit", x: 52, y: 43 },
-  { id: 3, name: "The Sleeping Giant", x: 77, y: 39 },
-  { id: 4, name: "The Stolen Diamond", x: 88, y: 20 },
-  { id: 5, name: "The Forbidden Gate", x: 64, y: 16 },
-  { id: 6, name: "Above the Clouds", x: 48, y: 18 },
-] as const;
+import { chapters as regions } from "./chapters";
+import { isCleared, loadPlayerProgress } from "./progressStorage";
+import { readGate } from "./level5/gateLogic";
+import { readSky } from "./level6/skyLogic";
+import { loadLevel4Save } from "./level4/level4Logic";
 
 interface MapProps {
   savedLevel: ActiveLevel;
@@ -22,6 +19,14 @@ interface MapProps {
 export function WorldMap({ savedLevel, play, story, muted, toggleMute }: MapProps) {
   const [selected, choose] = useState<ActiveLevel>(savedLevel);
   const current = regions[selected - 1];
+  const [progress] = useState(() => {
+    const saved = loadPlayerProgress();
+    // Recognize endings recorded before the shared progress file tracked levels 4–6.
+    saved.level4Completed ||= loadLevel4Save().sagaCompleted;
+    saved.level5Completed ||= readGate()?.stage === "complete";
+    saved.level6Completed ||= readSky()?.stage === "complete";
+    return saved;
+  });
   return (
     <section className="world-map" aria-label="MindDoodlers – The Broken World">
       <div className="map-land">
@@ -33,9 +38,11 @@ export function WorldMap({ savedLevel, play, story, muted, toggleMute }: MapProp
         {regions.map(({id, name, x, y}) => (
           <button className="map-pin" key={id} data-testid={`play-level${id}-btn`}
             style={{left:x+"%",top:y+"%"}} aria-pressed={id===selected}
-            aria-label={`Select Level ${id} · ${name}`} title={name}
+            aria-label={`Select Level ${id} · ${name}${isCleared(progress, id) ? " · Completed" : ""}`} title={name}
             onClick={() => { sound.unlock(); choose(id); }}>
-            <span>{id}</span>
+            <span>{id}{isCleared(progress, id) && <i className="seal" aria-hidden="true">
+              <svg viewBox="0 0 16 16"><path d="M2 8l4 4 8-9"/></svg>
+            </i>}</span>
           </button>
         ))}
       </div>

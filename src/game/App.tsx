@@ -1,6 +1,6 @@
 /**
  * Root React Component for MindDoodlers: The Broken World (`src/game/App.tsx`).
- * Connects Level 1 and Level 2 — The Underground Pursuit with unified state & URL test hooks.
+ * Connects all six chapters with unified state & URL test hooks.
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { loadFpsCap, saveFpsCap } from "../engine/performanceManager";
@@ -15,6 +15,7 @@ import { normalizeLevel4State, type Level4State } from "./level4/types";
 import { readGate } from "./level5/gateLogic";
 import { loadLevel4Save } from "./level4/level4Logic";
 import {
+  completeChapter,
   detectRealMobile,
   loadGraphicsQuality,
   loadPlayerProgress,
@@ -62,7 +63,7 @@ export const App: React.FC = () => {
   const bootLevel4 = qs.get("level") === "4" || Boolean(initialLevel4At);
   const bootLevel3 = !bootLevel4 && (qs.get("level") === "3" || Boolean(initialLevel3At));
   const bootLevel2 = !bootLevel4 && !bootLevel3 && (qs.get("level") === "2" || Boolean(initialLevel2At));
-  const savedProgress = loadPlayerProgress();
+  const [savedProgress] = useState(() => loadPlayerProgress());
   const explicitLevel1Query = Boolean(initialStoryAt !== null || initialPlayAt || qs.get("level") === "1");
   const initialActiveLevel: ActiveLevel = bootLevel6 ? 6 : bootLevel5 ? 5 : bootLevel4
     ? 4
@@ -182,11 +183,9 @@ export const App: React.FC = () => {
     setPhase(next);
     if (next !== "playing") setPaused(false);
     if (next === "complete") {
-      const level=loadPlayerProgress().currentLevel;
-      setSavedLevel(level===6 || readGate()?.stage==="complete" ? setPersistedCurrentLevel(6).currentLevel :
-        loadLevel4Save().sagaCompleted ? 5 : level);
+      setSavedLevel(completeChapter(activeLevel).currentLevel);
     }
-  }, []);
+  }, [activeLevel]);
 
   const handleActiveLevelChange = useCallback((lvl: ActiveLevel) => {
     setActiveLevel(lvl);
@@ -306,7 +305,7 @@ export const App: React.FC = () => {
         onStartLevel4={() => {
           requestLandscape();
           setPaused(false);
-          const updated = setPersistedCurrentLevel(4, { level3Completed: true });
+          const updated = setPersistedCurrentLevel(4);
           setSavedLevel(updated.currentLevel);
           setStartLevel4Signal((s) => s + 1);
         }}
@@ -337,6 +336,7 @@ export const App: React.FC = () => {
         }}
         onReturnTitle={() => {
           setPaused(false);
+          setHud({ ...INITIAL_HUD, activeLevel });
           setPhase("title");
         }}
       />
