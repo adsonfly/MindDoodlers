@@ -10,6 +10,7 @@ import { Settings, type SettingsProps } from "./ChapterMenu";
 import { AtlasIcon, GemHearts, ToolIcon, Wordmark } from "./LobbyArt";
 import { DoodlePin, LobbyDoodle } from "./LobbyDoodle";
 import { LobbyMusic } from "./lobbyMusic";
+import { activeVersionLabel } from "./otaUpdater";
 import "./lobby.css";
 
 interface MapProps {
@@ -34,6 +35,16 @@ function motes() {
   return <div className="sun-motes" aria-hidden="true">{Array.from({length:24}, (_,i) =>
     <i key={i} style={{ left:(7 + i*37%87)+"%", bottom:(10+i*29%51)+"%",
       animationDelay: -i*.79+"s", animationDuration:(4 + i%5)+"s" }}/>)}</div>;
+}
+
+function ActiveVersion() {
+  const [label, setLabel] = useState<string | null>(null);
+  useEffect(() => {
+    let mounted = true;
+    void activeVersionLabel().then(value => { if (mounted) setLabel(value); });
+    return () => { mounted = false; };
+  }, []);
+  return label ? <small className="lobby-version">{label}</small> : null;
 }
 
 export function WorldMap({ savedLevel, play, story, settings }: MapProps) {
@@ -156,6 +167,7 @@ export function WorldMap({ savedLevel, play, story, settings }: MapProps) {
     {(panel==="settings" || panel==="hearts") && <div className="chapter-shade" onClick={e=>{if(e.target===e.currentTarget)show("home");}}>
       <section className="book lobby-sheet" role="dialog" aria-modal="true" aria-label={panel==="settings"?"Settings":"How hearts work"}>
         <header><h2>{panel==="settings"?"Settings":"Level "+pad(selected)+" hearts"}</h2>
+          {panel==="settings" && <ActiveVersion/>}
           <button ref={focus} className="round-tool" aria-label="Close" onClick={()=>show("home")}><ToolIcon name="close"/></button>
         </header>
         {panel==="settings" ? <Settings {...settings}/> : <>

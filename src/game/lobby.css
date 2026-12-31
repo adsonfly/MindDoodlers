@@ -122,6 +122,7 @@
 @keyframes sun-glint {0%,70%{translate:-100%}100%{translate:700%}}
 .doodle-lobby .lobby-sheet {width:min(92vw,460px);display:grid;padding:var(--pad);gap:var(--gap)}
 .lobby-sheet header {display:flex;align-items:center;justify-content:space-between}
+.lobby-sheet .lobby-version {margin:0 12px 0 auto;color:#9feaff;font-size:clamp(12px,2.6vh,15px);font-weight:700;font-variant-numeric:tabular-nums}
 .lobby-sheet .round-tool {--key:42px}
 .lobby-sheet .gem-hearts {justify-content:center}
 .lobby-sheet p {font-weight:600;color:#e6f2ff}

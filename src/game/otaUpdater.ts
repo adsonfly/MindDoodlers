@@ -6,6 +6,17 @@ export const OTA_MANIFEST_URL =
 
 const CHECK_COOLDOWN_MS = 5 * 60 * 1000;
 
+// Only the active bundle proves an OTA was applied. The manifest can be newer.
+export async function activeVersionLabel(): Promise<string | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    const { bundle, native } = await CapacitorUpdater.current();
+    return bundle.id === "builtin" ? "App v" + native : "OTA v" + bundle.version;
+  } catch {
+    return "Version unavailable";
+  }
+}
+
 export interface OtaManifest {
   version: string;
   url: string;
