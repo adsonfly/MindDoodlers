@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">
+<defs>
+ <radialGradient id="d"><stop stop-color="#ffacd8"/><stop offset=".57" stop-color="#684eae"/><stop offset="1" stop-color="#11173b"/></radialGradient>
+ <linearGradient id="r" x2="0" y2="1"><stop stop-color="#ff7c75"/><stop offset="1" stop-color="#c2054b"/></linearGradient>
+ <g id="t"><path fill="#19183d" stroke="#9d79e5" stroke-width="2" d="M-16 100V28h-5L0-16l21 44h-5v72Z"/>
+ <path stroke="#ffd889" stroke-width="3" d="M0-24V0M-20 27h40M-9 39v14M0 39v14M9 39v14"/></g>
+</defs>
+<rect width="240" height="160" fill="url(#d)"/>
+<use href="#t" transform="translate(40 70)"/><use href="#t" transform="translate(200 70)"/>
+<use href="#t" transform="translate(72 115)"/><use href="#t" transform="translate(168 115)"/>
+<use href="#t" transform="translate(120 140)"/>
+<circle cx="120" cy="64" r="48" stroke="#ffda85" stroke-width="3" fill="#160e38"/>
+<path d="M65 64Q120 4 175 64Q120 124 65 64Z" stroke="#ffca68" stroke-width="4" fill="url(#r)"/>
+<ellipse cx="120" cy="64" rx="10" ry="27" fill="#190b28"/><circle fill="white" cx="112" cy="54" r="5"/>
+</svg>

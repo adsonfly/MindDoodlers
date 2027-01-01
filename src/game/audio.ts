@@ -78,6 +78,36 @@ class SoundEngine {
 
   // Wind, feather downbeats and electrical cracks share one short noise
   // buffer. Each gust expires on its own when the simulation is paused.
+  // Short environmental sounds, with two early reflections from the cavern walls.
+  private cavernNoise?: AudioBuffer;
+  playBelow(effect:import("./level8/run").Cue):void {
+    const ctx=this.ensureCtx();
+    if(!ctx)return;
+    if(!this.cavernNoise){
+      const noise=ctx.createBuffer(1,Math.ceil(ctx.sampleRate*2.5),ctx.sampleRate);
+      const data=noise.getChannelData(0);
+      for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;
+      this.cavernNoise=noise;
+    }
+    const [hz,end,seconds,volume,q]={
+      stone:[290,65,1.35,1.09,.75],glass:[4300,1700,1,.092,17],thunder:[1330,83,2.1,.91,.62],
+      wind:[215,730,2.28,.16,.74],shift:[2400,118,.66,.27,2.3],warning:[255,830,.81,.18,7],
+      step:[520,186,.092,.32,.86],hit:[860,58,.53,.88,.9],land:[370,79,.41,.72,.75],
+      drip:[1060,2940,.25,.056,32],wing:[610,215,.66,.32,.69],
+    }[effect];
+    for(const delay of effect==="step"?[0]:[0,.14,.33]){
+      const src=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),gain=ctx.createGain();
+      src.buffer=this.cavernNoise;filter.type="bandpass";filter.Q.value=q;
+      const start=ctx.currentTime+delay;
+      filter.frequency.setValueAtTime(hz,start);filter.frequency.exponentialRampToValueAtTime(end,start+seconds*.72);
+      gain.gain.setValueAtTime(0,start);gain.gain.linearRampToValueAtTime(volume*(delay===0?1:delay<.2?.27:.12),
+        start+(effect==="wind"?.87:effect==="warning"?.43:.012));
+      gain.gain.exponentialRampToValueAtTime(.0001,start+seconds);
+      src.connect(filter).connect(gain).connect(ctx.destination);
+      src.start(start,Math.random()*.16);src.stop(start+seconds);
+    }
+  }
+
   private skyNoise?: AudioBuffer;
   playSkyEffect(effect:"shot"|"wing"|"thunder"|"charge"|"gust"|"spark"|"shield"|"impact"|"gem"|"ready"|"hurt"|"piston"|"rattle"|"draft"): void {
     const ctx=this.ensureCtx();

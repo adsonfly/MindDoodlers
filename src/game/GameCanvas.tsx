@@ -36,6 +36,7 @@ import { Level04Controller } from "./level4/Level04Controller";
 import { Level05Controller } from "./level5/Level05Controller";
 import { Level06Controller } from "./level6/Level06Controller";
 import { Level07Controller } from "./level7/Level07Controller";
+import { Level08Controller } from "./level8/Level08Controller";
 import type { Level4State } from "./level4/types";
 import { buildOpeningStoryWorld, type OpeningStoryRefs } from "./openingStoryWorld";
 import { PHYS, reverseGravity, respawnAtCheckpoint, stepPlayerPhysics } from "./physics";
@@ -60,6 +61,7 @@ interface GameCanvasProps {
   level5Request: {restart:boolean} | null;
   level6Request: {restart:boolean} | null;
   level7Request: {restart:boolean} | null;
+  level8Request: {restart:boolean} | null;
   level4JumpRequest: { state: Level4State; biome?: number; seq: number } | null;
   skipCutsceneSignal: number;
   respawnSignal: number;
@@ -94,6 +96,7 @@ function hasHudChanged(prev: HudSnapshot | null, next: HudSnapshot): boolean {
     prev.activeLevel !== next.activeLevel ||
     prev.hearts !== next.hearts ||
     !!next.level7 ||
+    !!next.level8 ||
     !!next.level6?.duel ||
     prev.level6?.movie !== next.level6?.movie ||
     prev.level6?.stage !== next.level6?.stage ||
@@ -271,6 +274,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   level5Request,
   level6Request,
   level7Request,
+  level8Request,
   level4JumpRequest,
   skipCutsceneSignal,
   respawnSignal,
@@ -315,6 +319,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     startLevel5: (restart:boolean) => void;
     startLevel6: (restart:boolean) => void;
     startLevel7: (restart:boolean) => void;
+    startLevel8: (restart:boolean) => void;
     jumpLevel4: (st: Level4State, biome?: number) => void;
     skipCutscene: () => void;
     respawn: () => void;
@@ -368,6 +373,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   useEffect(() => {
     if (level7Request) actionsRef.current?.startLevel7(level7Request.restart);
   }, [level7Request]);
+  useEffect(() => {
+    if (level8Request) actionsRef.current?.startLevel8(level8Request.restart);
+  }, [level8Request]);
 
   useEffect(() => {
     if (level4JumpRequest && level4JumpRequest.seq > 0) {
@@ -688,6 +696,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       return level7Ctrl;
     };
 
+    let level8Ctrl: Level08Controller | null = null;
+    const releaseLevel8 = () => {
+      if (!level8Ctrl) return;
+      scene.remove(level8Ctrl.root);
+      level8Ctrl.dispose();
+      level8Ctrl = null;
+    };
+    const ensureLevel8 = (restart=false) => {
+      if (!level8Ctrl) {
+        level8Ctrl = new Level08Controller(restart);
+        scene.add(level8Ctrl.root);
+      }
+      return level8Ctrl;
+    };
+
     let level4Ctrl: Level04Controller | null = null;
     const ensureLevel4 = (): Level04Controller => {
       if (!level4Ctrl) {
@@ -730,7 +753,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const bootLevel4 = qs.get("level") === "4" || Boolean(level4AtParam);
     const bootLevel3 = !bootLevel4 && (qs.get("level") === "3" || Boolean(level3AtParam));
     const bootLevel2 = !bootLevel4 && !bootLevel3 && (qs.get("level") === "2" || Boolean(level2AtParam));
-    if (qs.get("level")==="7") {
+    if (qs.get("level")==="8") {
+      ensureLevel8();
+      hero.group.visible=false;
+    } else if (qs.get("level")==="7") {
       ensureLevel7();
       hero.group.visible=false;
     } else if (qs.get("level")==="6") {
@@ -1086,6 +1112,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       onPhaseChangeRef.current(l7.run.movie ? "cutscene" : "playing");
     };
 
+    const startLevel8 = (restart:boolean) => {
+      stopVo();
+      releaseStoryWorld();
+      releaseLevel1();
+      releaseLevel2();
+      releaseLevel3();
+      releaseLevel4();
+      releaseLevel5();
+      releaseLevel6();
+      releaseLevel7();
+      releaseLevel8();
+      hero.group.visible=false;
+      shadowWatcher.group.visible=false;
+      restoreGameplayAtmosphere();
+      const l8=ensureLevel8(restart);
+      activeLevelRef.current=8;
+      onActiveLevelChangeRef.current(8);
+      onPhaseChangeRef.current(l8.run.movie ? "cutscene" : "playing");
+    };
+
     const startLevel4 = () => {
       stopVo();
       releaseStoryWorld();
@@ -1141,6 +1187,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         level7Ctrl.respawnAtCheckpoint();
         return;
       }
+      if (activeLevelRef.current===8 && level8Ctrl) {
+        level8Ctrl.respawnAtCheckpoint();
+        return;
+      }
       if (activeLevelRef.current === 4 && level4Ctrl) {
         level4Ctrl.respawnAtCheckpoint();
         sound.playCheckpoint();
@@ -1179,6 +1229,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
       if (activeLevelRef.current===7 && level7Ctrl) {
         level7Ctrl.skipCinematic();
+        return;
+      }
+      if (activeLevelRef.current===8 && level8Ctrl) {
+        level8Ctrl.skipCinematic();
         return;
       }
       if (activeLevelRef.current === 4 && level4Ctrl) {
@@ -1247,6 +1301,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (activeLevelRef.current === 5) return level5Ctrl?.run.revive();
       if (activeLevelRef.current === 6) return level6Ctrl?.flight.revive();
       if (activeLevelRef.current === 7) return level7Ctrl?.run.revive();
+      if (activeLevelRef.current === 8) return level8Ctrl?.run.revive();
       if (activeLevelRef.current === 4 && level4Ctrl) {
         level4Ctrl.claimAdRevive();
         return;
@@ -1265,11 +1320,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       clearAllTouchInput();
       lastHudSent = null;
       const level = activeLevelRef.current;
-      if (level === 1 || level === 5 || level === 6 || level === 7) {
+      if (level === 1 || level === 5 || level === 6 || level === 7 || level === 8) {
         restartSameLevelWithoutAd(level);
         if (level === 1) return resetGame();
         if (level === 5) return startLevel5(true);
         if (level === 7) return startLevel7(true);
+        if (level === 8) return startLevel8(true);
         return startLevel6(true);
       }
       if (activeLevelRef.current === 4 && level4Ctrl) {
@@ -1299,6 +1355,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       startLevel5,
       startLevel6,
       startLevel7,
+      startLevel8,
       jumpLevel4,
       skipCutscene,
       respawn: triggerRespawn,
@@ -1543,6 +1600,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           releaseLevel5();
           releaseLevel6();
           releaseLevel7();
+          releaseLevel8();
           lastHudSent = null;
           perfAudit.recordLocation("title", "title");
         } else {
@@ -1629,14 +1687,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       STYLE_UNIFORMS.uWindTime.value = totalTime;
 
       const gateActive = activeLevelRef.current === 5;
+      const belowActive = activeLevelRef.current === 8;
+      if (!belowActive) releaseLevel8();
       const millActive = activeLevelRef.current === 7;
       if (!millActive) releaseLevel7();
       const cloudActive = activeLevelRef.current === 6;
       if (!cloudActive) releaseLevel6();
       if (!gateActive) releaseLevel5();
-      if (millActive || cloudActive || gateActive || (activeLevelRef.current === 4)) {
-        if (millActive || gateActive || cloudActive) releaseLevel4();
-        const l4 = millActive || gateActive || cloudActive ? null : ensureLevel4();
+      if (belowActive || millActive || cloudActive || gateActive || (activeLevelRef.current === 4)) {
+        if (belowActive || millActive || gateActive || cloudActive) releaseLevel4();
+        const l4 = belowActive || millActive || gateActive || cloudActive ? null : ensureLevel4();
         if (l4) l4.root.visible = true;
         releaseLevel1();
         releaseLevel2();
@@ -1651,10 +1711,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         scene.background = null;
 
         const out = l4 ? l4.step(dt, totalTime, mergedInput, camera, pausedRef.current, measuredFps)
+          : belowActive ? ensureLevel8().step(pausedRef.current ? 0 : dt, mergedInput, camera, measuredFps)
           : millActive ? ensureLevel7().step(pausedRef.current ? 0 : dt, mergedInput, camera, measuredFps)
           : cloudActive ? ensureLevel6().step(pausedRef.current ? 0 : dt, mergedInput, camera, measuredFps)
           : ensureLevel5().step(pausedRef.current ? 0 : dt, mergedInput, camera, measuredFps);
-        sky.visible = !millActive && !cloudActive && !gateActive && out.hud.level4?.state !== "OZ_CHASE" && out.hud.level4?.state !== "TRAP_ESCAPE";
+        sky.visible = !belowActive && !millActive && !cloudActive && !gateActive && out.hud.level4?.state !== "OZ_CHASE" && out.hud.level4?.state !== "TRAP_ESCAPE";
         applyPresetToScene(out.preset);
         sun.target.position.copy(camera.position);
         sun.position.set(
@@ -1681,6 +1742,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
         if (l4) perfAudit.recordLocation("level4", l4.getPerfMetrics().activeZone);
         else if(out.hud.level7) perfAudit.recordLocation("level7", out.hud.level7.stage);
+        else if(out.hud.level8) perfAudit.recordLocation("level8", out.hud.level8.stage);
         else if(out.hud.level6) perfAudit.recordLocation("level6", out.hud.level6.stage);
         else perfAudit.recordLocation("level5", out.hud.level5!.stage);
         if (!isFrozen) {
@@ -1690,6 +1752,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         hudTimer += dt;
         const urgentL4Flip =
           lastHudSent?.hearts !== out.hud.hearts ||
+          lastHudSent?.level8?.stage !== out.hud.level8?.stage ||
+          lastHudSent?.level8?.action !== out.hud.level8?.action ||
+          lastHudSent?.level8?.movie !== out.hud.level8?.movie ||
           lastHudSent?.level7?.stage !== out.hud.level7?.stage ||
           lastHudSent?.level7?.action !== out.hud.level7?.action ||
           lastHudSent?.level7?.danger !== out.hud.level7?.danger ||
@@ -2288,6 +2353,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       releaseLevel4();
       releaseLevel5();
       releaseLevel6();
+      releaseLevel8();
       releaseLevel7();
       clearStylizedTextureCache();
       clearPbrNoiseCache();

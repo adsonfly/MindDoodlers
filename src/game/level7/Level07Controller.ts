@@ -17,7 +17,7 @@ import { featherEffects } from "./featherArt";
 
 const light={...STYLE_PRESETS.day,fogNear:16,fogFar:106,fogCol:"#d0edff",hemiGround:"#e6c7ac",hemiIntensity:1.7,sunIntensity:2.22,gradeVignette:.17};
 const rain={...light,fogCol:"#8286b1",hemiGround:"#ac97bf",sunIntensity:1.26,gradeVignette:.26};
-const dusk={...light,fogNear:7,fogFar:49,fogCol:"#283851",hemiGround:"#d1a19a",sunIntensity:1.74,hemiIntensity:1.51,gradeVignette:.28};
+export const vaultLighting={...light,fogNear:7,fogFar:49,fogCol:"#283851",hemiGround:"#d1a19a",sunIntensity:1.74,hemiIntensity:1.51,gradeVignette:.28};
 function cue(s:Sound){
   if(s==="step")sound.playRunnerStep(false);
   else if(s==="land")sound.playLand();
@@ -131,7 +131,7 @@ export class Level07Controller {
         hp:b.hp,shield:b.shieldWait,thunder:b.lightning,warning:b.warning?b.warning/b.windup:r.warning/1.28,
         danger:!!(b.warning&&!b.shield||r.warning&&!r.shield)},
     };
-    const preset=this.skies.visible?blendStylePresets(light,rain,storm):dusk;
+    const preset=this.skies.visible?blendStylePresets(light,rain,storm):vaultLighting;
     return {hud,preset,focusDist:film?10:cam.position.distanceTo(p.pos),dofScale:film?.024:.006};
   }
   dispose(){

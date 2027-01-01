@@ -1,0 +1,21 @@
+.adventure .below-mission {
+  background:linear-gradient(147deg,#493270f7,#141533ed);
+  border-color:#ffde92;color:#fff3df;
+}
+.below-track {height:.33em;margin:.22em 0 0;min-width:4.4em;border-radius:9px;background:#100f28;overflow:hidden}
+.below-track i {height:100%;display:block;background:linear-gradient(90deg,#b089ff,#63efff);border-radius:inherit}
+.below-track[data-lit=true] i {background:#ffd781}
+.adventure .below-actions [data-skill=roll]{--face:#5f3497}
+.adventure .below-actions [data-skill=ultimate]{--face:#895424}
+.adventure .below-actions [data-skill=fire]{--face:#a43258}
+.below-hint:not([data-warn=true]):not([data-clash=true]) {background:linear-gradient(#352859f5,#150f32f2)}
+@media(max-aspect-ratio: 3/2){
+  .below-mission:has(+ .below-boss) >div:first-child {display:none}
+  .below-mission:has(+ .below-boss) .sky-score {border:none;padding:0}
+}
+.gate-title.below-teaser {
+  z-index:9;inset:0;display:grid;place-content:center;text-align:center;
+  background:radial-gradient(ellipse at center,#45204166,transparent 67%);
+  color:#fff1db;letter-spacing:.015em;text-shadow:0 0 36px #e55087a6;
+}
+.below-teaser small {color:#ff8d96;letter-spacing:.4em;margin-bottom:1.28em}

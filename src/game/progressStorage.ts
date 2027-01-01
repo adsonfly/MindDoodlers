@@ -24,6 +24,7 @@ export interface PlayerProgressData {
   level4Completed?: boolean;
   level5Completed?: boolean;
   level6Completed?: boolean;
+  level8Completed?: boolean;
   level7Completed?: boolean;
   level2Hearts: number;
   chapterHearts?: Partial<Record<ActiveLevel, number>>;
@@ -54,6 +55,7 @@ function resolveStorage(storage?: StorageLike): StorageLike | undefined {
 
 function normalizeActiveLevel(val: unknown): ActiveLevel {
   if (val === 6) return 6;
+  if (val === 8) return 8;
   if (val === 7) return 7;
   if (val === 5) return 5;
   if (val === 4) return 4;
@@ -101,6 +103,7 @@ export function loadPlayerProgress(storage?: StorageLike): PlayerProgressData {
       level4Completed: parsed.level4Completed === true,
       level5Completed: parsed.level5Completed === true,
       level6Completed: parsed.level6Completed === true,
+      level8Completed: parsed.level8Completed === true,
       level7Completed: parsed.level7Completed === true,
       level2Hearts: hearts,
       chapterHearts,
@@ -120,6 +123,7 @@ export function savePlayerProgress(data: PlayerProgressData, storage?: StorageLi
     level4Completed: data.level4Completed === true,
     level5Completed: data.level5Completed === true,
     level6Completed: data.level6Completed === true,
+    level8Completed: data.level8Completed === true,
     level7Completed: data.level7Completed === true,
     level2Hearts: normalizeHearts(data.level2Hearts),
     chapterHearts: data.chapterHearts ?? {},
@@ -159,7 +163,7 @@ export function completeChapter(level: ActiveLevel, storage?: StorageLike): Play
   const previous = loadPlayerProgress(storage);
   return savePlayerProgress({
     ...previous,
-    currentLevel: Math.max(previous.currentLevel, Math.min(7, level + 1)) as ActiveLevel,
+    currentLevel: Math.max(previous.currentLevel, Math.min(8, level + 1)) as ActiveLevel,
     [`level${level}Completed`]: true,
   }, storage);
 }

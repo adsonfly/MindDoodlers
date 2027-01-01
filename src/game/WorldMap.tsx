@@ -143,6 +143,9 @@ export function WorldMap({ savedLevel, play, story, settings }: MapProps) {
       </header>
       <div className="atlas-area">
         <div className="island-chart" style={{backgroundImage:"url("+world.art+")"}}>
+          {page===1 && <svg viewBox="0 0 1000 560" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M377 202C540 154 433 412 623 364"/>
+          </svg>}
           {page===0 && <svg viewBox="0 0 1000 560" preserveAspectRatio="none" aria-hidden="true">
             <path d="M290 415Q333 457 385 414M618 408Q655 445 707 406M949 394Q1013 280 944 165M707 140Q664 102 620 139M380 153Q346 112 292 144"/>
           </svg>}

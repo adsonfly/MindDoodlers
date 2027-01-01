@@ -6,6 +6,10 @@ import { boosts, films } from "./route";
 
 type XYZ=[number,number,number];
 const v=(...xyz:XYZ)=>new V(...xyz);
+// One continuous lens move across the cut between chapters seven and eight.
+export function vaultView(q:number):XYZ{
+  return [-1.7+2.03*ease(q,13,18),.23,8.7+4*ease(q,14,20)-4.4*ease(q,22,25)];
+}
 export function direct(r:MillRun,cam:T.PerspectiveCamera){
   const {stage,p,filmTime:f,movie,time:t}=r;
   const landing=movie==="landing",dawn=movie==="dawn",done=stage==="complete";
@@ -96,7 +100,7 @@ export function direct(r:MillRun,cam:T.PerspectiveCamera){
   }else if(vault){
     const q=done?27:f;
     fade=done?0:1-ease(q,12.5,13.42)+ease(q,24.3,26.4);
-    shot(v(-1.7+2.03*ease(q,13,18),.23,8.7+4*ease(q,14,20)-4.4*ease(q,22,25)),v(0,.14,0),44);
+    shot(v(...vaultView(q)),v(0,.14,0),44);
     if(q<15.9)line("Doodle","A hidden chamber… under the Core?");
     else if(q<19.5)line("Doodle","The thief’s mark from the Gate. And the Sacred Diamond!");
     else if(q<24.3)line("Unknown voice","Thank you, Doodle. You’ve finally awakened it.");

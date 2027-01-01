@@ -23,6 +23,7 @@ export type Outfit = {
   sash?: string; moustache?: string; beard?: string; skin?: string; head?: number;
   cap?: string; hair?: string; dress?: string; build?: Build;
   glasses?: boolean; tie?: string; ribbon?: string;
+  emberEyes?: boolean;
   cavemanHide?: boolean; royalCape?: string; ropeBelt?: string;
 };
 type P2 = [number, number];
@@ -1838,6 +1839,14 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
   const brim = !!o.hat && o.hat !== "hair" && o.hat !== "bonnet" && o.hat !== "cap" && o.hat !== "straw_cap";
   const faceY = hc + (warmup?.nod ?? 0) * 10 * u;
   faceFront(p, 300, faceY, W, expr, facing, look, lid, brim, skin, o.moustache, o.build === "stout", sweat, lookY);
+  if (o.emberEyes && lid < .74) {
+    for (const side of [-1, 1]) {
+      const e = W / 100, x = 300 + (7 * facing + 13 * side + 3.2 * look) * e;
+      p.ell(x, faceY, 8.4 * e, 9.4 * e, "#9e1735", 0);
+      p.ell(x, faceY, 6 * e, 7 * e, "#ff2647", 0);
+      p.ell(x, faceY, 2.4 * e, 4.8 * e, "#fff1cb", 0);
+    }
+  }
   if (o.glasses) drawGlassesFront(p, 300, faceY, W, facing);
   p.rot = null;
 };

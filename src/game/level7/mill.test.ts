@@ -18,7 +18,7 @@ test("Completing the mill earns its own seal, and only the sixth ending advances
   assert.equal(completeChapter(6,store).currentLevel,7);
   assert.equal(loadPlayerProgress(store).level7Completed,false);
   assert.equal(completeChapter(7,store).level7Completed,true);
-  assert.equal(completeChapter(3,store).currentLevel,7);
+  assert.equal(completeChapter(3,store).currentLevel,8);
 });
 test("Bridge deaths stay spent across relaunch, ad revive and a full restart are separate paths",()=>{
   const store=memory();
