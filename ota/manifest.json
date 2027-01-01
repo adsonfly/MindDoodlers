@@ -1,8 +1,8 @@
 {
-  "version": "3.4.3",
+  "version": "3.4.4",
   "minNativeVersion": "2.0.2",
-  "url": "https://github.com/adsonfly/MindDoodlers/releases/download/ota-v3.4.3/minddoodlers-bundle.zip",
-  "checksum": "5ae3dadab39a6782dc6d1ba7f06866718f9dd63b431d01506099b45027f3876a",
-  "publishedAt": "2026-12-31T20:25:29.260Z",
-  "sourceHash": "75b9dc245576274ae8525cc17650a120503eb6cb003ddbe65b3279b858994614"
+  "url": "https://github.com/adsonfly/MindDoodlers/releases/download/ota-v3.4.4/minddoodlers-bundle.zip",
+  "checksum": "2dd460f0dd5d84ef0577c5671cfa05cafc36847f619c87ea30617dafffdc8f86",
+  "publishedAt": "2027-01-01T04:02:39.158Z",
+  "sourceHash": "4a8707272f1ba614f98eefdde16105a2c137d73bf538e4596a6243a1d5c239d7"
 }
