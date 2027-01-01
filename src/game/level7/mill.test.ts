@@ -4,6 +4,7 @@ import { completeChapter, loadPlayerProgress, restartSameLevelWithoutAd } from "
 import { MillRun, readMill, saveKey } from "./mill";
 import { beamX, bladeS, brakes, exits, films, pendulums, pressHeight, presses, pressPhase, saws, swing } from "./route";
 import { Guardian } from "./guardian";
+import { allFeathers, collected, feathers, readRecord, recordKey } from "./feathers";
 import type { InputState } from "../types";
 
 const rest:InputState={moveX:0,moveY:0,jumpPressed:false,sprint:false,interactPressed:false,camDeltaPitch:0,camDeltaYaw:0};
@@ -26,7 +27,7 @@ test("Bridge deaths stay spent across relaunch, ad revive and a full restart are
   const input={...rest,moveY:1};
   for(let i=0;i<420&&!r.safe;i++)r.advance(1/60,{...input,gravityPulsePressed:!!r.warning&&!r.shield});
   r.advance(1/60,{...rest,gravityPulsePressed:true});
-  for(let i=0;i<90;i++)r.advance(1/60,rest);
+  for(let i=0;i<115;i++)r.advance(1/60,rest);
   assert.equal(r.step,1);
   for(let life=2;life>=0;life--){
     for(let i=0;i<150&&r.hearts>life;i++)r.advance(1/60,{...rest,moveX:1});
@@ -58,9 +59,41 @@ test("Guardian attack footprints and shield use the same telegraphs",()=>{
   b.warning=.01;assert.ok(!b.advance(.02,{...rest,dodgePressed:true},p,()=>{}));
 });
 
+test("Only a timed shield that blocks a hit earns Raven's free counter",()=>{
+  const p=new MillRun(false,undefined,memory()).p;
+  for(const [delay,x,expected] of [[.33,0,true],[.86,0,false],[.28,4,false]] as const){
+    const b=new Guardian();b.warning=b.windup=delay;b.x=x;b.lightning=3;
+    assert.equal(b.counterReady(p),expected);
+    assert.equal(b.hint(p).includes("lightning counter"),expected);
+    const cues:string[]=[];
+    for(let frame=0;frame<60;frame++){
+      assert.equal(b.advance(1/60,{...rest,dodgePressed:frame===0},p,s=>cues.push(s)),false);
+    }
+    assert.equal(b.counter>0,expected);
+    assert.equal(b.open>0,expected);assert.equal(cues.includes("thunder"),expected);
+    assert.ok(b.lightning>1.9);
+  }
+});
+
+test("A feather survives a restart without granting hearts or a free clear",()=>{
+  const store=memory();
+  store.setItem(recordKey,'{"mask":-1,"best":-9,"flawless":"yes"}');
+  assert.deepEqual(readRecord(store),{mask:0,best:0,flawless:false});
+  const r=new MillRun(false,undefined,store);r.finishFilm();
+  while(r.step===0&&r.hearts&&r.time<10){
+    r.advance(1/60,{...rest,moveY:1,moveX:r.boost?1:0,gravityPulsePressed:r.safe||!!r.warning&&!r.shield});
+  }
+  assert.equal(r.record.mask,1);
+  while(r.hearts===3&&r.time<14)r.advance(1/60,{...rest,moveX:1});
+  const replay=new MillRun(true,undefined,store);
+  assert.equal(replay.record.mask,1);assert.equal(replay.hearts,2);
+  assert.equal(replay.record.best,0);assert.equal(replay.record.flawless,false);
+  assert.equal(replay.step,0);
+});
+
 // Input-only playthrough. Move, wait for clear lanes, time jumps and cast.
 // No checkpoint writes, teleporting, invulnerability or film skipping.
-for(const fps of [30,60])test("From the Level 6 landing to the vault at "+fps+" fps",()=>{
+for(const bonus of [false,true])for(const fps of [30,60])test("From the Level 6 landing to the vault at "+fps+" fps, feathers "+bonus,()=>{
   const store=memory(),r=new MillRun(false,undefined,store),dt=1/fps;
   const seen=new Set<string>();
   function frame(i:Partial<InputState>={}){
@@ -80,7 +113,8 @@ for(const fps of [30,60])test("From the Level 6 landing to the vault at "+fps+" 
   }
   function use(){assert.ok(r.action,r.hint);frame({interactPressed:true});}
   film();
-  while(r.step<3)frame({moveY:1,gravityPulsePressed:r.safe||!!r.warning&&!r.shield});
+  while(r.step<3)frame({moveY:1,moveX:bonus&&r.boost?Math.sign(feathers[r.step].x):0,gravityPulsePressed:r.safe||!!r.warning&&!r.shield});
+  assert.equal(collected(r.record.mask),bonus?3:0);
   move(0,99);use();film();
   for(const stop of [...brakes.map(b=>b[1]),exits.works]){
     const targets=[
@@ -88,6 +122,12 @@ for(const fps of [30,60])test("From the Level 6 landing to the vault at "+fps+" 
       ...pendulums.map((s,k)=>({s,clear:(t:number)=>Math.abs(7*Math.sin(swing(t,k)))>1.4})),
     ].filter(v=>v.s>r.s&&v.s<stop).sort((a,b)=>a.s-b.s);
     while(r.s<stop-.15){
+      const feather=feathers.find(f=>f.room==="works"&&f.s>r.s&&f.s-r.s<2.64);
+      if(bonus&&feather){
+        move(feather.x,feather.s-2.45);
+        while(r.s<feather.s+2.32)frame({moveY:1,jumpPressed:r.p.grounded&&feather.s>r.s&&feather.s-r.s<2.06});
+        move(0,feather.s+2.45);continue;
+      }
       const next=targets[0];
       if(next&&next.s-r.s<1.76){
         while(![.05,.15,.25,.35,.45,.55,.65].every(d=>next.clear(r.roomTime+d)))frame();
@@ -98,6 +138,7 @@ for(const fps of [30,60])test("From the Level 6 landing to the vault at "+fps+" 
     move(r.next?.[0]??0,stop);use();
     if(stop!==exits.works)move(0,stop);
   }
+  assert.equal(collected(r.record.mask,"works"),bonus?2:0);
   film();
   for(const s of [4,17,30,43]){
     const x=r.next![0];
@@ -106,11 +147,16 @@ for(const fps of [30,60])test("From the Level 6 landing to the vault at "+fps+" 
     const k=bladeS.findIndex(z=>z>s&&z<s+7);
     while(![.05,.15,.25,.35,.45,.55,.65].every(d=>Math.abs(beamX(r.roomTime+d,k)-x)>1.3))frame();
     move(x,r.next![1]);use();
+    if(bonus&&r.step<=2){
+      const f=feathers[4+r.step];move(f.x,f.s);
+    }
   }
+  assert.equal(collected(r.record.mask,"gravity"),bonus?2:0);
   move(0,exits.gravity);use();film();
   for(let k=0;k<3;k++){
     const [x,s]=r.next!;move(x,s);while(!r.action)frame();use();
   }
+  if(bonus)move(-6.6,16.8);
   move(0,exits.rescue);use();film();
   while(r.next){
     const [x,s]=r.next;move(x,s);const n=r.energy;
@@ -118,6 +164,7 @@ for(const fps of [30,60])test("From the Level 6 landing to the vault at "+fps+" 
     const reload=new MillRun(false,undefined,store);
     assert.equal(reload.energy,r.energy);assert.equal(reload.stage,"core");
   }
+  if(bonus)move(7.1,17.6);
   move(0,exits.core);use();film();
   while(!r.boss.final){
     const b=r.boss;
@@ -130,4 +177,8 @@ for(const fps of [30,60])test("From the Level 6 landing to the vault at "+fps+" 
   use();film();
   assert.equal(r.stage,"complete");assert.equal(readMill(store)?.stage,"complete");
   assert.deepEqual([...seen],Object.keys(films));
+  const next=new MillRun(true,undefined,store);
+  assert.equal(next.record.mask,bonus?allFeathers:0);
+  assert.equal(next.record.best,Math.floor(r.state.seconds));
+  assert.ok(next.record.flawless&&r.newBest);
 });

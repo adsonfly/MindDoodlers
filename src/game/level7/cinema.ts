@@ -2,7 +2,7 @@ import * as T from "three";
 import { platformPose } from "../heroMotion";
 import { ease, pi, V } from "../level5/art";
 import type { MillRun } from "./mill";
-import { films } from "./route";
+import { boosts, films } from "./route";
 
 type XYZ=[number,number,number];
 const v=(...xyz:XYZ)=>new V(...xyz);
@@ -103,13 +103,22 @@ export function direct(r:MillRun,cam:T.PerspectiveCamera){
   }else{
     if(r.cast||r.boss.fire){mode="sealCast";phase=t*2;}
     if(r.boost){
-      bird.copy(hero).add(v(0,2.23,-.12));mode="trailGlide";phase=t*.9;scale=.86;
-    }
-    if(stage==="guardian"){
+      const arc=r.flightArc;
+      const carry=ease(r.boost,0,.31);
+      bird.lerp(hero.clone().add(v(0,2.49,-.34)),carry);
+      mode="trailGlide";phase=t*.9;scale=.42+carry*.23;
+      shot(v(hero.x*(1-.32*arc),3.99+hero.y*.32,hero.z+6.62+arc*1.27),
+        v(hero.x*(1-.18*arc),1.18+hero.y*.98,hero.z-2.3),55+arc*6,-r.bank*arc*.065);
+    }else if(stage==="guardian"){
       bird.set(-3.7+Math.sin(t*2)*1.64,4.68+.62*Math.sin(t*2.7),-10.5);scale=.82;
-      shot(v(hero.x*.75,6.2,hero.z+9.4),v(hero.x*.56,2.65,hero.z-5),58);
+      const pulse=r.boss.counter>.65?Math.sin(pi*(1.35-r.boss.counter)/.7):0;
+      shot(v(hero.x*.75,6.2,hero.z+9.4),v(hero.x*.56,2.65,hero.z-5),58-pulse*3);
     }else{
       const gravity=stage==="gravity",wide=stage==="core"||stage==="rescue";
+      if(stage==="bridge"&&r.step<3){
+        const edge=boosts[r.step][0],ready=ease(r.s,edge-7,edge-4.2);
+        bird.lerp(hero.clone().add(v(0,2.49,-.34)),ready);scale+=ready*.23;
+      }
       const y=gravity?T.MathUtils.clamp(hero.y+ (r.up?-1:1),1,6):1.18+hero.y*.49;
       const eyeHeight=gravity?3.48+r.pitch*3:wide?6.12+r.pitch*5:3.99+hero.y*.65+r.pitch*5;
       const arm=wide?6.84:6.62;

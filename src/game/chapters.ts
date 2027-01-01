@@ -1,4 +1,5 @@
 import type { ActiveLevel, HudSnapshot } from "./types";
+import { collected, feathers } from "./level7/feathers";
 
 // The map, pause screen, and results all use the same chapter names.
 export const chapters = [
@@ -55,7 +56,8 @@ export function results(h: HudSnapshot): Stat[] {
     case 3: return [time, ["Ascent hits", h.level3?.ascentHitsTaken ?? 0], ["Boss retries", h.level3?.bossRetries ?? 0]];
     case 4: return [time, ["Shards", h.level4?.shardsCollected ?? 0], ["Stumbles", h.level4?.stumbleCount ?? 0]];
     case 5: return [time, ["Falls", h.level5?.falls ?? 0], ["Secret", h.orbsCollected + " / 1"]];
-    case 7: return [time, ["Prisms", count], ["Gravity flips", h.gravityFlips], ["Hearts lost", h.level7?.falls ?? 0]];
+    case 7: return [time, [h.level7?.newBest?"New best":"Best time", formatTime(h.level7?.record.best??h.elapsedSec)],
+      ["Feathers", collected(h.level7?.record.mask??0)+" / "+feathers.length], ["Hearts lost",h.level7?.falls??0]];
     case 6: return [time, ["Wind rings", count], ["Secret", h.level6?.secret ? "1 / 1" : "0 / 1"], ["Falls", h.level6?.falls ?? 0]];
   }
 }

@@ -3,20 +3,27 @@ import { respawnAtCheckpoint, reverseGravity, stepPlayerPhysics } from "../physi
 import { claimRewardedAdHearts, consumeChanceHeart, heartsFor, loadPlayerProgress, type StorageLike } from "../progressStorage";
 import type { InputState, PlayerState } from "../types";
 import { Guardian, type Sound } from "./guardian";
+import { allFeathers, feathers, hasFeather, readRecord, recordKey, type MillRecord } from "./feathers";
 import { beamX, bladeS, boosts, brakes, ceiling, chains, circuit, connected, direction, exits, films, freeWindow,
   impacts, initial, layout, locks, movies, pendulums, presses, pressHeight, pressPhase, rooms, saws, swing,
   target, type Film, type Room } from "./route";
 
 export const saveKey="minddoodlers_windmill_1";
+const boostDuration=1.8;
 export interface MillHud {
   stage:Room; movie:Film|null; speaker:string; fade:number; flash:number; action:string; power:string;
   warning:number; shield:number; thunder:number; hp:number; danger:boolean; count:string; falls:number;
+  record:MillRecord; newBest:boolean; perfect:boolean; counterReady:boolean; exposed:number;
+  pickup:boolean; gliding:boolean;
 }
 export interface Progress {
   stage:Room; step:number; turns:number[]; seconds:number; falls:number; flips:number; seen:boolean;
 }
 function fresh():Progress{return {stage:"bridge",step:0,turns:initial.slice(),seconds:0,falls:0,flips:0,seen:false};}
-function local(storage?:StorageLike){return storage??(typeof window!=="undefined"?window.localStorage:undefined);}
+function local(storage?:StorageLike){
+  try{return storage??(typeof window!=="undefined"?window.localStorage:undefined);}
+  catch{return undefined;}
+}
 export function readMill(storage?:StorageLike):Progress|null{
   try{
     const p=JSON.parse(local(storage)?.getItem(saveKey)??"null") as Progress;
@@ -30,6 +37,10 @@ export function readMill(storage?:StorageLike):Progress|null{
 
 export class MillRun {
   state:Progress;
+  record:MillRecord;
+  newBest=false;
+  bank=0;pickup=0;
+  readonly pickupPos=new Vector3();
   p:PlayerState={pos:new Vector3(),vel:new Vector3(),grounded:true,yaw:Math.PI,gravDir:-1,visualRoll:0,
     coyoteTimer:0,jumpBufferTimer:0,walkPhase:0,speedRatio:0,expr:"neutral",exprTimer:0,squash:0,checkpointId:""};
   hearts:number;
@@ -40,15 +51,35 @@ export class MillRun {
   constructor(restart=false,readonly cue:(s:Sound)=>void=()=>{},private storage?:StorageLike){
     const prior=restart?null:readMill(storage);
     this.state=prior&&prior.stage!=="complete"?prior:fresh();
+    this.record=readRecord(local(storage));
     this.hearts=heartsFor(7,loadPlayerProgress(storage));
     this.restore();
     this.movie=this.state.seen?null:movies[this.stage];
     this.save();
   }
   private save(){try{local(this.storage)?.setItem(saveKey,JSON.stringify(this.state));}catch{/* private browsing */}}
+  private saveRecord(){
+    try{local(this.storage)?.setItem(recordKey,JSON.stringify(this.record));}catch{/* keep session rewards */}
+  }
+  private collect(){
+    if(this.record.mask===allFeathers)return;
+    const centerY=this.p.pos.y-this.p.gravDir*.84;
+    for(let i=0;i<feathers.length;i++){
+      const f=feathers[i];
+      if(f.room!==this.stage||hasFeather(this.record.mask,i))continue;
+      if(this.stage==="bridge"&&(!this.boost||this.step!==i))continue;
+      if(Math.abs(f.y-centerY)>1.03||Math.hypot(f.x-this.p.pos.x,f.s-this.s)>1.22)continue;
+      this.record={...this.record,mask:this.record.mask|(1<<i)};
+      this.pickup=1.35;this.pickupPos.set(f.x,f.y,-f.s);
+      this.cue(this.record.mask===allFeathers?"ready":"gem");
+      this.saveRecord();
+      break;
+    }
+  }
   get stage(){return this.state.stage;}
   get step(){return this.state.step;}
   get s(){return -this.p.pos.z;}
+  get flightArc(){return Math.sin(this.boost*Math.PI/boostDuration);}
   get energy(){return connected(this.state.turns);}
   get nearExit(){return this.s>=exits[this.stage]-2.3&&Math.abs(this.p.pos.x)<2.6;}
   get up(){return this.p.gravDir===1;}
@@ -78,13 +109,20 @@ export class MillRun {
     return "";
   }
   get hint(){
-    if(this.boost)return "Storm Raven · Wind Boost";
+    if(this.boost||this.safe){
+      if(!hasFeather(this.record.mask,this.step)){
+        const side=feathers[this.step].x>0?"right →":"← left";
+        return (this.boost?"Steer ":"Boost, then steer ")+side+" for the feather";
+      }
+      return this.boost?"Storm Raven · Wind Boost":"Wind Boost · Let Raven carry you across";
+    }
     if(this.stage==="bridge"&&this.step<3){
-      if(this.safe)return "Wind Boost · Let Raven carry you across";
       if(this.warning)return this.shield?"Raven is guarding you":"Falling debris · Use Wing Shield!";
       return this.s<5?"Run across the planks before they fall":"Keep moving to the gold launch pad";
     }
-    if(this.stage==="guardian")return this.boss.hint;
+    if(this.stage==="guardian")return this.boss.hint(this.p);
+    if(this.stage==="works"&&feathers.some((f,i)=>f.room==="works"&&!hasFeather(this.record.mask,i)&&f.s>this.s&&f.s-this.s<6))
+      return "Jump over the red teeth to grab the feather";
     if(this.next){
       const d=Math.ceil(Math.hypot(this.p.pos.x-this.next[0],this.s-this.next[1]));
       if(this.stage==="works")return this.action?"Lock the drive shaft":"Jump the red gears · Reach brake "+(this.step+1)+"  ·  "+d+" m";
@@ -125,6 +163,7 @@ export class MillRun {
     respawnAtCheckpoint(this.p,{id:this.stage,label:this.stage,pos:[x,up?ceiling:0,-s],gravDir:up?1:-1,yaw:Math.PI});
     this.p.speedRatio=this.p.squash=0;this.floor=layout(this.stage);this.falling.clear();this.rockS=0;
     this.roomTime=this.yaw=this.pitch=this.boost=this.shield=this.warning=this.impact=this.cast=0;
+    this.bank=this.pickup=0;
     this.boss=new Guardian(this.stage==="guardian"?this.step:0);this.invulnerable=1.1;
   }
   private notify(text:string){this.toast=text;this.toastLife=1.65;}
@@ -137,7 +176,13 @@ export class MillRun {
   }
   finishFilm(){
     if(!this.movie||!this.hearts)return;
-    if(this.movie==="dawn"){this.enter("complete");return;}
+    if(this.movie==="dawn"){
+      const seconds=Math.floor(this.state.seconds);
+      this.newBest=seconds>0&&(!this.record.best||seconds<this.record.best);
+      this.record={...this.record,best:this.newBest?seconds:this.record.best,
+        flawless:this.record.flawless||this.state.falls===0};
+      this.saveRecord();this.enter("complete");return;
+    }
     this.movie=null;this.state.seen=true;this.roomTime=0;this.save();
   }
   revive(){
@@ -173,16 +218,22 @@ export class MillRun {
     if(this.step>=3)return;
     if(i.gravityPulsePressed&&!this.boost){
       if(this.safe){
-        this.boost=1.4;this.takeoff.copy(this.p.pos);this.p.vel.setScalar(0);
+        this.boost=boostDuration;this.bank=0;this.takeoff.copy(this.p.pos);this.p.vel.setScalar(0);
         this.p.grounded=false;this.warning=0;this.cue("wing");
       }else if(!this.shield){this.shield=1.95;this.cue("shield");}
     }
     if(this.boost){
       this.boost=Math.max(0,this.boost-dt);
-      const u=1-this.boost/1.4;
-      this.p.pos.copy(this.takeoff).lerp(new Vector3(0,0,-boosts[this.step][1]),u);
-      this.p.pos.y+=Math.sin(u*Math.PI)*3.45;this.p.yaw=Math.PI;
-      if(!this.boost){this.p.grounded=true;this.checkpoint();}
+      const u=1-this.boost/boostDuration;
+      // Steer across the arc. Raven takes over for the last third to land on the pad.
+      this.bank=MathUtils.clamp(this.bank+dt*i.moveX*2.65,-1,1);
+      const drift=this.bank*(1-MathUtils.smoothstep(u,.66,1));
+      this.p.pos.set(this.takeoff.x*(1-MathUtils.smoothstep(u,0,.48))+drift*2.55,
+        this.takeoff.y*(1-u)+this.flightArc*3.45,
+        MathUtils.lerp(this.takeoff.z,-boosts[this.step][1],u));
+      this.p.yaw=Math.PI-drift*.24;
+      this.collect();
+      if(!this.boost){this.bank=0;this.p.grounded=true;this.checkpoint();}
       return;
     }
     for(const b of this.floor){
@@ -215,7 +266,7 @@ export class MillRun {
       return;
     }
     this.roomTime+=dt;this.state.seconds+=dt;this.invulnerable=tick(this.invulnerable);
-    this.cast=tick(this.cast);this.shield=tick(this.shield);this.impact=tick(this.impact);
+    this.cast=tick(this.cast);this.shield=tick(this.shield);this.impact=tick(this.impact);this.pickup=tick(this.pickup);
     if(this.stage==="bridge"){
       const flying=this.boost;
       this.cross(dt,i);if(flying||this.boost||!this.hearts)return;
@@ -245,9 +296,10 @@ export class MillRun {
       const crushed=presses.some((s,k)=>Math.abs(this.s-s)<1.13&&pressHeight(pressPhase(t,k))<.34);
       const struck=pendulums.some((s,k)=>this.near([7*Math.sin(swing(t,k)),s],1.22));
       const cut=saws.some(s=>Math.abs(this.s-s)<.61&&p.pos.y<.78);
-      if(crushed||struck||cut)this.damage();
+      if(crushed||struck||cut){this.damage();return;}
     }
-    if(this.stage==="gravity"&&!this.invulnerable&&bladeS.some((s,k)=>this.near([beamX(t,k),s],.94)))this.damage();
+    if(this.stage==="gravity"&&!this.invulnerable&&bladeS.some((s,k)=>this.near([beamX(t,k),s],.94))){this.damage();return;}
+    if(!arena&&this.stage!=="bridge")this.collect();
     if(arena){
       if(this.boss.advance(dt,i,p,this.cue)&&!this.invulnerable)this.damage();
       if(this.boss.band>this.step)this.checkpoint();

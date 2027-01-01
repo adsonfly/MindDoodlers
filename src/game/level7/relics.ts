@@ -153,6 +153,8 @@ export function warden(root:T.Group,a:ForgeArt){
     a.stem(bolt,k%2?a.aqua:a.ivory,node(k),node(k+1),.012);
   }
   batch(bolt);
+  const reflected=bolt.clone();
+  root.add(reflected);
   const bullet=a.mesh(root,a.gem,a.skyGold,0,0,0,.28);
   a.mesh(bullet,a.sheet,a.glow,0,0,0,7);
   return (r:MillRun,hero:T.Vector3,bird:T.Vector3)=>{
@@ -181,7 +183,15 @@ export function warden(root:T.Group,a:ForgeArt){
       }
     });
     const dest=new V(0,body.position.y,-16);
-    bolt.visible=b.lightning>6.35||r.movie==="dawn";
+    reflected.visible=b.counter>.86;
+    if(reflected.visible){
+      reflected.position.copy(hero).y+=1.35;
+      const link=bird.clone().sub(reflected.position);
+      reflected.scale.setScalar(link.length());
+      reflected.quaternion.setFromUnitVectors(new V(0,1,0),link.normalize());
+      reflected.rotateY(t*24);
+    }
+    bolt.visible=b.lightning>6.35||b.counter>.68||r.movie==="dawn";
     if(bolt.visible){
       bolt.position.copy(bird);bolt.scale.setScalar(bird.distanceTo(dest));
       bolt.quaternion.setFromUnitVectors(new V(0,1,0),dest.clone().sub(bird).normalize());

@@ -1,0 +1,42 @@
+.mill-mission .plume-count,.mill-catch {
+  display:flex;align-items:center;justify-content:center;gap:.26em;
+  color:#ffdc76;font-variant-numeric:tabular-nums;
+}
+.gold-feather {width:1.25em;height:1.25em;filter:drop-shadow(0 1px 2px #8f440b)}
+.mill-catch {
+  position:absolute;pointer-events:none;top:calc(14px + 13vh);left:max(3vw,env(safe-area-inset-left));
+  padding:.42em .95em .42em .6em;border-radius:2em;background:linear-gradient(130deg,#312443f5,#122442ea);
+  border:1.5px solid #ffdb73;box-shadow:0 2px 8px #150b3488,inset 0 0 11px #ffbd3326;
+  font:900 clamp(12px,3vh,22px)/1 "Trebuchet MS",sans-serif;animation:plume-rise 1.35s ease-out both;
+}
+@keyframes plume-rise {
+  0% {opacity:0;transform:translateY(9px) scale(.87)}
+  17%,74% {opacity:1;transform:translateY(0)}
+  100% {opacity:0;transform:translateY(-8px)}
+}
+.mill-exposure {background:#081629;border-radius:2em;height:.24em;overflow:hidden;margin-top:.3em}
+.mill-exposure i {display:block;height:100%;background:#7efcff}
+.adventure .duel-powers button[data-counter=true] {
+  --face:#ae5b15;box-shadow:0 0 0 3px #fff3b4,0 0 0 7px #f9a329b8,0 0 25px #ffdc49;
+}
+.mill-goals {font-size:.88em;line-height:1.25;color:#ffe299}
+.mill-goals>div {display:flex;gap:.38em;margin:.42em 0;flex-wrap:wrap}
+.mill-goals span {display:flex;flex:1;min-width:3em;flex-direction:column;align-items:center;gap:.15em;
+  border-radius:.55em;background:#081f38b8;padding:.35em .17em;color:#bceaff}
+.mill-goals span[data-cleared=true] {color:#ffdd77;background:#83551c6b}
+.mill-goals small {font-size:.94em;color:#d9f2ff}
+.mill-awards {display:flex;gap:.45em;justify-content:center;margin-bottom:var(--gap)}
+.mill-awards span {padding:.32em .72em;border-radius:1em;color:#b7cde1;background:#0a223e;font-weight:700;font-size:.88em}
+.mill-awards span[data-earned=true] {background:linear-gradient(#ffed9f,#ffb742);color:#45252d}
+@media(max-aspect-ratio: 3/2) {
+  .mill-mission[data-boss=true] {max-width:27vw;font-size:clamp(10px,2vw,16px)}
+  .mill-mission[data-boss=true]>div:first-child {display:none}
+  .mill-mission[data-boss=true] .sky-score {border:none;padding:0}
+}
+@media(max-height:430px) {
+  .mill-goals {font-size:12px}
+  .mill-goals>div {margin:.21em 0}
+  .mill-goals span {padding:.17em .1em}
+  .pause-sheet:has(.mill-goals) .book-help {min-height:0}
+}
+@media(prefers-reduced-motion:reduce){.mill-catch {animation:none}}

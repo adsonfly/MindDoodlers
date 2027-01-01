@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import { sound } from "./audio";
-import { chapter, chapters, controls, islandFor, results } from "./chapters";
+import { chapter, chapters, controls, formatTime, islandFor, results } from "./chapters";
+import { allFeathers, collected, feathers } from "./level7/feathers";
+import type { MillHud } from "./level7/mill";
 import { getPresetDisplayName } from "../engine/performanceManager";
 import type { TouchHudProps } from "./TouchHud";
 import type { HudSnapshot } from "./types";
@@ -116,6 +118,7 @@ export function PauseMenu(p: PauseProps) {
         </div>
         {tab === "Game" ? <>
           <p className="book-help">{controls(p.hud, p.isMobile)}</p>
+          {p.hud.level7&&<MillChallenges data={p.hud.level7}/>}
           <button onClick={() => {p.onRespawn(); p.onTogglePause();}}>Respawn at checkpoint</button>
           <button onClick={() => replay(p)}>Restart Level {level}</button>
         </> : tab === "Settings" ? <Settings {...p}/> :
@@ -123,6 +126,19 @@ export function PauseMenu(p: PauseProps) {
             <button key={label} onClick={go}>{label}</button>)}</div>}
       </div>
     </section>
+  </div>;
+}
+
+function MillChallenges({data}:{data:MillHud}){
+  const {mask,best,flawless}=data.record;
+  const areas=[["bridge","Bridge"],["works","Gears"],["gravity","Gravity"],["rescue","Rescue"],["core","Core"]] as const;
+  return <div className="mill-goals">
+    <strong>{mask===allFeathers?"Gold wing trails unlocked":"Find all nine feathers for gold wing trails"}</strong>
+    <div>{areas.map(([room,label])=>{
+      const total=feathers.filter(f=>f.room===room).length,n=collected(mask,room);
+      return <span key={room} data-cleared={n===total}>{label} <b>{n}/{total}</b></span>;
+    })}</div>
+    <small>{best?"Best "+formatTime(best)+" · ":""}{flawless?"★ Flawless clear":"Bonus star · Finish without losing a heart"}</small>
   </div>;
 }
 
@@ -156,6 +172,11 @@ export function ChapterResults(p: MenuProps) {
       <h2>{current.name}</h2>
       <p>{current.ending}</p>
       <dl>{results(hud).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      {hud.level7&&<div className="mill-awards">
+        <span data-earned="true">★ Mill restored</span>
+        <span data-earned={!hud.level7.falls}>{hud.level7.falls?"☆ No hearts lost":"★ Flawless"}</span>
+        <span data-earned={hud.level7.record.mask===allFeathers}>{hud.level7.record.mask===allFeathers?"★ Gold trails":"☆ All feathers"}</span>
+      </div>}
       {next ? <button className="book-gold" data-testid={"continue-level" + next.id + "-btn"}
         onClick={() => {sound.unlock(); advance();}}>Continue to {next.name} →</button>
         : <strong className="book-next">Next in the story · The Kingdom Below</strong>}

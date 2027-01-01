@@ -13,6 +13,7 @@ import { ForgeArt, bridge, hall, machines } from "./foundry";
 import { stations, vault, warden } from "./relics";
 import { direct } from "./cinema";
 import type { Sound } from "./guardian";
+import { featherEffects } from "./featherArt";
 
 const light={...STYLE_PRESETS.day,fogNear:16,fogFar:106,fogCol:"#d0edff",hemiGround:"#e6c7ac",hemiIntensity:1.7,sunIntensity:2.22,gradeVignette:.17};
 const rain={...light,fogCol:"#8286b1",hemiGround:"#ac97bf",sunIntensity:1.26,gradeVignette:.26};
@@ -28,6 +29,7 @@ export class Level07Controller {
   private art=new ForgeArt();
   private hero=new GameDoodleActor(HERO_OUTFIT);
   private raven=stormRaven(this.root,this.art);
+  private feathers=featherEffects(this.root,this.art,this.raven.wrists);
   private skies=group(this.root);
   private sky=weather(this.skies,this.art);
   private terrace=group(this.root);
@@ -90,14 +92,16 @@ export class Level07Controller {
     const actors=!below&&!(movie==="dawn"&&outside);
     this.raven.root.visible=actors;this.hero.group.visible=actors;
     if(actors){
-      this.raven.root.position.copy(shot.bird);this.raven.root.rotation.set(0,shot.turn,0,"YXZ");
+      this.raven.root.position.copy(shot.bird);
+      this.raven.root.rotation.set(0,shot.turn,.23*r.bank*r.flightArc,"YXZ");
       this.raven.root.scale.setScalar(shot.scale);
-      this.raven.update(t,shot.fold,0,shot.speaker==="Storm Raven",0,0,true,b.lightning>6.35?1:0);
+      this.raven.update(t,shot.fold,0,shot.speaker==="Storm Raven",0,0,true,b.lightning>6.35||b.counter>.68?1:0);
       this.hero.update({pos:shot.hero,camPos:cam.position,timeSec:t,mode:shot.mode,yaw:shot.yaw,phase:shot.phase,tilt:shot.tilt,
         expr:r.hurt||shot.mode==="shock"?"shock":movie==="freed"?"happy":"focus",gravDir:p.gravDir,
         grounded:!film?p.grounded:shot.mode!=="trailGlide",squash:p.squash,hitFlash:r.hurt,
         visualRoll:p.visualRoll,surfaceY:shot.hero.y>0&&!p.grounded?undefined:r.up?7:0});
     }
+    this.feathers(r,film);
     this.aura.visible=this.shield.visible=!!(r.shield||b.shield)&&!film;
     this.shield.position.copy(p.pos);this.shield.position.y+=.91;
     this.aura.position.copy(this.shield.position);this.aura.rotation.x=t*3;
@@ -122,6 +126,8 @@ export class Level07Controller {
       level2:null,level3:null,level4:null,
       level7:{stage,movie,speaker:shot.speaker,fade:shot.fade,flash:Math.max(shot.flash,r.hurt,Math.max(0,b.lightning-6.76)),
         action:r.action,power:r.power,count:r.count,falls:state.falls,
+        record:r.record,newBest:r.newBest,perfect:!!b.counter,counterReady:b.counterReady(p),exposed:b.exposure,
+        pickup:!!r.pickup,gliding:!!r.boost,
         hp:b.hp,shield:b.shieldWait,thunder:b.lightning,warning:b.warning?b.warning/b.windup:r.warning/1.28,
         danger:!!(b.warning&&!b.shield||r.warning&&!r.shield)},
     };

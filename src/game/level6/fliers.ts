@@ -101,7 +101,7 @@ export function stormRaven(parent:T.Group,a:GateArt){
     return {shoulder,wrist,leg};
   });
   batch(face);batch(breast);batch(shield);
-  return {root,update(t:number,fold:number,dive:number,talk:boolean,look:number,hit=0,broken=false,charge=0){
+  return {root,wrists:wings.map(w=>w.wrist),update(t:number,fold:number,dive:number,talk:boolean,look:number,hit=0,broken=false,charge=0){
     shield.visible=!broken;
     shield.scale.setScalar(1+.16*charge+.15*Math.sin(t*11)*charge);
     const flash=Math.min(hit*6,1);

@@ -6,6 +6,8 @@ export const patterns:Strike[][] = [
   ["fist","wave","fist"], ["fork","wave","fist","fork"], ["wave","fork","fist","wave","fork"],
 ];
 export const armour=36;
+const counterWindow=.44;
+const exposedDuration=2.55;
 
 // One lightning strike breaks the shell for a short volley. Every cracked ring
 // is a durable checkpoint. Evading with movement saves the shield for a wave.
@@ -15,11 +17,18 @@ export class Guardian {
   wait=2.8; warning=0; windup=0; impact=0; index=0;
   strike:Strike="fist";
   x=0; s=0; hand=1;
+  counter=0;
+  get exposure(){return this.open/exposedDuration;}
+  counterReady(p:PlayerState){
+    return this.warning>0&&this.warning<=counterWindow&&!this.shieldWait&&this.danger(p.pos.x,-p.pos.z,p.pos.y);
+  }
   constructor(band=0){this.hp=armour-band*12;}
   get band(){return Math.min(2,Math.floor((armour-this.hp)/12));}
   get final(){return this.hp===0;}
-  get hint(){
+  hint(p:PlayerState){
     if(this.final)return "Combine gravity and lightning!";
+    if(this.counterReady(p))return "Shield now for a lightning counter!";
+    if(this.counter&&this.open)return "Perfect shield · Hold Fire!";
     if(this.warning>0)return this.shield?"Wing Shield active":this.strike==="wave"?"Jump the shockwave or shield!":
       this.strike==="fork"?"Leave the red lanes or shield!":"Move out of the circle or shield!";
     if(this.open)return "Core exposed · Hold Fire";
@@ -36,25 +45,31 @@ export class Guardian {
     this.shield=tick(this.shield);this.shieldWait=tick(this.shieldWait);
     this.lightning=tick(this.lightning);this.open=tick(this.open);
     this.fire=tick(this.fire);this.hit=tick(this.hit);this.impact=tick(this.impact);
+    this.counter=tick(this.counter);
     if(i.dodgePressed&&!this.shieldWait){
       this.shield=1.65;this.shieldWait=5.5;cue("shield");
     }
     if(i.gravityPulsePressed&&!this.lightning){
-      this.lightning=7;this.open=2.55;cue("thunder");
+      this.lightning=7;this.open=exposedDuration;cue("thunder");
     }
     if((i.attackPressed||i.attackHeld)&&!this.fire){
       this.fire=.35;
       if(this.open){
         this.hit=.19;this.hp--;cue(this.hp%12?"shot":"impact");
         if(this.hp%12===0){this.open=0;this.lightning=3.5;}
-        if(this.final){this.warning=this.impact=0;return false;}
+        if(this.final){this.warning=this.impact=this.counter=0;return false;}
       }else cue("spark");
     }
     if(this.warning){
       this.warning=tick(this.warning);
       if(!this.warning){
-        this.impact=.48;this.wait=2.45-this.band*.42;cue(this.shield?"shield":"impact");
-        return !this.shield&&this.danger(p.pos.x,-p.pos.z,p.pos.y);
+        this.impact=.48;this.wait=2.45-this.band*.42;
+        const targeted=this.danger(p.pos.x,-p.pos.z,p.pos.y);
+        // A last-moment block reflects a real hit. An early shield remains safe.
+        if(targeted&&this.shield>=1.65-counterWindow){
+          this.counter=1.35;this.open=exposedDuration;cue("thunder");
+        }else cue(this.shield?"shield":"impact");
+        return !this.shield&&targeted;
       }
     }else{
       this.wait=tick(this.wait);
