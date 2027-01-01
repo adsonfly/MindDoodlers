@@ -12,6 +12,7 @@ import { WorldMap } from "./WorldMap";
 import { MAX_CHANCE_HEARTS, outOfHearts } from "./progressStorage";
 import { steps } from "./level5/guide";
 import "./adventure.css";
+import { MillControls, MillMission } from "./level7/MillHud";
 import { ArmourBar, DuelControls } from "./level6/DuelHud";
 import { RunnerHud } from "./level4/RunnerHud";
 
@@ -32,6 +33,7 @@ export interface TouchHudProps {
   onJumpLevel3: (st: Level3State) => void;
   onStartLevel4: () => void;
   onStartLevel6: (restart?:boolean) => void;
+  onStartLevel7: (restart?:boolean) => void;
   onStartLevel5: (restart?:boolean) => void;
   onJumpLevel4: (st: Level4State, biome?: number) => void;
   onReplay: () => void;
@@ -96,6 +98,7 @@ function missionHint(hud: HudSnapshot) {
 }
 
 function Mission({ hud }: {hud: HudSnapshot}) {
+  if (hud.level7) return <MillMission data={hud.level7} hearts={hud.hearts??0}/>;
   if (hud.activeLevel===6 && hud.level6) {
     if(hud.level6.duel)return <ArmourBar fight={hud.level6.duel} hearts={hud.level6.hearts}/>;
     const {stage,ready,hearts,danger,secret}=hud.level6;
@@ -174,6 +177,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   onStartLevel4,
   onStartLevel5,
   onStartLevel6,
+  onStartLevel7,
   onJumpLevel4,
   onReplay,
   onSkipCutscene,
@@ -374,14 +378,14 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
   };
 
   const chapterActions = { hud, onStartLevel2, onStartLevel3, onStartLevel4,
-    onStartLevel5, onStartLevel6, onReplay, onReturnTitle };
+    onStartLevel5, onStartLevel6, onStartLevel7, onReplay, onReturnTitle };
   const hint = missionHint(hud);
   const isFlip = hud.nearbyInteractable?.kind === "gravity_flower" || hud.nearbyInteractable?.kind === "restore_crystal";
   const combat = (l2 ?? l3 ?? l4)?.hudMode === "combat";
   return (
     <div className="adventure" style={{position:"absolute",inset:0,pointerEvents:"none",overflow:"hidden"}}>
       {hud.phase === "title" && (
-        <WorldMap savedLevel={savedLevel} play={[onStartDirect, onStartLevel2, onStartLevel3, onStartLevel4, () => onStartLevel5(), () => onStartLevel6()]}
+        <WorldMap savedLevel={savedLevel} play={[onStartDirect, onStartLevel2, onStartLevel3, onStartLevel4, () => onStartLevel5(), () => onStartLevel6(), () => onStartLevel7()]}
           story={onStartStory} settings={{ isMobile, renderSize, fpsCap, graphicsQuality, onSelectGraphicsQuality,
             onToggleFps, sensitivity, setSensitivity, muted, toggleMute }} />
       )}
@@ -392,6 +396,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
         aria-hidden="true" style={{position: "absolute", inset: 0, pointerEvents: "none", zIndex: 8,
           background: "#fff1ce", opacity: l4.state === "TRAP_ESCAPE" ? hud.cutsceneProgress : 1 - hud.cutsceneProgress,
           transition: "opacity 80ms linear"}} />}
+      {hud.level7 && !!(hud.level7.fade || hud.level7.flash) && <div className="sky-flash"
+        style={{opacity:hud.level7.fade||hud.level7.flash,background:hud.level7.fade?"#070a1a":"#fff6d4"}}/>}
       {hud.level6 && !!(hud.level6.fade || hud.level6.flash) && <div className="sky-flash"
         style={{opacity:hud.level6.fade||hud.level6.flash,background:hud.level6.fade?"#ecfaff":undefined}}/>}
       {!!hud.level5?.fade && <div style={{position:"absolute",inset:0,zIndex:8,background:"#e6f6ff",opacity:hud.level5.fade}}/>}
@@ -410,6 +416,9 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             <div onPointerDown={onCamDown} onPointerMove={onCamMove} onPointerUp={onCamUp}
               onPointerCancel={onCamUp} onLostPointerCapture={()=>{camPointerId.current=null;}}
               style={{position:"absolute",inset:"10% 0 14% 44%",pointerEvents:"auto",touchAction:"none"}} />}
+          {hud.level7 && !!hud.openingTitleAlpha && <div className="gate-title" style={{opacity:hud.openingTitleAlpha}}>
+            <small>CHAPTER SEVEN · THE WIND KINGDOM</small>The Broken Windmill
+          </div>}
           {hud.level6?.movie==="departure" && !!hud.openingTitleAlpha && <div className="gate-title"
             style={{opacity:hud.openingTitleAlpha,transform:"translateY("+((1-hud.openingTitleAlpha)*9)+"px)"}}>
             <small>CHAPTER SIX · THE SHATTERED SKY</small>Above the Clouds
@@ -470,9 +479,9 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 maxWidth: "84%",
               }}
             >
-              {(l2?.dialogueSpeaker || l3?.dialogueSpeaker || l4?.dialogueSpeaker || hud.level5?.speaker || hud.level6?.speaker) && (
+              {(l2?.dialogueSpeaker || l3?.dialogueSpeaker || l4?.dialogueSpeaker || hud.level5?.speaker || hud.level6?.speaker || hud.level7?.speaker) && (
                 <div style={{ fontSize: 12, fontWeight: 800, color: "#38bdf8", letterSpacing: 1.4, marginBottom: 2 }}>
-                  {(l2?.dialogueSpeaker ?? l3?.dialogueSpeaker ?? l4?.dialogueSpeaker ?? hud.level5?.speaker ?? hud.level6?.speaker ?? "").toUpperCase()}
+                  {(l2?.dialogueSpeaker ?? l3?.dialogueSpeaker ?? l4?.dialogueSpeaker ?? hud.level5?.speaker ?? hud.level6?.speaker ?? hud.level7?.speaker ?? "").toUpperCase()}
                 </div>
               )}
               <div>{l2?.dialogueText ?? l3?.dialogueText ?? l4?.dialogueText ?? hud.cutsceneSubtitle}</div>
@@ -695,7 +704,7 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
                 {hud.checkpointToast}
               </div>
           )}
-          {hint && !combat && !hud.level6?.duel && <div className="tip">{hint}</div>}
+          {hint && !combat && !hud.level7 && !hud.level6?.duel && <div className="tip">{hint}</div>}
 
           {/* LEFT VIRTUAL JOYSTICK (360° Free-Move in Explore, Hole Chase & Combat) */}
           <div
@@ -745,7 +754,8 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
           </div>
 
           {/* RIGHT ACTION BUTTONS (Mode-Adaptive: Explore / Chase / Combat) */}
-          {hud.level6?.duel ? <DuelControls fight={hud.level6.duel} danger={hud.level6.danger}
+          {hud.level7 ? <MillControls data={hud.level7} input={touchInputRef.current} hint={hud.hint}/>
+            : hud.level6?.duel ? <DuelControls fight={hud.level6.duel} danger={hud.level6.danger}
             input={touchInputRef.current} hint={hint}/> : <div
             className={"actions" + (combat || l4?.hudMode === "smash" ? " crowded" : "")}
             style={{

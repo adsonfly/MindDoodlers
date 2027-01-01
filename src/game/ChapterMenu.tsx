@@ -7,7 +7,7 @@ import type { HudSnapshot } from "./types";
 import "./chapterMenu.css";
 
 type MenuProps = Pick<TouchHudProps, "hud" | "onStartLevel2" | "onStartLevel3" | "onStartLevel4" |
-  "onStartLevel5" | "onStartLevel6" | "onReplay" | "onReturnTitle">;
+  "onStartLevel5" | "onStartLevel6" | "onStartLevel7" | "onReplay" | "onReturnTitle">;
 type PauseProps = MenuProps & Pick<TouchHudProps, "isMobile" | "renderSize" | "fpsCap" |
   "graphicsQuality" | "onSelectGraphicsQuality" | "onToggleFps" | "onTogglePause" |
   "onRespawn" | "onJumpLevel2" | "onJumpLevel3" | "onJumpLevel4"> & {
@@ -26,6 +26,7 @@ function replay(p: MenuProps) {
     case 4: return p.onStartLevel4();
     case 5: return p.onStartLevel5(true);
     case 6: return p.onStartLevel6(true);
+    case 7: return p.onStartLevel7(true);
   }
 }
 
@@ -147,7 +148,7 @@ export function ChapterResults(p: MenuProps) {
   const level = hud.activeLevel;
   const current = chapter(level);
   const next = chapters.at(level);
-  const advance = [p.onStartLevel2, p.onStartLevel3, p.onStartLevel4, () => p.onStartLevel5(), () => p.onStartLevel6()][level - 1];
+  const advance = [p.onStartLevel2, p.onStartLevel3, p.onStartLevel4, () => p.onStartLevel5(), () => p.onStartLevel6(), () => p.onStartLevel7()][level - 1];
   return <div className="chapter-shade victory-shade">
     <section role="dialog" aria-label={"Level " + level + " complete"} className="book victory">
       <Crest/>
@@ -157,7 +158,7 @@ export function ChapterResults(p: MenuProps) {
       <dl>{results(hud).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
       {next ? <button className="book-gold" data-testid={"continue-level" + next.id + "-btn"}
         onClick={() => {sound.unlock(); advance();}}>Continue to {next.name} →</button>
-        : <strong className="book-next">Next in the story · The Broken Windmill</strong>}
+        : <strong className="book-next">Next in the story · The Kingdom Below</strong>}
       <div className="book-row">
         <button data-testid={"replay-level" + level} onClick={() => replay(p)}>Replay Level {level}</button>
         <button className={!next ? "book-gold" : undefined} onClick={p.onReturnTitle}>Lobby</button>

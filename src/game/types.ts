@@ -67,7 +67,7 @@ export interface PlayerState {
   checkpointId: string;
 }
 
-export type ActiveLevel = 1 | 2 | 3 | 4 | 5 | 6;
+export type ActiveLevel = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
 export interface InputState {
   runnerSteer?: number;
@@ -94,7 +94,7 @@ export interface HudSnapshot {
   phase: GamePhase;
   objective: string;
   hint: string | null;
-  nearbyInteractable: { id: string; label: string; kind: Interactable["kind"] | "level2_action" | "level3_action" | "level4_action" | "level5_action" | "level6_action" } | null;
+  nearbyInteractable: { id: string; label: string; kind: Interactable["kind"] | "level2_action" | "level3_action" | "level4_action" | "level5_action" | "level6_action" | "level7_action" } | null;
   gravDir: GravityDir;
   orbsCollected: number;
   orbsTotal: number;
@@ -108,6 +108,7 @@ export interface HudSnapshot {
   level2?: Level2HudData | null;
   level3?: Level3HudData | null;
   level4?: Level4HudData | null;
+  level7?: import("./level7/mill").MillHud;
   level6?: import("./level6/skyLogic").SkyHud;
   level5?: {
     movie: import("./level5/gateLogic").Movie | null;

@@ -4,6 +4,7 @@ import { sound } from "./audio";
 import { chapters, islandFor, mapWorlds, worldSize } from "./chapters";
 import { heartsFor, isCleared, loadPlayerProgress } from "./progressStorage";
 import { readGate } from "./level5/gateLogic";
+import { readMill } from "./level7/mill";
 import { readSky } from "./level6/skyLogic";
 import { loadLevel4Save } from "./level4/level4Logic";
 import { Settings, type SettingsProps } from "./ChapterMenu";
@@ -27,6 +28,7 @@ function savedChapters() {
   const saved = loadPlayerProgress();
   saved.level4Completed ||= loadLevel4Save().sagaCompleted;
   saved.level5Completed ||= readGate()?.stage === "complete";
+  saved.level7Completed ||= readMill()?.stage === "complete";
   saved.level6Completed ||= readSky()?.stage === "complete";
   return saved;
 }
@@ -141,9 +143,9 @@ export function WorldMap({ savedLevel, play, story, settings }: MapProps) {
       </header>
       <div className="atlas-area">
         <div className="island-chart" style={{backgroundImage:"url("+world.art+")"}}>
-          <svg viewBox="0 0 1000 560" preserveAspectRatio="none" aria-hidden="true">
+          {page===0 && <svg viewBox="0 0 1000 560" preserveAspectRatio="none" aria-hidden="true">
             <path d="M290 415Q333 457 385 414M618 408Q655 445 707 406M949 394Q1013 280 944 165M707 140Q664 102 620 139M380 153Q346 112 292 144"/>
-          </svg>
+          </svg>}
           {spread.map(({id,name})=>{
             const {x,y,thumbnail} = islandFor(id-1);
             const won = isCleared(progress,id);

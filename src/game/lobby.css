@@ -11,7 +11,9 @@
   background:#11284b;color:#fff6d7;
 }
 .lobby-scene,.lobby-scene::after,.sun-motes,.island-screen { position:absolute;inset:0; }
-.lobby-scene {z-index:-1;pointer-events:none}
+.lobby-scene {z-index:-1;pointer-events:none;overflow:hidden}
+/* The background extends beyond the viewport. Keep focus changes from scrolling the map. */
+@supports (overflow:clip){.doodle-lobby,.lobby-scene {overflow:clip}}
 .lobby-landscape {
   --anchor:48%;
   position:absolute;left:50%;top:var(--anchor);transform:translate(-50%,calc(-1 * var(--anchor)));

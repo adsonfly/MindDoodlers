@@ -14,12 +14,15 @@ export const chapters = [
     ending: "The child is safe. High above the sanctuary, the last windmill falls silent." },
   { id: 6, name: "Above the Clouds",
     ending: "Storm Raven was protecting the islands. Together, you can repair the mill." },
+  { id: 7, name: "The Broken Windmill",
+    ending: "With Raven at your side, the islands rise again. Something beneath the Wind Core has opened its eye." },
 ] as const;
 
 // Six independent anchor points per spread. Add a world by adding another
 // illustration and its chapters. Never squeeze new pins onto an old island.
 export const mapWorlds = [
   { name: "The Broken World", art: "/art/islands.webp" },
+  { name: "The Wind Kingdom", art: "/art/windmill.svg" },
 ];
 const islands = [[17, 74], [50, 74], [83, 74], [83, 26], [50, 26], [17, 26]] as const;
 export const worldSize = islands.length;
@@ -27,6 +30,8 @@ export function islandFor(index: number) {
   const [x, y] = islands[index % worldSize];
   const world = Math.floor(index / worldSize);
   const art = mapWorlds[world].art;
+  if (index === 6) return { x: 50, y: 57, world, art,
+    thumbnail: { backgroundImage: "url(" + art + ")", backgroundPosition: "center", backgroundSize: "cover" } };
   return { x, y, world, art,
     thumbnail: { backgroundImage: "url(" + art + ")", backgroundPosition: ((x - 16.67) * 1.5) + "% " + (y < 50 ? 0 : 100) + "%" } };
 }
@@ -50,11 +55,15 @@ export function results(h: HudSnapshot): Stat[] {
     case 3: return [time, ["Ascent hits", h.level3?.ascentHitsTaken ?? 0], ["Boss retries", h.level3?.bossRetries ?? 0]];
     case 4: return [time, ["Shards", h.level4?.shardsCollected ?? 0], ["Stumbles", h.level4?.stumbleCount ?? 0]];
     case 5: return [time, ["Falls", h.level5?.falls ?? 0], ["Secret", h.orbsCollected + " / 1"]];
+    case 7: return [time, ["Prisms", count], ["Gravity flips", h.gravityFlips], ["Hearts lost", h.level7?.falls ?? 0]];
     case 6: return [time, ["Wind rings", count], ["Secret", h.level6?.secret ? "1 / 1" : "0 / 1"], ["Falls", h.level6?.falls ?? 0]];
   }
 }
 
 export function controls(h: HudSnapshot, touch: boolean) {
+  if (h.level7) return touch ? "Use the stick to move. Tap the glowing ability. In battle, call Thunder, hold Fire and shield incoming strikes."
+    : h.level7.stage === "guardian" ? "WASD move · Space jump · Q thunder · Hold J fire · K shield · E unite"
+    : "WASD move · Space jump · E use · Q Raven assist or flip gravity";
   if (h.level6?.duel) return touch ? "Hold Fire to aim automatically. Roll through lightning. Use Ultimate at full charge."
     : "WASD fly · Hold J to fire · K roll · Q shield · E ultimate";
   if (h.level6?.flying) return touch ? "Steer with the stick. Pull up to climb and tap Gust to break through rocks."

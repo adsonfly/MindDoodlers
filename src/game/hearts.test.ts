@@ -4,7 +4,7 @@ import { claimRewardedAdHearts, completeChapter, consumeChanceHeart, heartsFor,
   loadPlayerProgress, restartSameLevelWithoutAd, setPersistedCurrentLevel, PLAYER_PROGRESS_KEY } from "./progressStorage";
 import { resolvePostAdOutcome } from "./admob";
 
-for (const level of [1,2,3,4,5,6] as const) {
+for (const level of [1,2,3,4,5,6,7] as const) {
   test("Level " + level + " keeps lost hearts on re-entry, including zero", () => {
     const map = new Map<string, string>();
     const store = { getItem: (key: string) => map.get(key) ?? null,

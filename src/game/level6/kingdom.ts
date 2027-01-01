@@ -3,7 +3,7 @@ import { GateArt, V, group, batch, pi, ease, lit, solid } from "../level5/art";
 import { paint } from "../level4/trailArt";
 import { Flight, platforms, boards, height } from "./skyLogic";
 
-export function kingdom(root:T.Group,a:GateArt){
+export function kingdom(root:T.Group,a:GateArt,millOnly=false){
   const water=new T.MeshBasicMaterial({map:paint(256,512,(c,r)=>{
     c.fillStyle="#2cbfe7";c.fillRect(0,0,256,512);
     for(let j=0;j<140;j++){
@@ -55,7 +55,7 @@ export function kingdom(root:T.Group,a:GateArt){
     }
   }
   const ranges:{g:T.Group;z:number}[]=[];
-  for(let j=0;j<9;j++){
+  for(let j=millOnly?6:0;j<9;j++){
     const start=j*64;
     const g=group(root);ranges.push({g,z:-start-23});
     for(let k=0;k<4;k++){
@@ -166,7 +166,7 @@ export function kingdom(root:T.Group,a:GateArt){
     a.mesh(mill,a.drum,a.jade,0,h,0,w,.6,w);
     a.mesh(mill,a.drum,a.gold,0,h+.34,0,w+.05,.13,w+.05);
   }
-  const hub=group(mill,0,7.46,2.85);hub.rotation.z=.59;
+  const hub=millOnly?group(root,-4,7.46,-499.15):group(mill,0,7.46,2.85);hub.rotation.z=.59;
   for(let i=0;i<4;i++){
     const arm=group(hub);arm.rotation.z=i*pi*.5;
     a.block(arm,a.wood,0,3.52,0,.27,7.1,.26);
@@ -193,7 +193,36 @@ export function kingdom(root:T.Group,a:GateArt){
     crag(island,0,0,0,2.6+i*.44);grove(island,0,.05,0,2.4+i*.32,i===1);
     batch(island);return {island,y};
   });
-  return {cable,update(r:Flight,cam:T.Camera){
+  // Two halves pivot separately as the island's support cable gives way.
+  const tethers:T.Group[]=[];
+  if(millOnly){
+    batch(hub);
+    a.stem(root,a.dark,new V(-3,1.7,-499.6),new V(5,7,-465),.15);
+    a.stem(falling,a.bronze,new V(4,.16,2),new V(5,0,3),.22);
+    for(const side of [-1,1]){
+      const strand=group(root,14+side*9,7,-465);
+      a.stem(strand,a.dark,new V(),new V(-side*9,-1,0),.15);
+      for(let i=1;i<9;i++)a.stem(strand,a.bronze,new V(-side*i,-i/9,0),
+        new V(-side*(i+.18),-(i+.18)/9,0),.21);
+      a.mesh(strand,a.gem,a.cyan,-side*9,-1,0,.22);
+      tethers.push(batch(strand));
+    }
+  }
+  return {cable,millView(fall:number,rotation:number){
+    dock.visible=garden.visible=secret.visible=spark.visible=false;
+    for(const m of [...petals,...planks])m.visible=false;
+    hub.rotation.z=.59+rotation;
+    tethers.forEach((strand,i)=>{
+      strand.position.y=i?7-14*fall:7;
+      strand.rotation.z=(i?-1:1)*ease(fall,.03,.51)*1.39;
+    });
+    spark.visible=fall>.015&&fall<.21;
+    spark.position.set(14,6,-465);spark.scale.setScalar(2.7*(1-ease(fall,.08,.21)));
+    falling.position.y=7-14*fall;falling.rotation.z=.41*fall;
+    fragments.forEach(({island,y},i)=>{
+      island.position.y=y-18*fall;island.rotation.z=(i===1?1:-1)*.66*fall;
+    });
+  },update(r:Flight,cam:T.Camera){
     const t=r.time,f=r.filmTime,z=cam.position.z;
     for(const b of ranges)b.g.visible=Math.abs(z-b.z)<107;
     water.map!.offset.y=t*.53;a.shadows.alphaMap!.offset.x=.012*Math.sin(t*.73);

@@ -79,7 +79,7 @@ class SoundEngine {
   // Wind, feather downbeats and electrical cracks share one short noise
   // buffer. Each gust expires on its own when the simulation is paused.
   private skyNoise?: AudioBuffer;
-  playSkyEffect(effect:"shot"|"wing"|"thunder"|"charge"|"gust"|"spark"|"shield"|"impact"|"gem"|"ready"|"hurt"): void {
+  playSkyEffect(effect:"shot"|"wing"|"thunder"|"charge"|"gust"|"spark"|"shield"|"impact"|"gem"|"ready"|"hurt"|"piston"|"rattle"|"draft"): void {
     const ctx=this.ensureCtx();
     if(!ctx)return;
     if(!this.skyNoise){
@@ -115,6 +115,9 @@ class SoundEngine {
     };
     switch(effect){
       // A soft air displacement for sustained fire, with no repeated pitched beep.
+      case "piston":burst(1700,330,.17,.22,.009);burst(210,46,.42,.58,.04);burst(4900,660,.05,.66,.07,.08);break;
+      case "rattle":burst(2750,600,.096,.19,.01);burst(1800,470,.079,.25,.018,.087);break;
+      case "draft":burst(260,570,.065,1.18,.44);burst(510,186,.057,.92,.17,.54);break;
       case "shot":burst(510+Math.random()*140,180,.059,.145,.013);break;
       case "wing":burst(430,77,.21,.72,.16);burst(1120,440,.033,.41,.07,.08);break;
       case "thunder":burst(1550,510,.052,.25,.013);burst(415,72,.21,1.17,.06);burst(210,51,.24,.94,.14,.22);tone(113,47,.075,.84);break;

@@ -1,6 +1,6 @@
 /**
  * Root React Component for MindDoodlers: The Broken World (`src/game/App.tsx`).
- * Connects all six chapters with unified state & URL test hooks.
+ * Connects all seven chapters with unified state & URL test hooks.
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { loadFpsCap, saveFpsCap } from "../engine/performanceManager";
@@ -12,6 +12,7 @@ import { applyPendingOtaUpdate, subscribeOtaReady, type PendingOtaInfo } from ".
 import type { Level2State } from "./level2/types";
 import type { Level3State } from "./level3/types";
 import { normalizeLevel4State, type Level4State } from "./level4/types";
+import { readSky } from "./level6/skyLogic";
 import { readGate } from "./level5/gateLogic";
 import { loadLevel4Save } from "./level4/level4Logic";
 import {
@@ -59,6 +60,7 @@ export const App: React.FC = () => {
   const initialLevel2At = qs.get("level2At") as Level2State | null;
   const initialLevel3At = qs.get("level3At") as Level3State | null;
   const initialLevel4At = qs.get("level4At") ? normalizeLevel4State(qs.get("level4At")) : null;
+  const bootLevel7 = qs.get("level") === "7";
   const bootLevel6 = qs.get("level") === "6";
   const bootLevel5 = qs.get("level") === "5";
   const bootLevel4 = qs.get("level") === "4" || Boolean(initialLevel4At);
@@ -66,7 +68,7 @@ export const App: React.FC = () => {
   const bootLevel2 = !bootLevel4 && !bootLevel3 && (qs.get("level") === "2" || Boolean(initialLevel2At));
   const [savedProgress] = useState(() => loadPlayerProgress());
   const explicitLevel1Query = Boolean(initialStoryAt !== null || initialPlayAt || qs.get("level") === "1");
-  const initialActiveLevel: ActiveLevel = bootLevel6 ? 6 : bootLevel5 ? 5 : bootLevel4
+  const initialActiveLevel: ActiveLevel = bootLevel7 ? 7 : bootLevel6 ? 6 : bootLevel5 ? 5 : bootLevel4
     ? 4
     : bootLevel3
       ? 3
@@ -78,7 +80,7 @@ export const App: React.FC = () => {
 
   const isMobile = detectRealMobile();
 
-  const initialBootPhase: GamePhase = bootLevel6 || bootLevel5 ? "cutscene" : bootLevel4
+  const initialBootPhase: GamePhase = bootLevel7 || bootLevel6 || bootLevel5 ? "cutscene" : bootLevel4
     ? initialLevel4At === "LEVEL4_COMPLETE"
       ? "complete"
       : initialLevel4At === "CAVE_HEIST" || initialLevel4At === "WORLD_REBORN"
@@ -102,6 +104,7 @@ export const App: React.FC = () => {
 
   const [activeLevel, setActiveLevel] = useState<ActiveLevel>(initialActiveLevel);
   const [savedLevel, setSavedLevel] = useState<ActiveLevel>(() =>
+    savedProgress.currentLevel===7 || savedProgress.level6Completed || readSky()?.stage==="complete" ? 7 :
     savedProgress.currentLevel===6 || readGate()?.stage==="complete" ? 6 :
     loadLevel4Save().sagaCompleted ? 5 : savedProgress.currentLevel);
   const [phase, setPhase] = useState<GamePhase>(initialBootPhase);
@@ -126,6 +129,7 @@ export const App: React.FC = () => {
   const [level3JumpRequest, setLevel3JumpRequest] = useState<{ state: Level3State; seq: number } | null>(null);
   const [startLevel4Signal, setStartLevel4Signal] = useState(0);
   const [level6Request, setLevel6Request] = useState<{restart:boolean} | null>(null);
+  const [level7Request, setLevel7Request] = useState<{restart:boolean} | null>(null);
   const [level5Request, setLevel5Request] = useState<{restart:boolean} | null>(null);
   const [level4JumpRequest, setLevel4JumpRequest] = useState<{ state: Level4State; biome?: number; seq: number } | null>(null);
   const [skipCutsceneSignal, setSkipCutsceneSignal] = useState(0);
@@ -235,6 +239,7 @@ export const App: React.FC = () => {
         startLevel4Signal={startLevel4Signal}
         level5Request={level5Request}
         level6Request={level6Request}
+        level7Request={level7Request}
         level4JumpRequest={level4JumpRequest}
         skipCutsceneSignal={skipCutsceneSignal}
         respawnSignal={respawnSignal}
@@ -297,6 +302,12 @@ export const App: React.FC = () => {
           setPaused(false);
           setSavedLevel(setPersistedCurrentLevel(6).currentLevel);
           setLevel6Request({restart});
+        }}
+        onStartLevel7={(restart=false) => {
+          requestLandscape();
+          setPaused(false);
+          setSavedLevel(setPersistedCurrentLevel(7).currentLevel);
+          setLevel7Request({restart});
         }}
         onStartLevel5={(restart=false) => {
           requestLandscape();
