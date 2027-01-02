@@ -1,55 +1,62 @@
 import React from "react";
-import { sound } from "../audio";
-import type { InputState } from "../types";
-import type { BelowHud } from "./run";
-import { arena,rush,titles } from "./route";
+import {sound} from "../audio";
+import type {InputState} from "../types";
+import type {SunHud} from "./run";
+import {arena,titles} from "./route";
 import "./below.css";
 
-export function BelowMission({data:d,hearts}:{data:BelowHud;hearts:number}){
+export function BelowMission({data:d,hearts}:{data:SunHud;hearts:number}){
   return <>
-    <div className="gate-mission sky-mission below-mission" data-storm={d.danger}>
-      <div><small>{d.count}</small><strong>{titles[d.stage]}</strong>
-        {rush(d.stage)&&<div className="below-track"><i style={{width:100*d.progress+"%"}}/></div>}
-      </div>
+    <div className="gate-mission sky-mission below-mission" data-boss={!!d.max}>
+      <div><small>{d.count}</small><strong>{titles[d.stage]}</strong></div>
       <div className="sky-score">
         <span aria-label={hearts+" hearts"}>{"♥".repeat(hearts)}{"♡".repeat(3-hearts)}</span>
-        {d.shift>=0&&<div className="below-track" data-lit={d.climbing} aria-label="Shadow energy" role="meter"
-          aria-valuenow={Math.floor(100*d.shift)} aria-valuemin={0} aria-valuemax={100}>
-          <i style={{width:100*d.shift+"%"}}/></div>}
+        <div className="sun-guard" aria-label={d.guard+" shield points"}>{[1,2,3,4].map(i=><i key={i} data-full={i<=d.guard}/>)}</div>
       </div>
     </div>
-    {arena(d.stage)&&<div className="raven-armour below-boss" data-final={!d.hp}>
-      <div><b>Eclipse Warden</b><small>{d.hp?d.lit?"Exposed":d.hp+" seals":"Unite!"}</small></div>
-      <div role="meter" aria-label="Warden seals remaining" aria-valuemin={0} aria-valuemax={6} aria-valuenow={d.hp}>
-        <i style={{width:d.hp/6*100+"%",background:d.lit?"#6befff":"linear-gradient(#ffba94,#ff4887)"}}/>
+    {arena(d.stage)&&<svg className="sun-radar" viewBox="0 0 100 100" aria-label="Enemy positions">
+      <circle cx="50" cy="50" r="47" fill="#0b2133d9" stroke="#f2bb6a" strokeWidth="2"/>
+      <circle cx="50" cy="50" r="26" fill="none" stroke="#e0f4ff45"/>
+      <path d="M50 50 18 17 Q50 -10 82 17Z" fill="#76f5f531"/>
+      {d.radar.map((m,j)=><circle key={j} cx={m.x} cy={m.y} r={m.king?6:4} fill={m.wind?"#fff":m.king?"#ffd465":"#ff5953"} stroke={m.wind?"#ff4429":"#401730"} strokeWidth={m.wind?3:1}/>)}
+      <path d="M50 40 57 58 50 55 43 58Z" fill="#83ffff" stroke="#002635"/>
+    </svg>}
+    {!!d.max&&<div className="raven-armour below-boss">
+      <div><b>Immortal Pharaoh</b><small>{d.lit?"Exposed":Math.ceil(d.hp)+" HP"}</small></div>
+      <div role="meter" aria-label="Pharaoh" aria-valuemin={0} aria-valuemax={d.max} aria-valuenow={d.hp}>
+        <i style={{width:d.hp/d.max*100+"%",background:d.lit?"#6befff":"linear-gradient(#ffdb83,#f44639)"}}/>
       </div>
     </div>}
   </>;
 }
 const icons={
   Space:"M12 21V3M4 11l8-8 8 8",E:"M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3Z",
-  K:"M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z",J:"M15 2 4 13h7l-3 9 12-13h-7Z",
-  Q:"M5 14V2M1 6l4-4 4 4M19 10v12m-4-4 4 4 4-4",
+  K:"M4 12a8 8 0 1 0 4-7M2 5v7h7",J:"M4 20L20 4l-1 6L9 20M4 14l6 6M17 3l4 4",
+  Q:"M12 14L3 6l3 10 6 4 6-4 3-10-9 8Z",
 };
 type Key=keyof typeof icons;
-export function BelowControls({data:d,input,hint}:{data:BelowHud;input:InputState;hint:string|null}){
-  const boss=arena(d.stage),finish=boss&&!d.hp;
-  const skills:[Key,string,string,boolean,number?][]=[];
-  if(finish)skills.push(["E","Unite","fire",true]);
-  else if(d.stage!=="fall"){
-    if(boss)skills.push(["J","Strike","fire",d.lit]);
-    skills.push(["Space","Jump",boss?"ultimate":"fire",!!hint?.startsWith("Jump")]);
-    if(d.shift>=0)skills.push(["K",d.climbing?"Return":"Shift","roll",!d.climbing&&(d.danger||!!hint?.startsWith("Shift"))]);
-    if(d.power)skills.push(["Q",d.power,"ward",!d.wait&&(!d.lit||!boss),d.wait]);
-    if(d.action)skills.push(["E",d.action,"ultimate",true]);
-  }
+export function BelowControls({data:d,input,hint}:{data:SunHud;input:InputState;hint:string|null}){
+  const battle=arena(d.stage),ready=d.energy>=100;
+  const skills:[Key,string,string,boolean,number?][]=[
+    ["Space","Jump",battle?"ultimate":"fire",!!hint?.startsWith("Jump")],
+    ["Q",battle?"Raven":"Scout","ward",battle&&!d.call,d.call],
+  ];
+  if(battle){
+    skills.push(["J",d.charge>.26?"Charge":"Strike","fire",d.lit],["K","Roll","roll",d.danger,d.roll],
+      ["E",ready?"Eclipse":Math.floor(d.energy)+"%","eclipse",ready]);
+  }else if(d.action)skills.push(["E",d.action,"ultimate",true]);
+  const release=()=>{input.attackHeld=false;};
   return <>
-    {hint&&<div className="duel-message below-hint" data-warn={d.danger} data-clash={finish||d.lit&&!d.danger}>
-      {hint}{d.meter>0&&<i style={{width:100*d.meter+"%"}}/>}
+    {d.range>=0&&!battle&&<div className="sun-guide" data-battle={battle}>
+      <svg viewBox="0 0 32 32" style={{transform:"rotate("+d.aim+"rad)"}}><path d="M16 2 28 28 16 22 4 28Z"/></svg>
+      {d.range} m
+    </div>}
+    {hint&&<div className="duel-message below-hint" data-battle={battle} data-warn={d.danger} data-clash={d.ultimate||ready}>
+      {d.combo>1&&!d.danger&&!ready&&battle?"Combo ×"+d.combo+" · "+Math.floor(d.energy)+"% Eclipse":hint}{d.charge>0&&<i style={{width:100*d.charge+"%"}}/>}
     </div>}
     <div className="duel-powers below-actions">
       {skills.map(([key,label,slot,on,wait=0])=>{
-        const blocked=wait>0||key==="K"&&!d.climbing&&d.shift<=.25;
+        const blocked=d.ultimate||wait>0||slot==="eclipse"&&!ready;
         return <button key={key} type="button" data-skill={slot} aria-label={label} data-highlight={!blocked&&on}
           aria-disabled={blocked} onPointerDown={e=>{
             e.preventDefault();e.stopPropagation();if(blocked)return;sound.unlock();
@@ -57,11 +64,13 @@ export function BelowControls({data:d,input,hint}:{data:BelowHud;input:InputStat
             if(key==="E")input.interactPressed=true;
             if(key==="K")input.dodgePressed=true;
             if(key==="Q")input.gravityPulsePressed=true;
-            if(key==="J")input.attackPressed=true;
-          }}>
+            if(key==="J"){
+              e.currentTarget.setPointerCapture(e.pointerId);input.attackHeld=input.attackPressed=true;
+            }
+          }} onPointerUp={key==="J"?release:undefined} onPointerCancel={key==="J"?release:undefined}
+          onLostPointerCapture={key==="J"?release:undefined}>
           <span>{wait?<b>{wait.toFixed(1)}s</b>:<svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d={icons[label==="Raven"?"J":key]}/></svg>}{label}</span>
-          <kbd>{key}</kbd>
+            <path d={icons[key]}/></svg>}{label}</span><kbd>{key}</kbd>
         </button>;
       })}
     </div>

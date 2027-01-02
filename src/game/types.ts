@@ -108,7 +108,7 @@ export interface HudSnapshot {
   level2?: Level2HudData | null;
   level3?: Level3HudData | null;
   level4?: Level4HudData | null;
-  level8?: import("./level8/run").BelowHud;
+  level8?: import("./level8/run").SunHud;
   level7?: import("./level7/mill").MillHud;
   level6?: import("./level6/skyLogic").SkyHud;
   level5?: {

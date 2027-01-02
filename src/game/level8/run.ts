@@ -1,308 +1,229 @@
-import { MathUtils, Vector3 } from "three";
-import { respawnAtCheckpoint,reverseGravity,stepPlayerPhysics } from "../physics";
-import { claimRewardedAdHearts,consumeChanceHeart,heartsFor,loadPlayerProgress,type StorageLike } from "../progressStorage";
-import type { InputState,PlayerState } from "../types";
-import { arena,birdLane,bridges,covers,ends,flight,gaps,gates,gaze,height,hurdle,intro,lengths,locks,
-  lore,radius,rails,rotating,rush,seals,spacing,stages,stations,surfaces,symbols,targets,water,
-  type Film,type Point,type Stage } from "./route";
+import {MathUtils,Vector3} from "three";
+import {respawnAtCheckpoint,stepPlayerPhysics} from "../physics";
+import {claimRewardedAdHearts,consumeChanceHeart,heartsFor,loadPlayerProgress,type StorageLike} from "../progressStorage";
+import type {InputState,PlayerState} from "../types";
+import {arena,boss,centre,cityFloor,code,dials,distance,gate,glyphs,ground,heights,idols,inscription,intro,
+  lengths,mirrors,order,relicText,secrets,stages,start,tablet,tombClue,waves,type Stage,type Film,type Point} from "./route";
+import {Battle} from "./battle";
 
 export type Cue="stone"|"glass"|"thunder"|"wind"|"shift"|"warning"|"step"|"hit"|"land"|"drip"|"wing";
-export const saveKey="minddoodlers_below_1";
-interface Save{stage:Stage;step:number;seen:boolean;seconds:number;falls:number;flips:number}
-export interface BelowHud{
-  stage:Stage;movie:Film|null;falls:number;memories:number;count:string;speaker:string;fade:number;flash:number;
-  action:string;shift:number;power:string;wait:number;danger:boolean;meter:number;hp:number;lit:boolean;up:boolean;
-  progress:number;climbing:boolean;
+export const saveKey="minddoodlers_sun_1";
+interface Save{
+  stage:Stage;seen:boolean;seconds:number;falls:number;guard:number;relics:number;
+  angles:number[];script:number;rings:number[];unsealed:boolean;wave:number;kills:number;energy:number;
 }
-const base=():Save=>({stage:"fall",step:0,seen:false,seconds:0,falls:0,flips:0});
-const maxStep=(s:Stage)=>rush(s)?2:arena(s)?6:stations[s]?.length??0;
+export interface SunHud{
+  stage:Stage;movie:Film|null;falls:number;secrets:number;kills:number;count:string;speaker:string;fade:number;flash:number;
+  radar:{x:number;y:number;king:boolean;wind:boolean}[];
+  action:string;danger:boolean;hp:number;max:number;guard:number;energy:number;call:number;roll:number;aim:number;range:number;
+  lit:boolean;charge:number;ultimate:boolean;combo:number;
+}
+const fresh=():Save=>({stage:"mirrors",seen:false,seconds:0,falls:0,guard:4,relics:0,angles:[2,1,3],
+  script:0,rings:[0,0,0],unsealed:false,wave:0,kills:0,energy:0});
+const valid=(n:number,max:number)=>Number.isInteger(n)&&n>=0&&n<=max;
+const validWheels=(arr:number[])=>Array.isArray(arr)&&arr.length===3&&arr.every(n=>valid(n,3));
 function local(store?:StorageLike){
   try{return store??(typeof window==="undefined"?undefined:window.localStorage);}catch{return undefined;}
 }
-export function readBelow(store?:StorageLike):Save|null{
+export function readSun(store?:StorageLike):Save|null{
   try{
-    const data=JSON.parse(local(store)?.getItem(saveKey)??"null") as Save;
-    if(!data||!stages.includes(data.stage)||typeof data.seen!=="boolean"||
-      !Number.isInteger(data.step)||data.step<0||data.step>maxStep(data.stage)||
-      ![data.seconds,data.falls,data.flips].every(v=>Number.isFinite(v)&&v>=0))return null;
-    return data;
+    const d=JSON.parse(local(store)?.getItem(saveKey)??"null") as Save;
+    if(!d||!stages.includes(d.stage)||typeof d.seen!=="boolean"||typeof d.unsealed!=="boolean"||
+      !validWheels(d.angles)||!validWheels(d.rings)||!valid(d.wave,waves.length-1)||!valid(d.script,3)||
+      !valid(d.guard,4)||!valid(d.relics,63)||d.energy>100||
+      ![d.seconds,d.falls,d.kills,d.energy].every(n=>Number.isFinite(n)&&n>=0))return null;
+    return d;
   }catch{return null;}
 }
-
-const beats:Record<Film,[number,Cue][]>={
-  awakening:[[.22,"stone"],[4,"warning"],[8,"stone"],[11,"thunder"],[12,"wind"],[14,"wing"],[20,"wind"]],
-  arrival:[[1,"wing"],[3,"land"],[8,"glass"]],search:[[2,"warning"],[6,"hit"]],inversion:[[3,"shift"],[6,"glass"]],
-  confession:[[1,"step"],[8,"stone"],[15,"glass"],[26,"thunder"]],pursuit:[[2,"stone"],[5,"hit"],[9,"thunder"]],
-  blackout:[[2,"stone"],[6,"thunder"]],fracture:[[1,"thunder"],[4,"stone"],[8,"wind"]],
-  reflection:[[1,"thunder"],[3,"glass"],[7,"wind"],[11,"stone"],[19,"shift"],[28,"warning"]],
+const beats:Partial<Record<Film,[number,Cue][]>>={
+  awakening:[[.5,"stone"],[5,"warning"],[7.6,"thunder"],[9,"stone"],[11,"wing"],[12.8,"wind"],[17,"wing"],[22,"wind"],[28.2,"land"]],
+  inscription:[[1,"glass"],[4,"stone"],[8,"wing"]],confession:[[1,"stone"],[8,"warning"],[12,"wing"]],
+  rising:[[2,"warning"],[4.5,"stone"],[7.6,"stone"],[11,"hit"],[13.5,"wing"],[17.5,"thunder"]],
+  pharaoh:[[1,"stone"],[4,"stone"],[7,"warning"],[11,"thunder"]],
+  tempest:[[1,"stone"],[3,"wind"],[6,"wind"]],fracture:[[1,"thunder"],[6,"warning"]],
+  reflection:[[.35,"thunder"],[2,"glass"],[6,"wind"],[12,"drip"],[19,"stone"],[26,"warning"],[32,"shift"]],
 };
-const clamp=MathUtils.clamp;
-const lerp=MathUtils.lerp;
-const shieldLength=4.5;
-const attackTime=1.85;
-export class BelowRun{
+export class SunRun{
   state:Save;
   p:PlayerState={pos:new Vector3(),vel:new Vector3(),grounded:true,yaw:Math.PI,gravDir:-1,visualRoll:0,
     coyoteTimer:0,jumpBufferTimer:0,walkPhase:0,speedRatio:0,expr:"neutral",exprTimer:0,squash:0,checkpointId:""};
-  floor=surfaces("fall");
   hearts:number;
   movie:Film|null=null;
-  f=0;t=0;clock=0;pitch=0;yaw=0;
-  launched=false;
-  shade=0;charge=1;exposure=0;climb=0;hurt=0;safe=0;
-  toast="";life=0;cast=0;lit=0;cool=0;strike=0;
-  warning=0;impact=0;pattern=0;nextHit=0;aim=0;
+  f=0;t=0;pitch=0;yaw=0;hurt=0;toast="";life=0;cast=0;scout=0;
+  fight!:Battle;
   constructor(restart=false,readonly cue:(s:Cue)=>void=()=>{},private store?:StorageLike){
-    const prior=restart?null:readBelow(store);
-    this.state=prior&&prior.stage!=="complete"?prior:base();
+    const prior=restart?null:readSun(store);
+    this.state=prior&&!(prior.stage==="complete"&&prior.seen)?prior:fresh();
     this.hearts=heartsFor(8,loadPlayerProgress(store));
-    this.restore();this.movie=this.state.seen?null:intro[this.stage];this.save();
+    this.restore();this.movie=this.state.seen?null:this.intro;this.save();
   }
-  private save(){try{local(this.store)?.setItem(saveKey,JSON.stringify(this.state));}catch{/* session only */}}
+  private save(){try{local(this.store)?.setItem(saveKey,JSON.stringify(this.state));}catch{/* Session only. */}}
   get stage(){return this.state.stage;}
-  get step(){return this.state.step;}
-  get s(){return -this.p.pos.z;}
+  get intro(){return this.stage==="tomb"&&this.state.unsealed?"confession":intro[this.stage]??null;}
   get x(){return this.p.pos.x;}
-  get up(){return this.p.gravDir===1;}
-  get shadow(){return this.shade>0||!!this.climb;}
-  get unlocked(){return this.stage!=="fall"&&(this.stage!=="city"||this.step>0);}
-  get end(){return ends[this.stage];}
-  get current(){return stations[this.stage]?.[this.step];}
-  get rail(){return this.stage==="maze"&&(this.step===2||this.step===4)?rails[this.step===2?0:1]:undefined;}
-  get covered(){return covers.some(([x,s])=>Math.abs(this.x-x)<2.25&&this.s>s-5.3&&this.s<s-.3);}
-  get underWing(){return Math.abs(this.x-birdLane(this.s))<2.12;}
-  get scanned(){return this.stage==="watch"&&this.s>4&&!this.covered&&!this.shadow&&Math.abs(this.x-gaze(this.clock))<2.45;}
-  get nextObstacle(){return Math.floor((this.s+spacing(this.stage)*.32)/spacing(this.stage));}
-  get axis(){return targets[this.step]??0;}
-  get matched(){return this.stage!=="eclipse"||this.up===(this.step%2===1);}
-  get aligned(){return Math.abs(this.x-this.axis)<2.52;}
-  get lethal(){return this.warning>0&&this.inAttack();}
-  get meter(){return this.stage==="watch"?this.exposure:this.warning/attackTime;}
-  get power(){
-    if(arena(this.stage)&&this.step===6)return "";
-    if((this.stage==="maze"&&(!this.rail||this.up))||(this.stage==="eclipse"&&!this.matched))return "Flip";
-    if(arena(this.stage)&&this.step<6)return "Raven";
-    return "";
-  }
-  near(pt:Point,r=radius){return Math.hypot(this.x-pt[0],this.s-pt[1])<r;}
-  get action(){
-    if(this.movie||this.climb||!this.p.grounded||rush(this.stage))return "";
-    if(arena(this.stage))return this.step===6?"Unite":"";
-    if(this.rail&&!this.up&&this.near(this.rail,2.7))return "Climb";
-    if(this.current){
-      if(this.stage==="thief")return symbols[locks.findIndex(p=>this.near(p))]??"";
-      if(!this.near(this.current))return "";
-      if(this.stage==="maze"&&this.up!==(this.step%2===0))return "";
-      return this.stage==="watch"?"Silence":this.stage==="city"?"Recall":"Seal";
+  get z(){return this.p.pos.z;}
+  get solved(){return this.state.angles.filter(n=>!n).length;}
+  get relicCount(){return secrets.filter((_,k)=>this.state.relics&(1<<k)).length;}
+  get battling(){return arena(this.stage);}
+  get clue(){
+    const d=this.state;
+    if(this.battling)return null;
+    if(this.stage==="mirrors"){
+      const k=d.angles.findIndex(n=>n!==0);
+      if(k===1&&this.p.pos.y<.5&&Math.hypot(this.x-26,this.z-37.48)>1.6)return [26,37.48] as Point;
+      return mirrors[k]??tablet;
     }
-    return this.s>this.end-2.8&&Math.abs(this.x)<3&&!this.up?"Enter":"";
+    if(this.stage==="script"){
+      if(!d.script)return tablet;
+      return this.scout?idols[order[d.script-1]]:this.z<-5?[-28,-2] as Point:null;
+    }
+    if(!d.unsealed)return dials[d.rings.findIndex((n,k)=>n!==code[k])];
+    return gate;
+  }
+  near(pt:Point,r=2.42){return distance(this.x,this.z,pt)<r;}
+  get active(){
+    if(!this.p.grounded||this.movie||this.battling)return -1;
+    if(this.stage==="mirrors")return mirrors.findIndex((pt,k)=>this.near(pt)&&Math.abs(this.p.pos.y-heights[k])<.5);
+    if(this.stage==="script")return this.state.script?idols.findIndex(pt=>this.near(pt)):this.near(tablet)?3:-1;
+    if(this.state.unsealed)return this.near(gate,3)?3:-1;
+    return dials.findIndex(pt=>this.near(pt));
+  }
+  get action(){
+    const k=this.active;
+    if(k===-1)return "";
+    if(this.stage==="mirrors")return this.state.angles[k]?"Rotate":"";
+    if(this.stage==="script")return k===3?"Read":glyphs[k];
+    return k===3?"Enter":"Turn";
   }
   get count(){
-    if(rush(this.stage))return Math.floor(this.s)+" / "+this.end+" m";
-    if(arena(this.stage))return (this.stage==="night"?"II":"III")+" · "+this.step+" / 6";
-    return this.step+" / "+maxStep(this.stage)+" "+({city:"memories",watch:"beacons",thief:"runes",maze:"seals"} as Partial<Record<Stage,string>>)[this.stage];
+    const d=this.state;
+    if(this.stage==="army")return "Wave "+(d.wave+1)+" of 4 · "+(waves[d.wave].length-this.fight.spawned+this.fight.alive.length)+" left";
+    if(boss(this.stage))return "Pharaoh · "+(stages.indexOf(this.stage)-3)+" / 3";
+    if(this.stage==="script")return d.script?"Seals · "+(d.script-1)+" / 3":"West temple";
+    if(this.stage==="tomb")return d.unsealed?"The burial ground":d.rings.map(n=>glyphs[n]).join(" · ");
+    return "Mirrors "+this.solved+" / 3  ·  Relics "+this.relicCount+" / 6";
   }
   get hint():string{
-    const k=this.nextObstacle;
-    if(!this.launched&&rush(this.stage))return this.stage==="fall"?"Steer to dive · Aim for the gold ring":"Move to start the escape";
-    if(this.stage==="fall")return k>=flight.length?"Follow Raven into the city":flight[k]===0?"Through the middle":flight[k]>0?"Steer right  →":"←  Steer left";
-    if(this.climb)return "Ride the shadow up the wall";
-    if(this.stage==="hunt"){
-      const h=hurdle[k];
-      return !h?"The prison is straight ahead":h==="jump"?"Jump the red shockwave":h==="shift"?"Shift through the bars":h==="left"?"←  Dodge left":"Dodge right  →";
+    const d=this.state,b=this.fight;
+    if(this.battling){
+      if(b.thunder)return "Thunder Eclipse";
+      if(b.ready)return "Unleash Thunder Eclipse!";
+      if(b.danger)return b.mobs.some(m=>m.wind&&m.attack==="quake")?"Jump the ground smash!":"Roll as the red circle closes";
+      if(b.charge>.32)return "Hold Strike to charge a gravity slam";
+      if(this.stage==="storm"||this.stage==="crown")return b.open?"Strike the exposed jewel!":"Call Raven to expose the jewel";
+      if(this.stage==="duel")return "Dodge his blade, then strike";
+      if(b.alive.some(m=>m.kind==="priest"))return "Stop the priest before he raises more guards";
+      if(b.alive.some(m=>m.kind==="guardian"))return "Hold Strike to break the shields";
+      return "Strike in combos · Jump and strike to slam";
     }
-    if(arena(this.stage)){
-      if(this.step===6)return "Unite with Raven!";
-      if(this.lethal&&this.warning<1.3&&!this.shadow)return this.pattern===1?"Jump or shift through the shockwave!":"Shift or escape the red lanes!";
-      if(!this.matched)return "Flip gravity to reach the "+(this.up?"floor":"ceiling")+" seal";
-      if(!this.aligned)return this.axis>0?"Go to the right sigil  →":"←  Go to the left sigil";
-      if(!this.lit)return this.cool?"Dodge until Raven is ready":"Call Raven to reveal the weak point";
-      if(this.stage==="eclipse"&&!this.shadow)return "Shift into shadow for a surprise strike";
-      return "Strike the glowing seal!";
+    if(this.stage==="mirrors"){
+      if(this.action)return "Turn the beam toward the gold marker";
+      if(this.state.angles[0]===0&&this.state.angles[1]!==0&&this.p.pos.y<3.5)return "Jump up the east rooftop steps";
+      return this.solved?"Follow the light to the next mirror":"Find the sun mirrors · Call Raven for guidance";
     }
-    if(this.stage==="thief"&&this.current)return ["First · What woke Doodle in the forest?",
-      "Second · What sealed the Warden?", "Third · What separated the kingdoms?", "Last · What set the islands rising?"][this.step];
-    if(this.scanned)return "The Eye sees you! Shift or move!";
-    if(this.stage==="watch"&&bridges.some(s=>this.s>s-6&&this.s<s+3))return "Follow Raven’s shadow across the light";
-    if(this.action)return this.action==="Climb"?"Climb the violet wall":this.action==="Enter"?"Step through the arch":"Use "+this.action+" at the ring";
-    if(!this.current)return this.up?"Flip back to the floor":"Reach the lit arch straight ahead";
-    if(this.stage==="city"&&gaps.some(s=>s-this.s>-.5&&s-this.s<5)&&!water.some(s=>s>this.s&&!this.shadow&&s-this.s<5))return "Jump the glowing canal";
-    if(this.stage==="city"&&!this.shadow&&water.some(s=>s-this.s>0&&s-this.s<5))return "Shift through the prison bars";
-    if(this.stage==="maze"){
-      if(Math.abs(this.current[1]-4-this.s)<1.6&&Math.sign(this.current[0])*this.x<2.45)return this.current[0]>0?"Pass on the right  →":"←  Pass on the left";
-      if(this.rail&&!this.up&&this.s>this.rail[1]-5)return "Climb the "+(this.rail[0]>0?"right":"left")+" violet wall";
-      if(gates.some(s=>s-this.s>0&&s-this.s<5))return "Shift through the bars";
-      if(this.rail&&!this.up)return "Look for the "+(this.rail[0]>0?"right":"left")+" violet wall";
-      if(this.up!==(this.step%2===0))return "Flip to the "+(this.up?"floor":"ceiling")+" seal";
-    }
-    const dx=this.current[0]-this.x,dz=this.current[1]-this.s;
-    return (Math.abs(dx)<2?"":dx>0?"Right · ":"Left · ")+(dz< -1?"Behind you · ":"")+
-      (this.stage==="watch"?"Beacon ":this.stage==="city"?"Memory ":"Seal ")+(this.step+1)+" · "+Math.ceil(Math.hypot(dx,dz))+" m";
+    if(this.stage==="script")return d.script?inscription:"Read the tablet in the west temple";
+    if(d.unsealed)return "Meet Raven at the burial ground";
+    return tombClue;
   }
   restore(){
-    const {stage,step}=this;
-    const last=stations[stage]?.[step-1];
-    const up=stage==="maze"&&step%2===1;
-    const s=rush(stage)?step*this.end/3:arena(stage)?4:last?.[1]??0;
-    respawnAtCheckpoint(this.p,{id:stage,label:stage,pos:[last?.[0]??0,up?height:0,-s],gravDir:up?1:-1,yaw:Math.PI});
-    this.p.speedRatio=this.p.squash=0;this.floor=surfaces(stage);
-    this.launched=false;
-    this.clock=this.yaw=this.pitch=this.exposure=this.shade=this.climb=this.warning=this.impact=this.lit=this.strike=this.cast=this.cool=0;
-    this.nextHit=3.4;this.charge=1;this.safe=1.2;this.pattern=0;
-    if(stage==="fall")this.p.grounded=false;
+    const d=this.state;
+    const spawn=this.battling?[0,centre+10]:this.stage==="script"?[-28,5]:
+      this.stage==="tomb"?d.unsealed?[27,-3]:[-28,2]:start;
+    respawnAtCheckpoint(this.p,{id:this.stage,label:this.stage,pos:[spawn[0],0,spawn[1]],gravDir:-1,yaw:Math.PI});
+    this.p.speedRatio=this.p.squash=0;this.p.grounded=true;
+    this.yaw=this.pitch=this.cast=this.scout=this.hurt=0;
+    this.fight=new Battle(this.stage,d.wave,this.cue,()=>this.damage(),(s,l)=>this.tell(s,l));
+    this.fight.power=d.energy;
   }
   revive(){
     if(this.hearts)return;
-    this.hearts=heartsFor(8,claimRewardedAdHearts(this.store,8));this.restore();this.hurt=0;
+    this.hearts=heartsFor(8,claimRewardedAdHearts(this.store,8));this.state.guard=4;this.restore();this.save();
   }
   private damage(){
-    if(!this.hearts||this.safe)return;
-    this.hearts=consumeChanceHeart(this.hearts,this.store,8).heartsRemaining;
-    this.state.falls++;this.cue("hit");this.hurt=.48;this.life=0;
-    if(arena(this.stage)){this.safe=2;this.charge=1;}else this.restore();
+    if(!this.hearts)return;
+    this.hurt=.44;this.cue("hit");
+    if(--this.state.guard<=0){
+      this.hearts=consumeChanceHeart(this.hearts,this.store,8).heartsRemaining;this.state.falls++;
+      this.state.guard=this.hearts?4:0;this.tell("Heart lost",1);
+    }
     this.save();
   }
-  private tell(text:string,life=2){this.toast=text;this.life=life;}
-  private enter(stage:Stage){
-    this.state.stage=stage;this.state.step=0;this.state.seen=false;
-    this.f=this.life=this.hurt=0;this.restore();this.movie=intro[stage];this.save();
+  private tell(s:string,l=2){this.life=l;this.toast=s;}
+  private enter(s:Stage){
+    this.state.stage=s;this.state.seen=false;this.f=this.life=0;
+    this.restore();this.movie=this.intro;this.save();
   }
   finishFilm(){
     if(!this.hearts||!this.movie)return;
-    if(this.movie==="reflection"){this.enter("complete");return;}
     this.movie=null;this.state.seen=true;this.f=0;this.save();
   }
-  private checkpoint(){
-    this.state.step++;this.save();this.cue("glass");
-    if(this.stage==="city")this.tell(lore[this.step-1],4.3);
-    else if(!arena(this.stage))this.tell("Checkpoint · "+this.count,1.56);
-  }
   private use(){
-    if(this.action==="Unite"){
-      if(this.stage==="night")this.enter("eclipse");
-      else {this.movie="reflection";this.f=0;this.cue("thunder");}
-    }else if(this.action==="Climb"){
-      this.climb=1.3;this.shade=0;this.charge=1;this.p.vel.setScalar(0);this.cue("shift");
-    }else if(this.action==="Enter"){
-      this.enter(stages[stages.indexOf(this.stage)+1]);
-    }else if(this.stage==="thief"&&!this.near(this.current!)){
-      this.tell("The lock remembers "+symbols[this.step]+" first");this.cue("warning");
-    }else{
-      this.cast=.46;this.checkpoint();
-    }
-  }
-  private sprint(dt:number,i:InputState){
-    const fall=this.stage==="fall",p=this.p;
-    const speed=fall?9:7.2;
-    const old=this.s;
-    p.pos.z-=dt*speed;
-    p.vel.x=lerp(p.vel.x,clamp(i.moveX,-1,1)*8.6,1-Math.exp(-dt*15));
-    p.pos.x=clamp(this.x+dt*p.vel.x,-6.95,6.95);
-    if(!fall){
-      if(i.jumpPressed&&p.grounded){p.vel.y=7.6;p.grounded=false;this.cue("wing");}
-      p.vel.y-=18*dt;p.pos.y+=p.vel.y*dt;
-      if(p.pos.y<=0){if(!p.grounded)this.cue("land");p.grounded=true;p.vel.y=p.pos.y=0;}
-      p.speedRatio=1;p.walkPhase+=dt*speed/2.2;
-    }
-    const gap=spacing(this.stage),k=Math.floor(this.s/gap);
-    const line=gap*(k+.68);
-    if(old<line&&this.s>=line){
-      const h=hurdle[k];
-      const bad=fall?Math.abs(this.x-flight[k])>2.92:h==="jump"?p.pos.y<.58:h==="shift"?!this.shadow:h==="left"?this.x> -1.3:this.x<1.3;
-      if(bad){this.damage();return;}
-      this.cue(fall?"wing":"stone");
-    }
-    if(this.s>=this.end)this.enter(fall?"city":"night");
-    else if(this.s>=this.end*(this.step+1)/3)this.checkpoint();
-  }
-  private inAttack(){
-    if(this.pattern===1)return (this.up?height-this.p.pos.y:this.p.pos.y)<.75;
-    if(this.pattern===2)return Math.abs(this.x)>3.1;
-    return Math.abs(this.x-this.aim)<2.7;
-  }
-  private battle(dt:number,i:InputState){
-    if(this.step===6)return;
-    if(i.gravityPulsePressed&&this.power==="Raven"&&!this.cool){
-      this.lit=3.6;this.cool=5.6;this.cue("thunder");
-    }
-    if((i.attackPressed||i.attackHeld)&&!this.strike){
-      this.strike=.46;this.cast=.38;
-      if(this.lit&&this.aligned&&this.matched&&(this.stage==="night"||this.shadow)){
-        this.lit=0;this.cool=2.5;this.charge=1;this.shade=0;this.safe=.65;this.checkpoint();this.cue("hit");
-        if(this.step===6){this.warning=this.impact=0;return;}
-      }else this.cue("wing");
-    }
-    if(this.warning){
-      this.warning=Math.max(0,this.warning-dt);
-      if(!this.warning){
-        this.impact=.55;this.cue("stone");
-        if(!this.shadow&&this.inAttack())this.damage();
-        this.nextHit=this.stage==="night"?2.45:1.75;
+    const k=this.active,d=this.state;
+    if(k<0||!this.action)return;
+    this.cast=.39;this.cue("glass");
+    if(this.stage==="mirrors"){
+      d.angles[k]=(d.angles[k]+1)%4;
+      if(!d.angles[k])this.tell("Sun mirror aligned · "+this.solved+" / 3");
+      if(this.solved===3)this.enter("script");
+    }else if(this.stage==="script"){
+      if(!d.script){d.script=1;this.tell("Touch the three seals in the order of the story",3);}
+      else if(k===order[d.script-1]){
+        if(d.script===3)this.enter("tomb");
+        else{d.script++;this.tell("Seal "+(d.script-1)+" lit");}
+      }else{d.script=1;this.cue("warning");this.tell("The seals reset. Which sign came first?",2.5);}
+    }else if(k===3)this.enter("army");
+    else{
+      d.rings[k]=(d.rings[k]+1)%4;
+      if(d.rings.every((n,j)=>n===code[j])){
+        d.unsealed=true;d.seen=false;this.movie="confession";this.f=0;
       }
-    }else if((this.nextHit-=dt)<=0){
-      this.pattern=(this.pattern+1)%3;this.aim=this.x;this.warning=attackTime;this.cue("warning");
     }
+    this.save();
   }
   advance(dt:number,i:InputState){
-    if(dt<=0||!this.hearts||this.stage==="complete")return;
-    const tick=(n:number)=>Math.max(0,n-dt);
+    if(dt<=0||!this.hearts||this.stage==="complete"&&!this.movie)return;
+    const tick=(v:number)=>Math.max(0,v-dt);
     this.t+=dt;this.life=tick(this.life);this.hurt=tick(this.hurt);
     if(this.movie){
-      this.f+=dt;
-      for(const [time,cue] of beats[this.movie])if(this.f-dt<time&&this.f>=time)this.cue(cue);
+      const before=this.f;this.f+=dt;
+      for(const [at,s] of beats[this.movie]??[])if(before<at&&this.f>=at)this.cue(s);
       if(this.f>=lengths[this.movie])this.finishFilm();
       return;
     }
-    if(rush(this.stage)&&!this.launched){
-      if(Math.abs(i.moveX)+Math.abs(i.moveY)<.1&&!i.jumpPressed)return;
-      this.launched=true;
+    const d=this.state,p=this.p,b=this.fight;
+    d.seconds+=dt;this.cast=tick(this.cast);this.scout=tick(this.scout);
+    if(!this.battling){
+      if(i.interactPressed&&this.action){this.use();return;}
+      if(i.gravityPulsePressed){
+        this.scout=6;this.cue("wing");
+        if(this.stage==="script"&&d.script)this.tell("Raven · "+glyphs[order[d.script-1]]+" is next");
+        if(this.stage==="tomb"&&!d.unsealed)this.tell("Raven · Read the rings from left to right");
+      }
+      if(Math.floor(this.t/5)!==Math.floor((this.t-dt)/5))this.cue("wind");
+      secrets.forEach((pt,k)=>{
+        if(!(d.relics&(1<<k))&&this.near(pt,1.45)&&Math.abs(p.pos.y-(k===2?3.6:0))<1.5){
+          d.relics|=1<<k;d.energy=Math.min(100,d.energy+12);
+          this.tell(relicText[k]+"  ·  +12% Eclipse",3.7);this.cue("glass");this.save();
+        }
+      });
     }
-    this.clock+=dt;this.state.seconds+=dt;this.safe=tick(this.safe);
-    this.cast=tick(this.cast);this.lit=tick(this.lit);this.cool=tick(this.cool);
-    this.impact=tick(this.impact);this.strike=tick(this.strike);
-    if(Math.floor(this.clock/3.45)!==Math.floor((this.clock-dt)/3.45))this.cue(rush(this.stage)?"wind":"drip");
-    const p=this.p;
-    if(this.climb){
-      this.climb=tick(this.climb);
-      const u=MathUtils.smoothstep(1-this.climb/1.3,0,1);
-      p.pos.set(this.rail![0],height*u,-this.rail![1]);p.visualRoll=Math.sign(this.x)*Math.PI*u;
-      if(!this.climb){p.gravDir=1;p.visualRoll=Math.PI;p.grounded=true;this.state.flips++;this.cue("land");}
+    const last=p.walkPhase;
+    if(!b.thunder){
+      this.yaw+=i.camDeltaYaw;this.pitch=MathUtils.clamp(this.pitch+i.camDeltaPitch,-.28,.68);
+      stepPlayerPhysics(p,i,this.yaw,this.battling?[ground]:cityFloor,dt,()=>this.cue("land"),()=>this.cue("wing"));
+      if(Math.floor(last*2)!==Math.floor(p.walkPhase*2))this.cue("step");
+    }
+    if(!this.battling){
+      p.pos.x=MathUtils.clamp(p.pos.x,-46,46);p.pos.z=MathUtils.clamp(p.pos.z,-20,56);
+      // Leave a clear landing just inside the necropolis until the tomb opens.
+      if(this.z<-14&&Math.abs(this.x)>5)p.pos.z=-14;
       return;
     }
-    if(this.unlocked&&i.dodgePressed){
-      if(this.shade)this.shade=0;
-      else if(this.charge>.25){this.shade=shieldLength*this.charge;this.cue("shift");}
-    }
-    if(this.shade){this.shade=tick(this.shade);this.charge=this.shade/shieldLength;}
-    else this.charge=Math.min(1,this.charge+dt*.35);
-    if(rush(this.stage)){this.sprint(dt,i);return;}
-    if(i.interactPressed&&this.action){this.use();return;}
-    if(i.gravityPulsePressed&&this.power==="Flip"&&p.grounded){
-      reverseGravity(p,this.up?-1:1,4);this.state.flips++;this.cue("shift");
-    }
-    const old=this.s,last=p.walkPhase;
-    this.yaw=arena(this.stage)?0:clamp(this.yaw+i.camDeltaYaw,-.82,.82);
-    this.pitch=clamp(this.pitch+i.camDeltaPitch,-.32,.32);
-    stepPlayerPhysics(p,i,this.yaw,this.floor,dt,()=>this.cue("land"),()=>this.cue("wing"));
-    if(Math.floor(last*2)!==Math.floor(p.walkPhase*2))this.cue("step");
-    const width=this.stage==="city"?9:7.88;
-    p.pos.x=clamp(this.x,-width,width);
-    const limit=this.current&&this.stage!=="thief"?this.current[1]+2:this.end;
-    p.pos.z=clamp(p.pos.z,arena(this.stage)?-12:-limit,arena(this.stage)?-.5:1.8);
-    if(arena(this.stage)){this.battle(dt,i);return;}
-    const bars=this.stage==="city"?water:this.stage==="maze"?gates:[];
-    if(!this.shadow){
-      for(const s of bars){
-        if(old<=s&&this.s>s-.56)p.pos.z=-s+.56;
-        if(old>s&&this.s<s+.56)p.pos.z=-s-.56;
-      }
-    }
-    if(this.stage==="city"&&gaps.some(s=>Math.abs(this.s-s)<.85&&p.pos.y<.32)){this.damage();return;}
-    if(this.stage==="watch"){
-      const exposed=this.scanned||(!this.shadow&&!this.underWing&&bridges.some(s=>Math.abs(this.s-s)<3.15));
-      this.exposure=clamp(this.exposure+dt*(exposed?.92:-1.15),0,1);
-      if(this.exposure>=1)this.damage();
-    }
-    if(this.stage==="maze"&&seals.some((pt,k)=>this.near([rotating(this.clock,k),pt[1]-6],1.02))&&!this.shadow)this.damage();
+    b.update(dt,i,p);
+    if(!this.hearts||!b.victory||b.thunder)return;
+    d.kills+=b.defeated;d.energy=b.power;
+    if(this.stage==="army"&&d.wave<waves.length-1){
+      d.wave++;this.restore();this.tell("Wave "+(d.wave+1)+" · Checkpoint",2);this.save();
+    }else this.enter(stages[stages.indexOf(this.stage)+1]);
   }
 }

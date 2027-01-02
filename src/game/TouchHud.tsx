@@ -421,9 +421,9 @@ export const TouchHud: React.FC<TouchHudProps> = React.memo(({
             <div onPointerDown={onCamDown} onPointerMove={onCamMove} onPointerUp={onCamUp}
               onPointerCancel={onCamUp} onLostPointerCapture={()=>{camPointerId.current=null;}}
               style={{position:"absolute",inset:"10% 0 14% 44%",pointerEvents:"auto",touchAction:"none"}} />}
-          {hud.level8 && !!hud.openingTitleAlpha && <div className={hud.level8.movie==="reflection"?"gate-title below-teaser":"gate-title"} style={{opacity:hud.openingTitleAlpha}}>
+          {hud.level8 && !!hud.openingTitleAlpha && <div className={hud.level8.movie==="reflection"?"gate-title below-teaser":"gate-title sun-intro"} style={{opacity:hud.openingTitleAlpha}}>
             {hud.level8.movie==="reflection" ? <><small>CHAPTER NINE</small>The Dark Reflection</>
-              : <><small>CHAPTER EIGHT · THE WIND KINGDOM</small>The Kingdom Below</>}
+              : <><small>CHAPTER EIGHT · THE WIND KINGDOM</small>The Curse of the Sun Kingdom</>}
           </div>}
           {hud.level7 && !!hud.openingTitleAlpha && <div className="gate-title" style={{opacity:hud.openingTitleAlpha}}>
             <small>CHAPTER SEVEN · THE WIND KINGDOM</small>The Broken Windmill

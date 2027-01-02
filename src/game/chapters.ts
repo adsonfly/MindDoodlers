@@ -17,8 +17,8 @@ export const chapters = [
     ending: "Storm Raven was protecting the islands. Together, you can repair the mill." },
   { id: 7, name: "The Broken Windmill",
     ending: "With Raven at your side, the islands rise again. Something beneath the Wind Core has opened its eye." },
-  { id: 8, name: "The Kingdom Below",
-    ending: "The Warden falls and the curse lifts. On the throne, a familiar face opens two red eyes." },
+  { id: 8, name: "The Curse of the Sun Kingdom",
+    ending: "The Sun Kingdom is free. The figure on the throne has Doodle’s face." },
 ] as const;
 
 // Six independent anchor points per spread. Add a world by adding another
@@ -60,7 +60,7 @@ export function results(h: HudSnapshot): Stat[] {
     case 3: return [time, ["Ascent hits", h.level3?.ascentHitsTaken ?? 0], ["Boss retries", h.level3?.bossRetries ?? 0]];
     case 4: return [time, ["Shards", h.level4?.shardsCollected ?? 0], ["Stumbles", h.level4?.stumbleCount ?? 0]];
     case 5: return [time, ["Falls", h.level5?.falls ?? 0], ["Secret", h.orbsCollected + " / 1"]];
-    case 8: return [time, ["Memories", (h.level8?.memories??0)+" / 4"], ["Gravity flips",h.gravityFlips], ["Hearts lost",h.level8?.falls??0]];
+    case 8: return [time, ["Sun relics", (h.level8?.secrets??0)+" / 6"], ["Guards freed",h.level8?.kills??0], ["Hearts lost",h.level8?.falls??0]];
     case 7: return [time, [h.level7?.newBest?"New best":"Best time", formatTime(h.level7?.record.best??h.elapsedSec)],
       ["Feathers", collected(h.level7?.record.mask??0)+" / "+feathers.length], ["Hearts lost",h.level7?.falls??0]];
     case 6: return [time, ["Wind rings", count], ["Secret", h.level6?.secret ? "1 / 1" : "0 / 1"], ["Falls", h.level6?.falls ?? 0]];
@@ -68,8 +68,8 @@ export function results(h: HudSnapshot): Stat[] {
 }
 
 export function controls(h: HudSnapshot, touch: boolean) {
-  if(h.level8)return touch?"Steer with the stick. Shift to slip through bars and hide. Tap Raven to light the Warden’s weak spot.":
-    "WASD move · Space jump · K Shadow Shift · Q gravity or lightning · J strike · E interact";
+  if(h.level8)return touch?"Drag to look. Scout with Raven. Tap Strike for combos, hold to charge, jump then strike to slam. Roll just before impact to counter.":
+    "WASD move · Drag to look · Space jump · K roll · Q Raven · J strike or hold to charge · E use or unleash Eclipse";
   if (h.level7) return touch ? "Use the stick to move. Tap the glowing ability. In battle, call Thunder, hold Fire and shield incoming strikes."
     : h.level7.stage === "guardian" ? "WASD move · Space jump · Q thunder · Hold J fire · K shield · E unite"
     : "WASD move · Space jump · E use · Q Raven assist or flip gravity";

@@ -1,17 +1,23 @@
 .adventure .below-mission {
-  background:linear-gradient(147deg,#493270f7,#141533ed);
-  border-color:#ffde92;color:#fff3df;
+  background:linear-gradient(147deg,#15424bee,#071b2af5);border-color:#f2c06e;color:#fff3df;
 }
-.below-track {height:.33em;margin:.22em 0 0;min-width:4.4em;border-radius:9px;background:#100f28;overflow:hidden}
-.below-track i {height:100%;display:block;background:linear-gradient(90deg,#b089ff,#63efff);border-radius:inherit}
-.below-track[data-lit=true] i {background:#ffd781}
-.adventure .below-actions [data-skill=roll]{--face:#5f3497}
-.adventure .below-actions [data-skill=ultimate]{--face:#895424}
-.adventure .below-actions [data-skill=fire]{--face:#a43258}
-.below-hint:not([data-warn=true]):not([data-clash=true]) {background:linear-gradient(#352859f5,#150f32f2)}
-@media(max-aspect-ratio: 3/2){
-  .below-mission:has(+ .below-boss) >div:first-child {display:none}
-  .below-mission:has(+ .below-boss) .sky-score {border:none;padding:0}
+.sun-guard{display:flex;gap:3px;min-width:4em}
+.sun-guard i{flex:1;height:.39em;transform:skew(-16deg);background:#415060}
+.sun-guard [data-full=true]{background:#7fe9ed;box-shadow:0 0 6px #13cced83}
+.adventure .below-actions [data-skill=roll]{--face:#255f92}
+.adventure .below-actions [data-skill=ultimate]{--face:#97591f}
+.adventure .below-actions [data-skill=fire]{--face:#b34121}
+.adventure .below-actions [data-skill=eclipse]{--face:#a45d08;bottom:43%;right:107%}
+.adventure .below-actions [data-skill=eclipse] svg{fill:#fc6}
+.sun-guide{position:absolute;left:50%;top:14%;transform:translateX(-50%);display:flex;align-items:center;gap:.3em;
+ color:#ffedc4;background:#091d29da;border:1px solid #f1b55b;border-radius:2em;padding:.23em .68em .23em .32em;
+ font:800 clamp(11px,2.6vh,18px)/1 "Trebuchet MS",sans-serif;pointer-events:none}
+.sun-guide svg{width:1.65em;fill:#ffcd67}
+.sun-guide[data-battle=true] svg{fill:#ff734c}
+.below-hint:not([data-warn=true]):not([data-clash=true]) {background:linear-gradient(#213f49ef,#0c1927f5)}
+@media(max-aspect-ratio: 2.5){
+  .below-mission[data-boss=true]>div:first-child{display:none}
+  .below-mission[data-boss=true] .sky-score{border:none;padding:0}
 }
 .gate-title.below-teaser {
   z-index:9;inset:0;display:grid;place-content:center;text-align:center;
@@ -19,3 +25,8 @@
   color:#fff1db;letter-spacing:.015em;text-shadow:0 0 36px #e55087a6;
 }
 .below-teaser small {color:#ff8d96;letter-spacing:.4em;margin-bottom:1.28em}
+.sun-intro{font-weight:700;letter-spacing:-.035em}
+.sun-radar{position:absolute;pointer-events:none;right:0;top:max(55px,12.5vh);width:min(10.4vw,17vh);filter:drop-shadow(0 3px 6px #230e1d73)}
+.adventure .below-hint[data-battle=true]{max-width:31vw;left:46%}
+@media(max-width:720px){.adventure .below-hint[data-battle=true]{max-width:28vw;left:49%;font-size:10px}}
+@media(max-aspect-ratio:1.48){.adventure .below-hint[data-battle=true]{top:31%;bottom:auto;max-width:55vw}}
